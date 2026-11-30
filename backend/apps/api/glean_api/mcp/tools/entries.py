@@ -13,6 +13,7 @@ from sqlalchemy import desc, func, select
 
 from glean_core import escape_like_pattern, get_logger
 from glean_core.published_at import effective_published_at
+from glean_core.services.article_content import article_content_for
 from glean_core.services.entry_dedup import url_user_entry_id
 from glean_database.models import Entry, Feed, Subscription, UserEntry
 from glean_database.session import get_session_context
@@ -155,7 +156,7 @@ async def get_entry(
     async with get_session_context() as session:
         # Get entry with feed info
         stmt = (
-            select(Entry, UserEntry, Feed.title.label("feed_title"))
+            select(Entry, UserEntry, Feed.title.label("feed_title"), article_content_for(user_id))
             .join(Feed, Entry.feed_id == Feed.id)
             .outerjoin(
                 UserEntry,
@@ -170,7 +171,7 @@ async def get_entry(
         if not row:
             return {"error": "Entry not found"}
 
-        entry, user_entry, feed_title = row
+        entry, user_entry, feed_title, content = row
 
         # Verify user is subscribed to this feed
         sub_stmt = select(Subscription).where(
@@ -189,7 +190,7 @@ async def get_entry(
             "id": str(entry.id),
             "title": str(entry.title),
             "url": str(entry.url),
-            "content": sanitize_html(entry.content) if entry.content else None,
+            "content": sanitize_html(content) if content else None,
             "summary": sanitize_html(entry.summary) if entry.summary else None,
             "author": entry.author,
             "published_at": _published_at_iso(entry),

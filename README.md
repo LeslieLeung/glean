@@ -126,6 +126,22 @@ in the admin panel. Choose a System One model provider (Jev, Clef on Cloudflare 
 Laya, or a custom System One-compatible server), configure its credentials, test the connection,
 and enable detection. Results appear on reader list cards.
 
+### Per-subscription article fetch rules
+
+Open **Subscriptions → Edit → Article fetch rules**. Enable **Always fetch full article text** to fetch the article page even when RSS includes a body. A CSS selector extracts the first matching element. Leave it blank to use Readability. Rules apply to newly imported articles, and Glean uses the default article content if custom extraction fails.
+
+Cookie and custom header values are write-only in the API and stored in the Glean database. Set **Request origin** to the article site's scheme, host and port, such as `https://example.com`. Credentials only apply to article requests to that origin. Custom headers use one `Name: Value` pair per line.
+
+For JavaScript-rendered articles, start the optional Chromium sidecar with the [Playwright Chromium seccomp profile](https://playwright.dev/python/docs/docker#crawling-and-scraping). Run the following from the repository root. For Milvus, use `docker-compose.yml` in place of `docker-compose.pgvector.yml`.
+
+```bash
+curl -fsSLo chromium-seccomp.json https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json
+GLEAN_CHROMIUM_SECCOMP_PROFILE="$PWD/chromium-seccomp.json" \
+  docker compose -f docker-compose.pgvector.yml -f docker-compose.article-renderer.yml up -d --build
+```
+
+Then enable **Render with a headless browser** on the subscription. The worker falls back to HTTP if rendering is unavailable or fails.
+
 ## Docker Images
 
 Pre-built images are available on GitHub Container Registry:

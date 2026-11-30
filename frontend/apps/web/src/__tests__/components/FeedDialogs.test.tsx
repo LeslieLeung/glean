@@ -8,13 +8,26 @@ import { createQueryWrapper } from '../helpers/queryWrapper'
 import { createMockSubscription } from '../helpers/mockData'
 
 vi.mock('@glean/api-client', () => ({
-  feedService: { validateFeed: vi.fn(), discoverFeed: vi.fn(), updateSubscription: vi.fn() },
+  feedService: {
+    validateFeed: vi.fn(),
+    discoverFeed: vi.fn(),
+    updateSubscription: vi.fn(),
+    getArticleFetchRules: vi.fn(),
+  },
   folderService: { getFolders: vi.fn() },
 }))
 vi.mock('@glean/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(feedService.getArticleFetchRules).mockResolvedValue({
+    force_fulltext: false,
+    css_selector: null,
+    headless: false,
+    request_origin: null,
+    has_headers: false,
+    has_cookie: false,
+  })
   useFolderStore.setState({
     feedFolders: [
       {
@@ -121,6 +134,44 @@ describe('Feed dialogs', () => {
     expect(feedService.updateSubscription).toHaveBeenCalledWith(subscription.id, {
       custom_title: null,
       folder_id: 'child',
+    })
+  })
+
+  it('updates fetch rules without overwriting an unchanged Cookie', async () => {
+    const { wrapper } = createQueryWrapper()
+    const subscription = createMockSubscription()
+    const close = vi.fn()
+    vi.mocked(feedService.updateSubscription).mockResolvedValue(subscription)
+    vi.mocked(feedService.getArticleFetchRules).mockResolvedValue({
+      force_fulltext: false,
+      css_selector: null,
+      headless: false,
+      request_origin: 'https://example.com/',
+      has_headers: true,
+      has_cookie: true,
+    })
+    render(<EditFeedDialog subscription={subscription} onClose={close} />, { wrapper })
+    fireEvent.click(screen.getByText('dialogs.editFeed.articleFetch.title'))
+    fireEvent.click(await screen.findByLabelText('dialogs.editFeed.articleFetch.forceFulltext'))
+    fireEvent.click(screen.getByLabelText('dialogs.editFeed.articleFetch.headless'))
+    fireEvent.change(screen.getByLabelText('dialogs.editFeed.articleFetch.selector'), {
+      target: { value: 'article' },
+    })
+    fireEvent.change(screen.getByLabelText('dialogs.editFeed.articleFetch.headers'), {
+      target: { value: 'Referer: https://example.com/' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+    await waitFor(() => expect(close).toHaveBeenCalledOnce())
+    expect(feedService.updateSubscription).toHaveBeenCalledWith(subscription.id, {
+      custom_title: null,
+      folder_id: null,
+      article_fetch_rules: {
+        force_fulltext: true,
+        css_selector: 'article',
+        headless: true,
+        request_origin: 'https://example.com/',
+        headers: { Referer: 'https://example.com/' },
+      },
     })
   })
 })

@@ -125,6 +125,22 @@ curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/.env.example
 选择 System One 模型服务（Jev、Cloudflare Workers AI 的 Clef、Laya 或自定义 System One 兼容服务），
 填写连接信息并测试连接后启用检测，结果会显示在阅读列表卡片上。
 
+### 单源文章抓取规则
+
+打开 **订阅管理 → 编辑 → 文章抓取规则**。开启 **强制全文抓取** 后，即使 RSS 已提供正文，Glean 也会访问文章页。填写 CSS 选择器可提取首个匹配的元素，留空则使用 Readability。规则对新入库的文章生效。自定义提取失败时显示默认文章内容。
+
+Cookie 和自定义请求头的值仅支持写入 API，并存放在 Glean 数据库中。将 **请求来源** 填为文章站点的协议、主机名和端口，例如 `https://example.com`。凭据仅发送到这个来源的文章请求，自定义请求头每行填写一个「名称: 值」。
+
+对于依赖 JavaScript 渲染的站点，可使用 [Playwright 的 Chromium seccomp 配置](https://playwright.dev/python/docs/docker#crawling-and-scraping)启动可选侧车。在仓库根目录运行以下命令。使用 Milvus 时，将 `docker-compose.pgvector.yml` 换成 `docker-compose.yml`。
+
+```bash
+curl -fsSLo chromium-seccomp.json https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json
+GLEAN_CHROMIUM_SECCOMP_PROFILE="$PWD/chromium-seccomp.json" \
+  docker compose -f docker-compose.pgvector.yml -f docker-compose.article-renderer.yml up -d --build
+```
+
+然后为订阅开启 **使用无头浏览器渲染**。侧车不可用或渲染失败时，worker 会回退到普通 HTTP 抓取。
+
 ## Docker 镜像
 
 预构建镜像托管在 GitHub Container Registry：

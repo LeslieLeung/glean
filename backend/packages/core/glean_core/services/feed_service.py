@@ -17,6 +17,7 @@ from glean_core.schemas import (
     SubscriptionResponse,
     SubscriptionSyncResponse,
 )
+from glean_core.schemas.article_fetch import ArticleFetchRuleResponse, ArticleFetchRuleUpdate
 from glean_database.models import (
     Entry,
     Feed,
@@ -543,12 +544,30 @@ class FeedService:
 
         return None, []
 
+    async def get_article_fetch_rules(
+        self, subscription_id: str, user_id: str
+    ) -> ArticleFetchRuleResponse:
+        sub = await self.session.scalar(
+            select(Subscription).where(
+                Subscription.id == subscription_id, Subscription.user_id == user_id
+            )
+        )
+        if sub is None:
+            raise ValueError("Subscription not found")
+
+        rules = dict(sub.article_fetch_rules or {})
+        rules["has_headers"] = bool(rules.pop("headers", None))
+        rules["has_cookie"] = bool(rules.pop("cookie", None))
+        return ArticleFetchRuleResponse.model_validate(rules)
+
     async def update_subscription(
         self,
         subscription_id: str,
         user_id: str,
         custom_title: str | None | object = UNSET,
         folder_id: str | None | object = UNSET,
+        *,
+        article_fetch_rules: ArticleFetchRuleUpdate | None = None,
     ) -> SubscriptionResponse:
         """
         Update subscription settings.
@@ -571,6 +590,8 @@ class FeedService:
             .where(Subscription.id == subscription_id, Subscription.user_id == user_id)
             .options(selectinload(Subscription.feed))
         )
+        if article_fetch_rules is not None:
+            stmt = stmt.with_for_update()
         result = await self.session.execute(stmt)
         subscription = result.scalar_one_or_none()
 
@@ -584,6 +605,29 @@ class FeedService:
         if folder_id is not UNSET:
             await self._validate_folder(user_id, folder_id)  # type: ignore[arg-type]
             subscription.folder_id = folder_id  # type: ignore[assignment]
+
+        if article_fetch_rules is not None:
+            previous = subscription.article_fetch_rules or {}
+            rules = article_fetch_rules.model_dump(exclude={"headers", "cookie"})
+            # Moving the credential scope requires explicit re-entry of credentials.
+            same_origin = rules["request_origin"] == previous.get("request_origin")
+            if "headers" in article_fetch_rules.model_fields_set:
+                rules["headers"] = {
+                    name: value.get_secret_value()
+                    for name, value in (article_fetch_rules.headers or {}).items()
+                }
+            elif same_origin and previous.get("headers"):
+                rules["headers"] = previous["headers"]
+            if "cookie" in article_fetch_rules.model_fields_set:
+                rules["cookie"] = (
+                    article_fetch_rules.cookie.get_secret_value()
+                    if article_fetch_rules.cookie is not None
+                    else None
+                )
+            elif same_origin and previous.get("cookie"):
+                rules["cookie"] = previous["cookie"]
+
+            subscription.article_fetch_rules = rules if any(rules.values()) else None
 
         await self.session.commit()
 

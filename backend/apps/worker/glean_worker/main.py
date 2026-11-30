@@ -26,6 +26,7 @@ from .config import (
     settings,
 )
 from .tasks import (
+    article_fetch,
     bookmark_metadata,
     cleanup,
     embedding_maintenance,
@@ -131,6 +132,7 @@ def get_oss_functions() -> list[TaskFunction | Function]:
     return [
         func(feed_fetcher.fetch_feed_task, keep_result=FEED_RESULT_SECONDS),
         feed_fetcher.fetch_all_feeds,
+        article_fetch.fetch_subscription_articles,
         func(jev_classification.classify_entry, keep_result=0, max_tries=3),
         jev_classification.enqueue_jev_classifications,
         cleanup.cleanup_read_later,

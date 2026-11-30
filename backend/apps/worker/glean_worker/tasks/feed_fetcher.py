@@ -17,12 +17,13 @@ from glean_core.feed_jobs import FEED_QUEUE_EXPIRY_SECONDS, feed_job_id
 from glean_core.published_at import effective_published_at, publication_time_was_replaced
 from glean_core.schemas.config import EmbeddingConfig, VectorizationStatus
 from glean_core.services import TypedConfigService
-from glean_database.models import Entry, Feed, FeedStatus
+from glean_database.models import Entry, Feed, FeedStatus, Subscription
 from glean_database.session import get_session_context
 from glean_rss import fetch_and_extract_fulltext, fetch_feed, parse_feed, postprocess_html
 from glean_vector.config import is_active_embedding_model, is_active_vector_backend
 
 from ._vector_client import ensure_vector_client
+from .article_fetch import ARTICLE_FETCH_BATCH_SIZE
 
 logger = get_logger(__name__)
 
@@ -97,6 +98,8 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
     # Collect entry IDs for embedding; enqueue AFTER the transaction commits
     # so the embedding worker can see the newly inserted entries.
     pending_embedding_ids: list[str] = []
+    new_article_ids: list[tuple[str, bool]] = []
+    article_subscriptions: list[tuple[str, bool]] = []
     fetch_result_dict: dict[str, str | int] = {"status": "error", "message": "Unknown"}
 
     async with get_session_context() as session:
@@ -242,7 +245,7 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                     latest_entry_time = published_at
 
                 # Determine content: fetch full text if feed only provides summary
-                entry_content = parsed_entry.content
+                entry_content: str | None = None
                 if (
                     not parsed_entry.has_full_content
                     and parsed_entry.url
@@ -274,12 +277,11 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                             "Full text extraction failed, using summary",
                             extra={"feed_id": feed_id, "error": str(extract_err)},
                         )
-                else:
-                    # Process content from feed to fix backtick formatting etc.
-                    if entry_content:
-                        entry_content = await postprocess_html(
-                            entry_content, base_url=parsed_entry.url
-                        )
+
+                if not entry_content and parsed_entry.content:
+                    entry_content = await postprocess_html(
+                        parsed_entry.content, base_url=parsed_entry.url
+                    )
 
                 # Create new entry
                 entry = Entry(
@@ -312,10 +314,23 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                     raise
                 seen_new_guids.add(parsed_entry.guid)
                 new_entries += 1
+                if parsed_entry.url:
+                    new_article_ids.append((entry.id, parsed_entry.has_full_content))
 
                 # M3: Collect entry ID for embedding (enqueued after commit)
                 if should_embed:
                     pending_embedding_ids.append(entry.id)
+
+            if new_article_ids:
+                rules = Subscription.article_fetch_rules
+                subscribers = await session.execute(
+                    select(Subscription.id, rules["force_fulltext"].as_boolean()).where(
+                        Subscription.feed_id == feed.id, rules.is_not(None)
+                    )
+                )
+                article_subscriptions = [
+                    (subscription_id, bool(force)) for subscription_id, force in subscribers
+                ]
 
             # Persist cache validators only when the entire feed batch finished without truncating new entries.
             if truncated_new_entries:
@@ -422,6 +437,26 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
             # Commit health records through the context manager. Scheduled fetches
             # respect next_fetch_at; manual retries remain immediately available.
             fetch_result_dict = {"status": "error", "feed_id": feed_id, "message": str(e)}
+
+    if fetch_result_dict["status"] == "success":
+        for subscription_id, force in article_subscriptions:
+            candidates = [
+                (entry_id, has_fulltext)
+                for entry_id, has_fulltext in new_article_ids
+                if force or not has_fulltext
+            ]
+            for start in range(0, len(candidates), ARTICLE_FETCH_BATCH_SIZE):
+                try:
+                    await ctx["redis"].enqueue_job(
+                        "fetch_subscription_articles",
+                        subscription_id,
+                        candidates[start : start + ARTICLE_FETCH_BATCH_SIZE],
+                    )
+                except Exception:
+                    logger.warning(
+                        "Could not queue subscription article fetch",
+                        extra={"subscription_id": subscription_id},
+                    )
 
     # Enqueue embedding tasks AFTER the session has committed so the worker can see the entries
     for entry_id in pending_embedding_ids:

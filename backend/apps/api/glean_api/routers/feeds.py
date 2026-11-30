@@ -24,6 +24,7 @@ from glean_core.schemas import (
     UpdateSubscriptionRequest,
     UserResponse,
 )
+from glean_core.schemas.article_fetch import ArticleFetchRuleResponse
 from glean_core.schemas.feed import (
     FeedRefreshResponse,
     OPMLImportFailure,
@@ -174,6 +175,18 @@ async def discover_feed_url(
     return subscription
 
 
+@router.get("/{subscription_id}/article-fetch-rules")
+async def get_article_fetch_rules(
+    subscription_id: UUID,
+    current_user: Annotated[UserResponse, Depends(get_current_user)],
+    feed_service: Annotated[FeedService, Depends(get_feed_service)],
+) -> ArticleFetchRuleResponse:
+    try:
+        return await feed_service.get_article_fetch_rules(str(subscription_id), current_user.id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
+
+
 @router.patch("/{subscription_id}")
 async def update_subscription(
     subscription_id: UUID,
@@ -208,6 +221,7 @@ async def update_subscription(
             current_user.id,
             data.custom_title if "custom_title" in data.model_fields_set else UNSET,
             data.folder_id if should_update_folder else UNSET,
+            article_fetch_rules=data.article_fetch_rules,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from None

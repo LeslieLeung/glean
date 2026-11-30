@@ -73,7 +73,24 @@
       "save": "Save",
       "saving": "Saving...",
       "description": "Customize how this feed appears in your reader.",
-      "urlReadOnly": "To change the URL, unsubscribe and add the new feed."
+      "urlReadOnly": "To change the URL, unsubscribe and add the new feed.",
+      "articleFetch": {
+        "title": "Article fetch rules",
+        "description": "Applies to new articles. By default, Glean opens the article page when the feed provides only a summary.",
+        "forceFulltext": "Always fetch full article text",
+        "selector": "Content CSS selector",
+        "headless": "Render with a headless browser",
+        "headlessHelp": "Requires a configured renderer. Glean falls back to HTTP if browser rendering fails.",
+        "origin": "Request origin",
+        "originHelp": "Cookie and headers are sent only to this origin. Changing it clears any credentials you leave blank.",
+        "originRequired": "Set a request origin before adding a Cookie or headers.",
+        "headers": "Custom headers",
+        "headersHelp": "Enter one header per line in Name: Value format.",
+        "keepSaved": "Leave blank to keep the saved value",
+        "clearCookie": "Remove saved Cookie",
+        "clearHeaders": "Remove saved headers",
+        "invalidHeaders": "Enter a unique header name and value on each line."
+      }
     },
     "unsubscribe": {
       "title": "Unsubscribe?",

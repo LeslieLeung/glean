@@ -18,7 +18,10 @@ from typing import Any, cast
 from arq import create_pool
 from arq.connections import ArqRedis, RedisSettings
 from fastapi import APIRouter, FastAPI, HTTPException, Request, status
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from glean_core import arq_json_deserializer, arq_json_serializer, get_logger, init_logging
 from glean_vector.config import (
@@ -244,6 +247,15 @@ def create_app(
         docs_url="/api/docs" if settings.debug else None,
         redoc_url="/api/redoc" if settings.debug else None,
     )
+
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        for error in exc.errors():
+            if "article_fetch_rules" in error["loc"]:
+                # A model-level validation error's input includes the entire rules object.
+                return JSONResponse(status_code=422, content={"detail": error["msg"]})
+        return await request_validation_exception_handler(request, exc)
+
+    application.exception_handler(RequestValidationError)(validation_error)
 
     # Configure CORS middleware
     application.add_middleware(

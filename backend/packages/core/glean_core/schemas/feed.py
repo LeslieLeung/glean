@@ -8,6 +8,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, HttpUrl
 
+from .article_fetch import ArticleFetchRuleUpdate
+
 
 class FeedBase(BaseModel):
     """Base feed fields."""
@@ -72,6 +74,7 @@ class UpdateSubscriptionRequest(BaseModel):
     custom_title: str | None = None
     # Use __unset__ sentinel to detect if folder_id was explicitly provided
     folder_id: str | None = "__unset__"
+    article_fetch_rules: ArticleFetchRuleUpdate | None = None
 
 
 class ValidateFeedResponse(BaseModel):

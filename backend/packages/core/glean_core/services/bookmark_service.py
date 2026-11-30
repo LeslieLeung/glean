@@ -43,6 +43,8 @@ from glean_database.models import (
 from glean_database.search_text import html_text
 from glean_rss import strip_html_tags
 
+from .article_content import article_content_for
+
 logger = get_logger(__name__)
 
 _ALLOWED_BOOKMARK_SORTS = {
@@ -354,6 +356,7 @@ class BookmarkService:
         await self.session.execute(select(User.id).where(User.id == user_id).with_for_update())
         entry_id = data.entry_id
         entry = None
+        article_content = None
         url = data.url
         source_name = None
         if data.entry_id:
@@ -369,6 +372,9 @@ class BookmarkService:
             if not sub_result.scalar_one_or_none():
                 raise ValueError("Not subscribed to this feed")
 
+            article_content = await self.session.scalar(
+                select(article_content_for(user_id)).where(Entry.id == entry.id)
+            )
             url = entry.url
             source_name = await self.session.scalar(
                 select(Feed.title).where(Feed.id == entry.feed_id)
@@ -394,12 +400,12 @@ class BookmarkService:
             # Attach an external save to its RSS entry without replacing user metadata.
             if entry and not existing.entry_id:
                 existing.entry_id = entry.id
-                existing.content = existing.content or entry.content
+                existing.content = existing.content or article_content
             await self.session.commit()
             result = await self.get_bookmark(existing.id, user_id)
             result.already_exists = True
             return result, False
-        needs_metadata_fetch = bool(url) and (entry is None or not entry.content)
+        needs_metadata_fetch = bool(url) and not article_content
         bookmark = Bookmark(
             user_id=user_id,
             entry_id=data.entry_id,
@@ -408,11 +414,11 @@ class BookmarkService:
             excerpt=data.excerpt
             if data.excerpt is not None
             else (
-                strip_html_tags(entry.summary or entry.content or "", max_length=200)
+                strip_html_tags(entry.summary or article_content or "", max_length=200)
                 if entry
                 else None
             ),
-            content=entry.content if entry else None,
+            content=article_content,
             source_type="rss" if entry else "external",
             source_name=source_name,
             title_edited=bool(data.title),
