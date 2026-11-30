@@ -340,7 +340,10 @@ class MigrationTests(unittest.TestCase):
         value.state["env_files"] = [str(deployment / ".env.production")]
         migration.save_json(value.state_path, value.state)
         source = copy.deepcopy(self.source)
-        source["services"]["web"]["ports"] = [{"target": 80, "published": "8088"}]
+        source["services"]["web"]["ports"] = [{"target": 8080, "published": "8088"}]
+        source["services"]["admin"]["ports"] = [
+            {"host_ip": "127.0.0.1", "target": 8080, "published": "3002"}
+        ]
         migration.save_json(
             self.directory / "pgvector.compose.json",
             migration.compose_dollars(
@@ -564,7 +567,8 @@ class MigrationTests(unittest.TestCase):
         )
         self.assertIn("${IMAGE_TAG:-latest}", installed)
         self.assertIn("${POSTGRES_PASSWORD:-glean}", installed)
-        self.assertIn('"${WEB_PORT:-80}:80"', installed)
+        self.assertIn('"${WEB_PORT:-80}:8080"', installed)
+        self.assertIn('"127.0.0.1:${ADMIN_PORT:-3001}:8080"', installed)
         self.assertIn("\nservices:\n", installed)
         self.assertIn("\nvolumes:\n", installed)
         self.assertIn(
@@ -586,6 +590,11 @@ class MigrationTests(unittest.TestCase):
         self.assertTrue(target["volumes"]["postgres_data"]["external"])
         self.assertTrue(target["volumes"]["redis_data"]["external"])
         self.assertEqual(target["services"]["web"]["ports"][0]["published"], "8088")
+        self.assertEqual(target["services"]["web"]["ports"][0]["target"], 8080)
+        admin_port = target["services"]["admin"]["ports"][0]
+        self.assertEqual(admin_port["published"], "3002")
+        self.assertEqual(admin_port["target"], 8080)
+        self.assertEqual(admin_port["host_ip"], "127.0.0.1")
         for name in ("backend", "worker"):
             self.assertEqual(
                 target["services"][name]["environment"]["SECRET_KEY"],
@@ -601,6 +610,7 @@ class MigrationTests(unittest.TestCase):
         for key, value in {
             "IMAGE_TAG": "2.0.0",
             "WEB_PORT": "9090",
+            "ADMIN_PORT": "3003",
             "SECRET_KEY": '"updated-$$literal"',
         }.items():
             self.assertEqual(len(re.findall(rf"(?m)^{key}=", env_text)), 1)
@@ -622,6 +632,7 @@ class MigrationTests(unittest.TestCase):
             changed["services"]["worker"]["environment"]["SECRET_KEY"], "updated-$literal"
         )
         self.assertEqual(changed["services"]["web"]["ports"][0]["published"], "9090")
+        self.assertEqual(changed["services"]["admin"]["ports"][0]["published"], "3003")
         self.assertEqual(changed["volumes"]["postgres_data"]["name"], "new_postgres")
 
     def test_finalize_requires_release_template_before_changing_deployment(self) -> None:
