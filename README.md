@@ -206,6 +206,17 @@ To run Glean from source, follow the [local setup instructions](DEVELOPMENT.md#l
 | **Phase 6: Extensions**   | 📋 Planned | Chrome extension, PWA, web snapshots                           |
 
 
+## Mobile reader sync
+
+After applying the database migrations, create an API token in **Settings → API Tokens** for each reader. Use your Glean email as the username and the full token as the password. Fever requires a token created after upgrading.
+
+| Account type | Server URL |
+| --- | --- |
+| Google Reader / FreshRSS (including NetNewsWire) | `https://rss.example.com/api/greader.php` |
+| Fever (including Reeder Classic, Read You, and FeedMe) | `https://rss.example.com/api/fever/` |
+
+Readers can sync folders, subscriptions, articles, read status, and stars. Stars map to Glean bookmarks. Manage subscriptions and folders in Glean. The **Smart** folder contains a virtual feed of high-scoring recommendations whose read and starred status are shared with the original articles. See the [Chinese setup guide](./README.zh-CN.md#移动阅读器同步) for details.
+
 ## Documentation
 
 - **[Development Guide](./DEVELOPMENT.md)** - Set up your development environment

@@ -14,6 +14,7 @@ from .entry_embedding import EntryEmbedding
 from .feed import Feed, FeedStatus
 from .folder import Folder, FolderType
 from .junction import BookmarkFolder, BookmarkTag, UserEntryTag
+from .reader_recommendation import ReaderRecommendation
 from .subscription import Subscription
 from .tag import Tag
 from .user import User
@@ -55,4 +56,5 @@ __all__ = [
     "VectorCleanupPending",
     # MCP models
     "APIToken",
+    "ReaderRecommendation",
 ]

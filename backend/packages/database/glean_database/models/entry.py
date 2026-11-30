@@ -7,10 +7,22 @@ This module defines the Entry model for storing feed entries (articles).
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Integer,
+    Sequence,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, generate_uuid
+
+reader_item_ids = Sequence("reader_item_ids", metadata=Base.metadata)
 
 
 class Entry(Base, TimestampMixin):
@@ -37,6 +49,9 @@ class Entry(Base, TimestampMixin):
 
     # Primary key
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    reader_id: Mapped[int] = mapped_column(
+        BigInteger, server_default=reader_item_ids.next_value(), unique=True
+    )
 
     # Parent feed reference
     feed_id: Mapped[str] = mapped_column(
