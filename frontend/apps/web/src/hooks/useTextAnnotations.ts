@@ -60,6 +60,7 @@ export function useTextAnnotations(
   const selectRef = useRef(onSelect)
   selectRef.current = onSelect
   const isMouseDraggingRef = useRef(false)
+  const selectionVersionRef = useRef(0)
   const updateSelectionRect = useCallback((next: SelectionRect | null) => {
     setSelectionRect((prev) => (sameSelectionRect(prev, next) ? prev : next))
   }, [])
@@ -67,9 +68,8 @@ export function useTextAnnotations(
     const root = ref.current
     if (!root) return
     let cancelled = false
-    let selectionVersion = 0
     const capture = async () => {
-      const version = ++selectionVersion
+      const version = ++selectionVersionRef.current
       const selected = window.getSelection()
       if (
         !selected ||
@@ -82,7 +82,7 @@ export function useTextAnnotations(
         return
       }
       const anchor = await selectionAnchor(root, selected)
-      if (!cancelled && version === selectionVersion) {
+      if (!cancelled && version === selectionVersionRef.current) {
         setSelection(anchor)
         updateSelectionRect(anchor && !isMouseDraggingRef.current ? readSelectionRect(root) : null)
       }
@@ -232,6 +232,7 @@ export function useTextAnnotations(
     mark?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
   const clearSelection = useCallback(() => {
+    selectionVersionRef.current++
     setSelection(null)
     setSelectionRect(null)
   }, [])

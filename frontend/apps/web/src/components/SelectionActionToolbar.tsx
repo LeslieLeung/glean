@@ -1,11 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type RefObject,
-  type SyntheticEvent,
-} from 'react'
+import { useLayoutEffect, useRef, useState, type RefObject, type SyntheticEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { Highlighter, MessageSquarePlus } from 'lucide-react'
 import { useTranslation } from '@glean/i18n'
@@ -34,6 +27,8 @@ export function SelectionActionToolbar({
 }) {
   const { t } = useTranslation('bookmarks')
   const toolbarRef = useRef<HTMLDivElement>(null)
+  const onDismissRef = useRef(onDismiss)
+  onDismissRef.current = onDismiss
   const [size, setSize] = useState({
     width: DEFAULT_TOOLBAR_WIDTH,
     height: DEFAULT_TOOLBAR_HEIGHT,
@@ -49,16 +44,17 @@ export function SelectionActionToolbar({
     }
   }, [rect, mobile])
 
-  useEffect(() => {
-    if (!rect) return
+  const hasRect = Boolean(rect)
+  useLayoutEffect(() => {
+    if (!hasRect) return
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onDismiss()
+        onDismissRef.current()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [rect, onDismiss])
+  }, [hasRect])
 
   if (!rect || typeof document === 'undefined') return null
 
