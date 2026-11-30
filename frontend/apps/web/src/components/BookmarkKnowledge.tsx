@@ -16,18 +16,21 @@ import {
 import { useBookmarkNote } from '../hooks/useBookmarkNote'
 import { useTextAnnotations } from '../hooks/useTextAnnotations'
 import { AnnotationColorPicker } from './AnnotationColorPicker'
+import { SelectionActionToolbar } from './SelectionActionToolbar'
 
 const MarkdownEditor = lazy(() => import('./MarkdownEditor'))
 
 export function BookmarkKnowledge({
   bookmarkId,
   contentRef,
+  scrollContainerRef,
   contentKey,
   canHighlight,
   mobile = false,
 }: {
   bookmarkId: string
   contentRef: RefObject<HTMLElement | null>
+  scrollContainerRef?: RefObject<HTMLElement | null>
   contentKey: string
   canHighlight: boolean
   mobile?: boolean
@@ -43,14 +46,15 @@ export function BookmarkKnowledge({
   const [pending, setPending] = useState<AnnotationAnchor | null>(null)
   const [newBody, setNewBody] = useState('')
   const [newColor, setNewColor] = useState<AnnotationColor>('yellow')
-  const { selection, clearSelection, unresolved, jumpTo } = useTextAnnotations(
+  const { selection, selectionRect, clearSelection, unresolved, jumpTo } = useTextAnnotations(
     contentRef,
     contentKey,
     annotations,
     (id) => {
       setSelectedId(id)
       setOpen(true)
-    }
+    },
+    scrollContainerRef
   )
   useEffect(() => {
     let active = true
@@ -156,6 +160,20 @@ export function BookmarkKnowledge({
       setBusy(false)
     }
   }
+  const actionButtonClass = mobile
+    ? 'action-btn action-btn-mobile h-auto flex-col gap-0.5 px-3 py-1.5 text-muted-foreground'
+    : 'action-btn text-muted-foreground'
+  const iconClass = mobile ? 'size-5' : 'size-4'
+  const labelClass = mobile ? 'text-[10px]' : undefined
+  const openAnnotateForSelection = () => {
+    if (!selection) return
+    setPending(selection)
+    setOpen(true)
+  }
+  const dismissSelection = () => {
+    clearSelection()
+    window.getSelection()?.removeAllRanges()
+  }
   return (
     <>
       <div className="contents">
@@ -164,14 +182,10 @@ export function BookmarkKnowledge({
           size="sm"
           onClick={() => setOpen(true)}
           aria-label={t('knowledge.title')}
-          className={
-            mobile
-              ? 'action-btn-mobile h-auto flex-col gap-0.5 px-3 py-1.5'
-              : 'action-btn text-muted-foreground'
-          }
+          className={actionButtonClass}
         >
-          <NotebookPen className={mobile ? 'size-5' : 'size-4'} />
-          <span className={mobile ? 'text-[10px]' : undefined}>
+          <NotebookPen className={iconClass} />
+          <span className={labelClass}>
             {t(mobile ? 'knowledge.shortTitle' : 'knowledge.title')}
             {annotations.length > 0 && (
               <span className="text-muted-foreground ml-1.5">{annotations.length}</span>
@@ -181,29 +195,30 @@ export function BookmarkKnowledge({
         {canHighlight && selection && (
           <>
             <Button
-              variant="outline"
-              size={mobile ? 'icon' : 'sm'}
+              variant="ghost"
+              size="sm"
               title={t('knowledge.highlight')}
               disabled={busy || loading}
+              className={actionButtonClass}
               onPointerDown={(event) => event.preventDefault()}
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => create(selection)}
             >
-              <Highlighter className="size-4" />
-              <span className={mobile ? 'sr-only' : undefined}>{t('knowledge.highlight')}</span>
+              <Highlighter className={iconClass} />
+              <span className={labelClass}>{t('knowledge.highlight')}</span>
             </Button>
             <Button
               variant="ghost"
-              size={mobile ? 'icon' : 'sm'}
+              size="sm"
               title={t('knowledge.annotate')}
               disabled={busy || loading}
+              className={actionButtonClass}
               onPointerDown={(event) => event.preventDefault()}
-              onClick={() => {
-                setPending(selection)
-                setOpen(true)
-              }}
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={openAnnotateForSelection}
             >
-              <MessageSquarePlus className="size-4" />
-              <span className={mobile ? 'sr-only' : undefined}>{t('knowledge.annotate')}</span>
+              <MessageSquarePlus className={iconClass} />
+              <span className={labelClass}>{t('knowledge.annotate')}</span>
             </Button>
           </>
         )}
@@ -213,6 +228,17 @@ export function BookmarkKnowledge({
           </span>
         )}
       </div>
+      {canHighlight && selection && !open && (
+        <SelectionActionToolbar
+          rect={selectionRect}
+          scrollContainerRef={scrollContainerRef}
+          mobile={mobile}
+          disabled={busy || loading}
+          onHighlight={() => create(selection)}
+          onAnnotate={openAnnotateForSelection}
+          onDismiss={dismissSelection}
+        />
+      )}
       <Sheet
         open={open}
         onOpenChange={(value) => {

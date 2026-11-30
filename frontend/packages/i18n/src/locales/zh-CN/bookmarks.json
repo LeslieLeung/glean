@@ -187,6 +187,7 @@
     "notePlaceholder": "写下你的想法，支持 Markdown；与网页摘要分开保存。",
     "highlight": "划线",
     "annotate": "添加批注",
+    "selectionActions": "选中文本操作",
     "annotations": "划线与批注",
     "newAnnotation": "为选中文字添加批注",
     "annotationBody": "批注内容",
