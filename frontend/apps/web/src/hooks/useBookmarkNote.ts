@@ -6,7 +6,7 @@ interface Draft {
   body: string
   revision: number
 }
-export function useBookmarkNote(bookmarkId: string) {
+export function useBookmarkNote(bookmarkId?: string) {
   const key = `glean:bookmark-note:${bookmarkId}`
   const [body, setBody] = useState('')
   const [status, setStatus] = useState<
@@ -43,6 +43,7 @@ export function useBookmarkNote(bookmarkId: string) {
     }
   }, [key])
   const load = useCallback(async () => {
+    if (!bookmarkId) return
     const version = ++loadVersion.current
     try {
       const note = await bookmarkService.getNote(bookmarkId)
@@ -79,6 +80,7 @@ export function useBookmarkNote(bookmarkId: string) {
     }
   }, [bookmarkId, key, persist])
   const save = useCallback(async () => {
+    if (!bookmarkId) return
     const value = state.current
     if (!value.ready) {
       if (mounted.current) await load()
@@ -116,6 +118,7 @@ export function useBookmarkNote(bookmarkId: string) {
     return () => clearTimeout(timer)
   }, [body, status, save])
   useEffect(() => {
+    if (!bookmarkId) return
     const beforeUnload = (event: BeforeUnloadEvent) => {
       if (state.current.body !== state.current.saved) {
         event.preventDefault()
@@ -124,7 +127,7 @@ export function useBookmarkNote(bookmarkId: string) {
     }
     window.addEventListener('beforeunload', beforeUnload)
     return () => window.removeEventListener('beforeunload', beforeUnload)
-  }, [])
+  }, [bookmarkId])
   const change = (next: string) => {
     state.current.body = next
     setBody(next)
@@ -132,6 +135,7 @@ export function useBookmarkNote(bookmarkId: string) {
     if (!state.current.blocked) setStatus(state.current.busy ? 'saving' : 'dirty')
   }
   const resolveConflict = async (keepMine: boolean) => {
+    if (!bookmarkId) return
     try {
       const latest = await bookmarkService.getNote(bookmarkId)
       if (!mounted.current) return

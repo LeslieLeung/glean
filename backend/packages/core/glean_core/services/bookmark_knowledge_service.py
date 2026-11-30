@@ -64,12 +64,24 @@ class BookmarkKnowledgeService:
         return [AnnotationResponse.model_validate(item) for item in annotations]
 
     async def create_annotation(
-        self, bookmark_id: str, user_id: str, data: AnnotationCreate
+        self,
+        bookmark_id: str,
+        user_id: str,
+        data: AnnotationCreate,
+        *,
+        annotation_id: str | None = None,
     ) -> AnnotationResponse:
         bookmark = await self._owner(bookmark_id, user_id, lock=True)
         if not bookmark.content:
             raise ValueError("Saved article content is required for highlighting")
-        annotation = BookmarkAnnotation(bookmark_id=bookmark_id, **data.model_dump())
+        if annotation_id:
+            existing = await self.session.get(BookmarkAnnotation, annotation_id)
+            if existing and existing.bookmark_id == bookmark_id:
+                await self.session.commit()
+                return AnnotationResponse.model_validate(existing)
+        annotation = BookmarkAnnotation(
+            id=annotation_id, bookmark_id=bookmark_id, **data.model_dump()
+        )
         self.session.add(annotation)
         await self.session.commit()
         await self.session.refresh(annotation)

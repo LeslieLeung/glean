@@ -1,5 +1,6 @@
 """Regression tests for entry-backed bookmark authorization."""
 
+from hashlib import sha256
 from uuid import uuid4
 
 import pytest
@@ -139,3 +140,101 @@ async def test_create_bookmark_rejects_nonexistent_entry(
     )
     assert response.status_code == 400
     assert response.json() == {"detail": "Entry not found"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing_source", [None, "external", "entry", "snapshot"])
+async def test_create_entry_annotation_saves_article_and_reuses_bookmark(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    test_user: User,
+    private_entry: Entry,
+    test_mock_redis,
+    existing_source: str | None,
+) -> None:
+    private_entry.content = None
+    db_session.add(Subscription(user_id=test_user.id, feed_id=private_entry.feed_id))
+    existing = None
+    if existing_source:
+        existing = Bookmark(
+            user_id=test_user.id,
+            url=private_entry.url,
+            entry_id=private_entry.id if existing_source == "entry" else None,
+            title="Previously saved title",
+            content="<p>Full snapshot. Private entry summary</p>"
+            if existing_source == "snapshot"
+            else None,
+            snapshot_status="done" if existing_source == "snapshot" else "pending",
+        )
+        db_session.add(existing)
+    await db_session.commit()
+
+    excerpt = "Private entry summary"
+    anchor = {
+        "exact": excerpt,
+        "start": 0,
+        "end": len(excerpt),
+        "content_hash": sha256(excerpt.encode()).hexdigest(),
+    }
+    url = f"/api/bookmarks/entries/{private_entry.id}/annotations"
+    request_url = f"{url}?request_id={uuid4()}"
+    highlight = await client.post(request_url, json=anchor, headers=auth_headers)
+    assert highlight.status_code == 201
+    replay = await client.post(request_url, json=anchor, headers=auth_headers)
+    assert replay.status_code == 201
+    assert replay.json() == highlight.json()
+    bookmark_id = highlight.json()["bookmark_id"]
+    if existing:
+        assert bookmark_id == existing.id
+
+    annotation = await client.post(
+        url, json={**anchor, "body": "My note", "color": "blue"}, headers=auth_headers
+    )
+    assert annotation.status_code == 201
+    assert annotation.json()["bookmark_id"] == bookmark_id
+    assert annotation.json()["annotation"]["body"] == "My note"
+    assert annotation.json()["annotation"]["color"] == "blue"
+
+    saved = await client.get(f"/api/bookmarks/{bookmark_id}", headers=auth_headers)
+    assert saved.status_code == 200
+    expected_content = (
+        "<p>Full snapshot. Private entry summary</p>"
+        if existing_source == "snapshot"
+        else private_entry.summary
+    )
+    assert saved.json()["content"] == expected_content
+    assert saved.json()["entry_id"] == private_entry.id
+    assert saved.json()["snapshot_status"] == "done"
+    assert saved.json()["title"] == (existing.title if existing else private_entry.title)
+
+    entries = await client.get(f"/api/entries/{private_entry.id}", headers=auth_headers)
+    assert entries.status_code == 200
+    assert entries.json()["bookmark_id"] == bookmark_id
+    annotations = await client.get(
+        f"/api/bookmarks/{bookmark_id}/annotations", headers=auth_headers
+    )
+    assert annotations.status_code == 200
+    expected = [highlight.json()["annotation"], annotation.json()["annotation"]]
+    assert {item["id"]: item for item in annotations.json()} == {
+        item["id"]: item for item in expected
+    }
+    assert await db_session.scalar(select(func.count()).select_from(Bookmark)) == 1
+    assert test_mock_redis.enqueued_jobs == []
+
+
+@pytest.mark.asyncio
+async def test_create_entry_annotation_rejects_unsubscribed_entry(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+    db_session: AsyncSession,
+    private_entry: Entry,
+) -> None:
+    response = await client.post(
+        f"/api/bookmarks/entries/{private_entry.id}/annotations",
+        json={"exact": "Private", "start": 0, "end": 7, "content_hash": "a" * 64},
+        headers=auth_headers,
+    )
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Not subscribed to this feed"}
+    assert await db_session.scalar(select(func.count()).select_from(Bookmark)) == 0

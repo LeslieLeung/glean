@@ -22,8 +22,8 @@ class BookmarkCreate(BaseModel):
     """Schema for creating a new bookmark."""
 
     entry_id: str | None = None
-    url: str | None = Field(None, max_length=2048)
-    title: str | None = Field(None, max_length=500)
+    url: str | None = Field(default=None, max_length=2048)
+    title: str | None = Field(default=None, max_length=500)
     excerpt: str | None = None
     folder_ids: list[str] = []
     tag_ids: list[str] = []
@@ -165,3 +165,8 @@ class AnnotationResponse(AnnotationCreate):
     revision: int
     created_at: datetime
     updated_at: datetime
+
+
+class EntryAnnotationResponse(BaseModel):
+    bookmark_id: str
+    annotation: AnnotationResponse

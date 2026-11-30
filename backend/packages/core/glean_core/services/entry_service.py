@@ -188,7 +188,9 @@ class EntryService:
                 )
             )
             .correlate(Entry)
-            .order_by(Bookmark.created_at, Bookmark.id)
+            .order_by(
+                case((Bookmark.entry_id == Entry.id, 0), else_=1), Bookmark.created_at, Bookmark.id
+            )
             .limit(1)
             .scalar_subquery()
         )
@@ -540,7 +542,9 @@ class EntryService:
                 )
             )
             .correlate(Entry)
-            .order_by(Bookmark.created_at, Bookmark.id)
+            .order_by(
+                case((Bookmark.entry_id == Entry.id, 0), else_=1), Bookmark.created_at, Bookmark.id
+            )
             .limit(1)
             .scalar_subquery()
         )
