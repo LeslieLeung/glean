@@ -187,6 +187,7 @@
     "notePlaceholder": "Your thoughts, in Markdown. Saved separately from the page summary.",
     "highlight": "Highlight",
     "annotate": "Annotate",
+    "selectionActions": "Text selection actions",
     "annotations": "Highlights & annotations",
     "newAnnotation": "Annotate selected text",
     "annotationBody": "Annotation text",

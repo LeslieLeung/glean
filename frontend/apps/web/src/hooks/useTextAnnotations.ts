@@ -1,8 +1,46 @@
-import { useEffect, useRef, useState, type RefObject } from 'react'
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { AnnotationAnchor, BookmarkAnnotation } from '@glean/types'
 import { indexText, locateAnchor, selectionAnchor, textHash } from '../lib/textAnnotations'
 
 import { annotationColors } from '../lib/annotationColors'
+import type { SelectionRect } from '../lib/selectionPosition'
+
+export type { SelectionRect }
+
+function readSelectionRect(root: HTMLElement): SelectionRect | null {
+  const selected = window.getSelection()
+  if (
+    !selected ||
+    selected.isCollapsed ||
+    !selected.rangeCount ||
+    !root.contains(selected.anchorNode) ||
+    !root.contains(selected.focusNode)
+  ) {
+    return null
+  }
+  const rect = selected.getRangeAt(0).getBoundingClientRect()
+  if (rect.width === 0 && rect.height === 0) return null
+  return {
+    top: rect.top,
+    bottom: rect.bottom,
+    left: rect.left,
+    right: rect.right,
+    width: rect.width,
+    height: rect.height,
+  }
+}
+
+function sameSelectionRect(a: SelectionRect | null, b: SelectionRect | null): boolean {
+  if (a === b) return true
+  if (!a || !b) return false
+  return (
+    Math.abs(a.top - b.top) < 0.5 &&
+    Math.abs(a.bottom - b.bottom) < 0.5 &&
+    Math.abs(a.left - b.left) < 0.5 &&
+    Math.abs(a.right - b.right) < 0.5
+  )
+}
+
 function clearMarks(root: HTMLElement) {
   root
     .querySelectorAll('mark[data-annotations]')
@@ -13,12 +51,18 @@ export function useTextAnnotations(
   ref: RefObject<HTMLElement | null>,
   contentKey: string,
   annotations: BookmarkAnnotation[],
-  onSelect: (id: string) => void
+  onSelect: (id: string) => void,
+  scrollContainerRef?: RefObject<HTMLElement | null>
 ) {
   const [selection, setSelection] = useState<AnnotationAnchor | null>(null)
+  const [selectionRect, setSelectionRect] = useState<SelectionRect | null>(null)
   const [unresolved, setUnresolved] = useState<string[]>([])
   const selectRef = useRef(onSelect)
   selectRef.current = onSelect
+  const isMouseDraggingRef = useRef(false)
+  const updateSelectionRect = useCallback((next: SelectionRect | null) => {
+    setSelectionRect((prev) => (sameSelectionRect(prev, next) ? prev : next))
+  }, [])
   useEffect(() => {
     const root = ref.current
     if (!root) return
@@ -34,10 +78,25 @@ export function useTextAnnotations(
         !root.contains(selected.focusNode)
       ) {
         setSelection(null)
+        updateSelectionRect(null)
         return
       }
       const anchor = await selectionAnchor(root, selected)
-      if (!cancelled && version === selectionVersion) setSelection(anchor)
+      if (!cancelled && version === selectionVersion) {
+        setSelection(anchor)
+        updateSelectionRect(anchor && !isMouseDraggingRef.current ? readSelectionRect(root) : null)
+      }
+    }
+    const handlePointerDown = (event: PointerEvent) => {
+      if (event.pointerType === 'mouse' && event.button === 0) {
+        isMouseDraggingRef.current = true
+        updateSelectionRect(null)
+      }
+    }
+    const handlePointerEnd = () => {
+      if (!isMouseDraggingRef.current) return
+      isMouseDraggingRef.current = false
+      void capture()
     }
     const click = (event: MouseEvent) => {
       const mark = (event.target as Element).closest('mark[data-annotations]') as HTMLElement | null
@@ -45,17 +104,51 @@ export function useTextAnnotations(
         selectRef.current(mark.dataset.annotations!.split(' ')[0])
     }
     document.addEventListener('selectionchange', capture)
+    root.addEventListener('pointerdown', handlePointerDown)
     root.addEventListener('pointerup', capture)
+    window.addEventListener('pointerup', handlePointerEnd)
+    window.addEventListener('pointercancel', handlePointerEnd)
     root.addEventListener('keyup', capture)
     root.addEventListener('click', click)
     return () => {
       cancelled = true
+      isMouseDraggingRef.current = false
+      setSelection(null)
+      setSelectionRect(null)
       document.removeEventListener('selectionchange', capture)
+      root.removeEventListener('pointerdown', handlePointerDown)
       root.removeEventListener('pointerup', capture)
+      window.removeEventListener('pointerup', handlePointerEnd)
+      window.removeEventListener('pointercancel', handlePointerEnd)
       root.removeEventListener('keyup', capture)
       root.removeEventListener('click', click)
     }
-  }, [ref, contentKey])
+  }, [ref, contentKey, updateSelectionRect])
+  useEffect(() => {
+    if (!selection) return
+    const root = ref.current
+    if (!root) return
+    let rafId = 0
+    const syncRect = () => {
+      if (rafId) return
+      rafId = requestAnimationFrame(() => {
+        rafId = 0
+        if (!isMouseDraggingRef.current) {
+          updateSelectionRect(readSelectionRect(root))
+        }
+      })
+    }
+    const scrollContainer = scrollContainerRef?.current
+    scrollContainer?.addEventListener('scroll', syncRect, { passive: true })
+    window.addEventListener('scroll', syncRect, { passive: true, capture: true })
+    window.addEventListener('resize', syncRect, { passive: true })
+    return () => {
+      if (rafId) cancelAnimationFrame(rafId)
+      scrollContainer?.removeEventListener('scroll', syncRect)
+      window.removeEventListener('scroll', syncRect, true)
+      window.removeEventListener('resize', syncRect)
+    }
+  }, [selection, ref, scrollContainerRef, updateSelectionRect])
   useEffect(() => {
     const root = ref.current
     if (!root) return
@@ -138,5 +231,9 @@ export function useTextAnnotations(
       )
     mark?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
-  return { selection, clearSelection: () => setSelection(null), unresolved, jumpTo }
+  const clearSelection = useCallback(() => {
+    setSelection(null)
+    setSelectionRect(null)
+  }, [])
+  return { selection, selectionRect, clearSelection, unresolved, jumpTo }
 }

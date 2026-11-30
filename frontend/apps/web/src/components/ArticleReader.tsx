@@ -359,6 +359,7 @@ export function ArticleReader({
                 key={bookmarkId}
                 bookmarkId={bookmarkId}
                 contentRef={contentRef}
+                scrollContainerRef={scrollContainerRef}
                 contentKey={articleHtml}
                 canHighlight={!!entry.content}
               />
@@ -491,6 +492,7 @@ export function ArticleReader({
                 key={bookmarkId}
                 bookmarkId={bookmarkId}
                 contentRef={contentRef}
+                scrollContainerRef={scrollContainerRef}
                 contentKey={articleHtml}
                 canHighlight={!!entry.content}
                 mobile
