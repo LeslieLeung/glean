@@ -164,6 +164,10 @@ jobs:
             files: -f docker-compose.yml
           - deployment: production-pgvector
             files: -f docker-compose.pgvector.yml
+          - deployment: production-milvus-article-renderer
+            files: -f docker-compose.yml -f docker-compose.article-renderer.yml
+          - deployment: production-pgvector-article-renderer
+            files: -f docker-compose.pgvector.yml -f docker-compose.article-renderer.yml
           - deployment: development-milvus
             files: -f docker-compose.dev.yml
           - deployment: development-pgvector
@@ -177,6 +181,8 @@ jobs:
 
       - name: Validate rendered Compose configuration
         working-directory: ${{ github.workspace }}
+        env:
+          GLEAN_CHROMIUM_SECCOMP_PROFILE: ./chromium-seccomp.json
         run: >-
           docker compose
           --env-file .env.example

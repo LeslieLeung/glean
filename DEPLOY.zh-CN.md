@@ -37,7 +37,7 @@
 ./deploy.sh adopt
 
 # 使用已保存方案执行常用命令
-./deploy.sh up            # 启动服务（启用 Chromium 侧车时自动附加 --build）
+./deploy.sh up            # 启动服务
 ./deploy.sh down          # 停止并移除容器
 ./deploy.sh logs          # 查看日志（也支持 ./deploy.sh logs backend -f）
 ./deploy.sh pull          # 拉取最新镜像

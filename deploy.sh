@@ -1154,7 +1154,6 @@ ensure_seccomp_profile() {
 }
 
 ensure_compose_files() {
-    local check_build_context="${1:-false}"
     local base_name base_path
     base_name="$(base_compose_filename)"
     base_path="$(resolve_path "$base_name")"
@@ -1182,10 +1181,6 @@ ensure_compose_files() {
             else
                 die "Missing sidecar overlay file: ${sidecar_path}"
             fi
-        fi
-
-        if [ "$check_build_context" = "true" ] && [ ! -f "$DEPLOY_DIR/backend/article_renderer/Dockerfile" ]; then
-            die "Chromium sidecar builds from ./backend/article_renderer/Dockerfile, which was not found under ${DEPLOY_DIR}. Clone the repository or disable the Chromium sidecar ('./${SCRIPT_NAME} config')."
         fi
     fi
 
@@ -1938,7 +1933,7 @@ cmd_init_or_config() {
     # 2. Chromium Article-Renderer Sidecar
     printf "\n%s2. Chromium Article-Renderer Sidecar (Playwright):%s\n" "${C_BOLD}" "${C_RESET}"
     printf "  Enables headless browser rendering for JavaScript-heavy articles.\n"
-    printf "  Note: builds locally from ./backend/article_renderer/Dockerfile.\n"
+    printf "  Uses the pre-built ghcr.io/leslieleung/glean-article-renderer image.\n"
     local default_sidecar="n"
     [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && default_sidecar="y"
     local prev_sidecar="$DEPLOY_ARTICLE_RENDERER"
@@ -1946,10 +1941,6 @@ cmd_init_or_config() {
         DEPLOY_ARTICLE_RENDERER="true"
         local default_seccomp="${DEPLOY_CHROMIUM_SECCOMP_PROFILE:-chromium-seccomp.json}"
         DEPLOY_CHROMIUM_SECCOMP_PROFILE="$(prompt_input "Chromium seccomp profile path" "$default_seccomp")"
-        if [ ! -f "$DEPLOY_DIR/backend/article_renderer/Dockerfile" ]; then
-            warn "Note: ${DEPLOY_DIR}/backend/article_renderer/Dockerfile was not found."
-            warn "Building the sidecar requires the repository source tree."
-        fi
         ensure_seccomp_profile
     else
         DEPLOY_ARTICLE_RENDERER="false"
@@ -2027,7 +2018,7 @@ cmd_init_or_config() {
 
     save_config
     sync_plan_to_env
-    ensure_compose_files "false"
+    ensure_compose_files
 
     printf "\n"
     success "Saved deployment plan to ${CONFIG_FILE}"
@@ -2068,14 +2059,13 @@ require_saved_config() {
 
 cmd_up() {
     require_saved_config
-    ensure_compose_files "true"
+    ensure_compose_files
     ensure_seccomp_profile
     ensure_env_ready_for_up
 
     local user_args=()
     local has_detach_or_attach="false"
     local is_foreground="false"
-    local has_build_flag="false"
     local has_help="false"
     local arg
     for arg in "$@"; do
@@ -2092,9 +2082,6 @@ cmd_up() {
                 has_detach_or_attach="true"
                 is_foreground="true"
                 ;;
-            --build|--no-build)
-                has_build_flag="true"
-                ;;
             -h|--help)
                 has_help="true"
                 ;;
@@ -2106,9 +2093,6 @@ cmd_up() {
     if [ "$has_help" = "false" ]; then
         if [ "$has_detach_or_attach" = "false" ]; then
             final_args+=("-d")
-        fi
-        if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ "$has_build_flag" = "false" ]; then
-            final_args+=("--build")
         fi
     fi
     if [ "${#user_args[@]}" -gt 0 ]; then
@@ -2125,38 +2109,38 @@ cmd_up() {
 
 cmd_down() {
     require_saved_config
-    ensure_compose_files "false"
+    ensure_compose_files
     info "Stopping Glean services..."
     run_compose down "$@"
 }
 
 cmd_restart() {
     require_saved_config
-    ensure_compose_files "false"
+    ensure_compose_files
     run_compose restart "$@"
 }
 
 cmd_start() {
     require_saved_config
-    ensure_compose_files "false"
+    ensure_compose_files
     run_compose start "$@"
 }
 
 cmd_stop() {
     require_saved_config
-    ensure_compose_files "false"
+    ensure_compose_files
     run_compose stop "$@"
 }
 
 cmd_ps() {
     require_saved_config
-    ensure_compose_files "false"
+    ensure_compose_files
     run_compose ps "$@"
 }
 
 cmd_logs() {
     require_saved_config
-    ensure_compose_files "false"
+    ensure_compose_files
     if [ "$#" -eq 0 ]; then
         run_compose logs -f --tail=100
     else
@@ -2166,30 +2150,26 @@ cmd_logs() {
 
 cmd_pull() {
     require_saved_config
-    ensure_compose_files "false"
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ "$#" -eq 0 ]; then
-        run_compose_with_cred_fallback pull --ignore-buildable
-    else
-        run_compose_with_cred_fallback pull "$@"
-    fi
+    ensure_compose_files
+    run_compose_with_cred_fallback pull "$@"
 }
 
 cmd_build() {
     require_saved_config
-    ensure_compose_files "true"
+    ensure_compose_files
     run_compose_with_cred_fallback build "$@"
 }
 
 cmd_exec() {
     require_saved_config
-    ensure_compose_files "false"
+    ensure_compose_files
     [ "$#" -ge 1 ] || die "Usage: ./${SCRIPT_NAME} exec <service> [command...]"
     run_compose exec "$@"
 }
 
 cmd_compose() {
     require_saved_config
-    ensure_compose_files "false"
+    ensure_compose_files
     [ "$#" -ge 1 ] || die "Usage: ./${SCRIPT_NAME} compose <docker-compose-subcommand> [args...]"
     run_compose "$@"
 }
@@ -2615,7 +2595,7 @@ Deployment Plan Commands:
   show-config            Show saved deployment plan & resolved compose command
 
 Docker Compose Commands:
-  up [args...]           Start services (defaults to -d; adds --build with sidecar)
+  up [args...]           Start services (defaults to -d)
   down [args...]         Stop and remove containers
   restart [args...]      Restart services
   start [args...]        Start stopped containers
@@ -2623,7 +2603,7 @@ Docker Compose Commands:
   ps [args...]           Show container status
   logs [args...]         Follow service logs (defaults to -f --tail=100)
   pull [args...]         Pull service images
-  build [args...]        Build buildable services (e.g. article-renderer)
+  build [args...]        Build buildable services (e.g. local overrides)
   exec <svc> [cmd...]    Run a command in a running container
   compose <cmd> [args..] Run any docker compose subcommand using saved plan
 

@@ -37,7 +37,7 @@ Use [deploy.sh](deploy.sh) to interactively configure and manage your deployment
 ./deploy.sh adopt
 
 # Common commands using the saved deployment plan
-./deploy.sh up            # Start services (adds --build when Chromium sidecar is enabled)
+./deploy.sh up            # Start services
 ./deploy.sh down          # Stop and remove containers
 ./deploy.sh logs          # Follow logs (or: ./deploy.sh logs backend -f)
 ./deploy.sh pull          # Pull updated images

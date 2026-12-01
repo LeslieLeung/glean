@@ -329,7 +329,7 @@ class DeployScriptTest(unittest.TestCase):
         self.docker_log = self.root / "docker.jsonl"
         self.fake_docker = make_fake_docker(self.bin_dir, self.docker_log)
 
-        # Copy compose files & .env.example & article_renderer Dockerfile stub
+        # Copy compose files & .env.example
         for fname in (
             "docker-compose.yml",
             "docker-compose.pgvector.yml",
@@ -337,9 +337,6 @@ class DeployScriptTest(unittest.TestCase):
             ".env.example",
         ):
             shutil.copy2(REPO_ROOT / fname, self.deploy_dir / fname)
-        renderer_dir = self.deploy_dir / "backend" / "article_renderer"
-        renderer_dir.mkdir(parents=True)
-        (renderer_dir / "Dockerfile").write_text("FROM scratch\n", encoding="utf-8")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -560,7 +557,7 @@ class DeployScriptTest(unittest.TestCase):
         (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
 
         self.assertEqual(self.run_deploy("up").returncode, 0)
-        self.assertEqual(self.run_deploy("up", "--no-build").returncode, 0)
+        self.assertEqual(self.run_deploy("up", "--build").returncode, 0)
         self.assertEqual(self.run_deploy("up", "--foreground").returncode, 0)
         self.assertEqual(self.run_deploy("pull").returncode, 0)
 
@@ -570,10 +567,10 @@ class DeployScriptTest(unittest.TestCase):
             self.assertIn(str(self.deploy_dir / "docker-compose.article-renderer.yml"), c["args"])
             self.assertEqual(c["GLEAN_CHROMIUM_SECCOMP_PROFILE"], str(seccomp))
 
-        self.assertEqual(calls[0]["args"][-3:], ["up", "-d", "--build"])
-        self.assertEqual(calls[1]["args"][-3:], ["up", "-d", "--no-build"])
-        self.assertEqual(calls[2]["args"][-2:], ["up", "--build"])
-        self.assertEqual(calls[3]["args"][-2:], ["pull", "--ignore-buildable"])
+        self.assertEqual(calls[0]["args"][-2:], ["up", "-d"])
+        self.assertEqual(calls[1]["args"][-3:], ["up", "-d", "--build"])
+        self.assertEqual(calls[2]["args"][-1:], ["up"])
+        self.assertEqual(calls[3]["args"][-1:], ["pull"])
 
     def test_check_update_pinned_stable_and_prerelease_channels(self) -> None:
         # Pinned v0.2.7 on stable channel -> update available (v0.3.0)
@@ -853,7 +850,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertIn("DEPLOY_VECTOR_BACKEND=pgvector", conf)
         self.assertIn("DEPLOY_ARTICLE_RENDERER=false", conf)
 
-    def test_standalone_dir_downloads_compose_file_and_checks_sidecar_dockerfile(self) -> None:
+    def test_standalone_dir_downloads_compose_and_sidecar_overlays(self) -> None:
         standalone = self.root / "standalone"
         standalone.mkdir()
         (standalone / ".glean-deploy.conf").write_text(
@@ -871,7 +868,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
         self.assertTrue((standalone / "docker-compose.pgvector.yml").is_file())
 
-        # Enable sidecar in standalone dir without backend/article_renderer/Dockerfile -> clear error
+        # Enable sidecar in standalone dir without repository source tree -> downloads overlay and starts cleanly
         (standalone / "chromium-seccomp.json").write_text("{}\n", encoding="utf-8")
         (standalone / ".glean-deploy.conf").write_text(
             "DEPLOY_VECTOR_BACKEND=pgvector\n"
@@ -884,8 +881,14 @@ class DeployScriptTest(unittest.TestCase):
             encoding="utf-8",
         )
         res = self.run_deploy("-d", str(standalone), "-y", "up")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("article_renderer/Dockerfile", res.stderr)
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertTrue((standalone / "docker-compose.article-renderer.yml").is_file())
+        calls = self.read_docker_calls()
+        self.assertIn(
+            str(standalone / "docker-compose.article-renderer.yml"),
+            calls[-1]["args"],
+        )
+        self.assertEqual(calls[-1]["args"][-2:], ["up", "-d"])
 
     def test_interactive_main_menu_via_pty(self) -> None:
         self.write_plan(
