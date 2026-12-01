@@ -68,6 +68,37 @@ function renderTab() {
 }
 
 describe('Manage Feeds', () => {
+  it('shows the default RSS icon when a feed icon is missing or fails to load', async () => {
+    const iconUrl = 'https://example.com/favicon.ico'
+    vi.mocked(feedService.getSubscriptions).mockResolvedValue({
+      items: [
+        subscription,
+        {
+          ...subscription,
+          id: 'with-icon',
+          feed: { ...subscription.feed, title: 'Feed with icon', icon_url: iconUrl },
+        },
+      ],
+      page: 1,
+      per_page: 10,
+      total: 2,
+      total_pages: 1,
+    })
+
+    renderTab()
+
+    const missingIconRow = (await screen.findByText('My Feed')).closest('li')
+    const imageRow = (await screen.findByText('Feed with icon')).closest('li')
+    const image = imageRow?.querySelector('img')
+    expect(missingIconRow?.querySelector('svg.lucide-rss')).toBeInTheDocument()
+    expect(image).toHaveAttribute('src', iconUrl)
+
+    fireEvent.error(image!)
+
+    expect(image).not.toBeInTheDocument()
+    expect(imageRow?.querySelector('svg.lucide-rss')).toBeInTheDocument()
+  })
+
   it('shows full folder paths, health details and opens the shared edit dialog', async () => {
     renderTab()
     await screen.findByText('My Feed')

@@ -120,6 +120,20 @@ function FolderBranch({
   )
 }
 
+function FeedIcon({ src }: { src?: string }) {
+  const [failed, setFailed] = useState(false)
+
+  return (
+    <span aria-hidden="true" className="mt-1 size-5 shrink-0">
+      {src && !failed ? (
+        <img src={src} alt="" className="size-full rounded" onError={() => setFailed(true)} />
+      ) : (
+        <Rss className="text-muted-foreground size-full" />
+      )}
+    </span>
+  )
+}
+
 export function SubscriptionsTab() {
   const { t } = useTranslation('feeds')
   const {
@@ -375,18 +389,10 @@ export function SubscriptionsTab() {
                     )}
                   >
                     <div className="flex min-w-0 flex-1 gap-3">
-                      {toSafeImageUrl(subscription.feed.icon_url) ? (
-                        <img
-                          src={toSafeImageUrl(subscription.feed.icon_url)}
-                          alt=""
-                          className="mt-1 size-5 shrink-0 rounded"
-                          onError={(event) => {
-                            event.currentTarget.style.display = 'none'
-                          }}
-                        />
-                      ) : (
-                        <Rss className="text-muted-foreground mt-1 size-5 shrink-0" />
-                      )}
+                      <FeedIcon
+                        key={subscription.feed.icon_url}
+                        src={toSafeImageUrl(subscription.feed.icon_url)}
+                      />
                       <div className="flex min-w-0 flex-1 flex-col gap-2">
                         <span
                           className="truncate font-medium"
