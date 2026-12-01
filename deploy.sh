@@ -1285,30 +1285,36 @@ prepare_anonymous_docker_config() {
             ln -s "$item" "$tmp_dir/$base"
         done
 
-        if [ -f "$orig_dir/config.json" ]; then
-            if command -v jq >/dev/null 2>&1 \
-                && jq 'if type == "object" then del(.credsStore, .credHelpers, .auths) + {auths: {"anonymous.invalid": {}}} else {auths: {"anonymous.invalid": {}}} end' "$orig_dir/config.json" > "$tmp_dir/config.json" 2>/dev/null; then
-                :
+        if [ -s "$orig_dir/config.json" ]; then
+            if command -v jq >/dev/null 2>&1; then
+                if ! jq -e 'if type == "object" then del(.credsStore, .credHelpers, .auths) + {auths: {"anonymous.invalid": {}}} else error("not an object") end' "$orig_dir/config.json" > "$tmp_dir/config.json" 2>/dev/null; then
+                    rm -rf "$tmp_dir"
+                    error "Failed to parse existing ${orig_dir}/config.json; refusing to discard Docker settings in anonymous mode."
+                    return 1
+                fi
             elif command -v python3 >/dev/null 2>&1; then
-                python3 - "$orig_dir/config.json" "$tmp_dir/config.json" <<'PY' 2>/dev/null || printf '%s\n' "$fallback_json" > "$tmp_dir/config.json"
+                if ! python3 - "$orig_dir/config.json" "$tmp_dir/config.json" <<'PY' 2>/dev/null
 import json, sys
-try:
-    with open(sys.argv[1], encoding="utf-8") as fh:
-        data = json.load(fh)
-    if isinstance(data, dict):
-        for key in ("credsStore", "credHelpers", "auths"):
-            data.pop(key, None)
-    else:
-        data = {}
-except Exception:
-    data = {}
+with open(sys.argv[1], encoding="utf-8") as fh:
+    data = json.load(fh)
+if not isinstance(data, dict):
+    sys.exit(1)
+for key in ("credsStore", "credHelpers", "auths"):
+    data.pop(key, None)
 data["auths"] = {"anonymous.invalid": {}}
 with open(sys.argv[2], "w", encoding="utf-8") as fh:
     json.dump(data, fh, indent=2)
     fh.write("\n")
 PY
+                then
+                    rm -rf "$tmp_dir"
+                    error "Failed to parse existing ${orig_dir}/config.json; refusing to discard Docker settings in anonymous mode."
+                    return 1
+                fi
             else
-                printf '%s\n' "$fallback_json" > "$tmp_dir/config.json"
+                rm -rf "$tmp_dir"
+                error "Cannot sanitize existing ${orig_dir}/config.json without 'jq' or 'python3' (refusing to discard non-auth Docker settings such as currentContext). Install jq/python3 or unlock your Docker credential store."
+                return 1
             fi
         else
             printf '%s\n' "$fallback_json" > "$tmp_dir/config.json"
@@ -1340,7 +1346,7 @@ run_compose() {
 
     local env_args=()
     if [ "$USE_ANONYMOUS_DOCKER_CONFIG" = "true" ]; then
-        prepare_anonymous_docker_config
+        prepare_anonymous_docker_config || return 1
         env_args+=("DOCKER_CONFIG=${ANONYMOUS_DOCKER_CONFIG_DIR}")
     fi
     if [ -n "$DEPLOY_IMAGE_TAG" ]; then
@@ -1406,6 +1412,9 @@ run_compose_with_cred_fallback() {
         info "Retrying with an anonymous Docker config (stripping credsStore/credHelpers while preserving contexts & CLI plugins)..."
         if [ "$is_keychain" = "true" ]; then
             info "Tip: To unlock macOS Keychain for private registries, run: security -v unlock-keychain ~/Library/Keychains/login.keychain-db"
+        fi
+        if ! prepare_anonymous_docker_config; then
+            return "$rc"
         fi
         USE_ANONYMOUS_DOCKER_CONFIG="true"
         set +e

@@ -14,6 +14,7 @@ import select
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -144,7 +145,7 @@ def make_fake_docker(bin_dir: Path, log_file: Path, local_digest: str = "") -> P
     """Create a fake docker executable that records compose invocations and mocks ps/inspect."""
     docker_bin = bin_dir / "fake-docker"
     docker_bin.write_text(
-        f"""#!/usr/bin/env python3
+        f"""#!{sys.executable}
 import json, os, re, sys
 
 args = sys.argv[1:]
@@ -1614,6 +1615,91 @@ class DeployScriptTest(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("i/o timeout", res.stderr)
         self.assertEqual(len(self.read_docker_calls()), 1)
+
+    def test_anonymous_mode_requires_json_parser_for_existing_docker_config(self) -> None:
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+        cfg_dir = self.make_mock_docker_config()
+
+        # Build a restricted PATH with neither jq nor python3
+        no_parser_dir = self.root / "no-parser-bin"
+        no_parser_dir.mkdir()
+        for tool in (
+            "bash",
+            "grep",
+            "awk",
+            "tr",
+            "mktemp",
+            "mkfifo",
+            "tee",
+            "ln",
+            "mv",
+            "rm",
+            "cp",
+            "chmod",
+            "dirname",
+            "basename",
+            "env",
+            "head",
+            "mkdir",
+        ):
+            found = shutil.which(tool)
+            if found:
+                os.symlink(found, no_parser_dir / tool)
+
+        # 1. Explicit --anonymous with existing config.json fails safely without invoking compose
+        res = self.run_deploy(
+            "--anonymous",
+            "pull",
+            env_extra={"PATH": str(no_parser_dir), "DOCKER_CONFIG": str(cfg_dir)},
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("without 'jq' or 'python3'", res.stderr)
+        self.assertEqual(self.read_docker_calls(), [])
+
+        # 2. Automatic retry on keychain error refuses to retry without parser (1 failed call only)
+        res = self.run_deploy(
+            "pull",
+            env_extra={
+                "PATH": str(no_parser_dir),
+                "DOCKER_CONFIG": str(cfg_dir),
+                "MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE": "1",
+            },
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("without 'jq' or 'python3'", res.stderr)
+        self.assertEqual(len(self.read_docker_calls()), 1)
+
+        # 3. Malformed existing config.json is refused rather than silently discarding settings
+        bad_cfg_dir = self.root / "bad-docker-cfg"
+        bad_cfg_dir.mkdir()
+        (bad_cfg_dir / "config.json").write_text("{not valid json", encoding="utf-8")
+        self.docker_log.unlink(missing_ok=True)
+        res = self.run_deploy(
+            "--anonymous",
+            "pull",
+            env_extra={"DOCKER_CONFIG": str(bad_cfg_dir)},
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("Failed to parse existing", res.stderr)
+        self.assertEqual(self.read_docker_calls(), [])
+
+        # 4. Missing config.json (no existing settings to discard) still works without jq/python3
+        empty_cfg_dir = self.root / "empty-docker-cfg"
+        empty_cfg_dir.mkdir()
+        res = self.run_deploy(
+            "--anonymous",
+            "pull",
+            env_extra={
+                "PATH": str(no_parser_dir),
+                "DOCKER_CONFIG": str(empty_cfg_dir),
+                "MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE": "1",
+            },
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["docker_cfg_json"], {"auths": {"anonymous.invalid": {}}})
 
 
 if __name__ == "__main__":
