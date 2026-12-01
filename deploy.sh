@@ -1013,6 +1013,24 @@ apply_detected_to_plan_vars() {
     DEPLOY_EXTRA_COMPOSE_FILES="$DETECTED_EXTRA_COMPOSE_FILES"
 }
 
+ensure_detected_working_dir_match() {
+    local action_label="${1:-adoption}"
+    local retry_cmd="${2:-adopt}"
+
+    if [ -z "$DETECTED_WORKING_DIR" ] || [ "${DETECTED_WORKING_DIR%/}" = "${DEPLOY_DIR%/}" ]; then
+        return 0
+    fi
+
+    printf "\n"
+    warn "Detected deployment lives in '${DETECTED_WORKING_DIR}', which differs from current deploy dir '${DEPLOY_DIR}'."
+    if [ -d "$DETECTED_WORKING_DIR" ] && prompt_yes_no "Switch target directory to '${DETECTED_WORKING_DIR}' and save ${CONFIG_FILENAME} there?" "y"; then
+        DEPLOY_DIR="$DETECTED_WORKING_DIR"
+        CONFIG_FILE="${DEPLOY_DIR}/${CONFIG_FILENAME}"
+        return 0
+    fi
+    die "Aborted cross-directory ${action_label}. Run './${SCRIPT_NAME} -d \"${DETECTED_WORKING_DIR}\" ${retry_cmd}' instead."
+}
+
 cmd_detect_or_adopt() {
     local mode="${1:-adopt}" # detect | adopt
 
@@ -1033,17 +1051,7 @@ cmd_detect_or_adopt() {
         return 0
     fi
 
-    # Handle mismatch between current DEPLOY_DIR and running container working_dir
-    if [ -n "$DETECTED_WORKING_DIR" ] && [ "${DETECTED_WORKING_DIR%/}" != "${DEPLOY_DIR%/}" ]; then
-        printf "\n"
-        warn "Detected deployment lives in '${DETECTED_WORKING_DIR}', which differs from current deploy dir '${DEPLOY_DIR}'."
-        if [ -d "$DETECTED_WORKING_DIR" ] && prompt_yes_no "Switch target directory to '${DETECTED_WORKING_DIR}' and save ${CONFIG_FILENAME} there?" "y"; then
-            DEPLOY_DIR="$DETECTED_WORKING_DIR"
-            CONFIG_FILE="${DEPLOY_DIR}/${CONFIG_FILENAME}"
-        else
-            die "Aborted cross-directory adoption. Run './${SCRIPT_NAME} -d \"${DETECTED_WORKING_DIR}\" adopt' instead."
-        fi
-    fi
+    ensure_detected_working_dir_match "adoption" "adopt"
 
     if config_exists; then
         warn "Existing deployment plan already exists at ${CONFIG_FILE}."
@@ -1699,14 +1707,7 @@ cmd_init_or_config() {
         adopt_choice="$(prompt_input "Choose an option (1-3)" "1")"
         case "$adopt_choice" in
             1)
-                if [ -n "$DETECTED_WORKING_DIR" ] && [ "${DETECTED_WORKING_DIR%/}" != "${DEPLOY_DIR%/}" ]; then
-                    if [ -d "$DETECTED_WORKING_DIR" ] && prompt_yes_no "Switch target directory to '${DETECTED_WORKING_DIR}'?" "y"; then
-                        DEPLOY_DIR="$DETECTED_WORKING_DIR"
-                        CONFIG_FILE="${DEPLOY_DIR}/${CONFIG_FILENAME}"
-                    else
-                        die "Run './${SCRIPT_NAME} -d \"${DETECTED_WORKING_DIR}\" adopt' to adopt that deployment."
-                    fi
-                fi
+                ensure_detected_working_dir_match "adoption" "adopt"
                 apply_detected_to_plan_vars
                 save_config
                 printf "\n"
@@ -1715,6 +1716,7 @@ cmd_init_or_config() {
                 return 0
                 ;;
             2)
+                ensure_detected_working_dir_match "customization" "init"
                 apply_detected_to_plan_vars
                 prev_backend="$DEPLOY_VECTOR_BACKEND"
                 had_existing="true"
@@ -1881,12 +1883,7 @@ require_saved_config() {
             print_detected_summary
             printf "\n"
             if prompt_yes_no "Adopt this detected deployment into ${CONFIG_FILE} and continue?" "y"; then
-                if [ -n "$DETECTED_WORKING_DIR" ] && [ "${DETECTED_WORKING_DIR%/}" != "${DEPLOY_DIR%/}" ]; then
-                    if [ -d "$DETECTED_WORKING_DIR" ]; then
-                        DEPLOY_DIR="$DETECTED_WORKING_DIR"
-                        CONFIG_FILE="${DEPLOY_DIR}/${CONFIG_FILENAME}"
-                    fi
-                fi
+                ensure_detected_working_dir_match "adoption" "adopt"
                 apply_detected_to_plan_vars
                 save_config
                 success "Adopted existing deployment into ${CONFIG_FILE}."

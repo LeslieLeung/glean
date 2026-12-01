@@ -1325,6 +1325,84 @@ class DeployScriptTest(unittest.TestCase):
             self.assertIn("prod-pass", real.stdout)
             self.assertIn("prod-secret-0123456789abcdef0123456789abcdef", real.stdout)
 
+    def test_init_customize_cross_directory_switches_or_aborts(self) -> None:
+        other_dir = self.root / "other-custom"
+        other_dir.mkdir()
+        shutil.copy2(
+            REPO_ROOT / "docker-compose.pgvector.yml", other_dir / "docker-compose.pgvector.yml"
+        )
+        (other_dir / ".env").write_text(
+            "SECRET_KEY=other-dir-secret-0123456789abcdef\nPOSTGRES_PASSWORD=other-db-pass\n",
+            encoding="utf-8",
+        )
+
+        containers_file = self.write_mock_containers(
+            [
+                {
+                    "id": "cid-other-custom",
+                    "name": "glean-backend",
+                    "status": "running",
+                    "image": "ghcr.io/leslieleung/glean-backend:0.3.0",
+                    "env": ["VECTOR_BACKEND=pgvector"],
+                    "labels": {
+                        "com.docker.compose.project": "otherproj",
+                        "com.docker.compose.service": "backend",
+                        "com.docker.compose.project.working_dir": str(other_dir),
+                        "com.docker.compose.project.config_files": str(
+                            other_dir / "docker-compose.pgvector.yml"
+                        ),
+                        "com.docker.compose.project.environment_file": str(other_dir / ".env"),
+                    },
+                }
+            ]
+        )
+
+        # 1. Option 2 + decline directory switch -> aborts without writing to either directory
+        res = self.run_deploy(
+            "init",
+            stdin="2\nn\n",
+            env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers_file)},
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("Aborted cross-directory customization", res.stderr)
+        self.assertFalse((self.deploy_dir / ".glean-deploy.conf").exists())
+        self.assertFalse((self.deploy_dir / ".env").exists())
+        self.assertFalse((other_dir / ".glean-deploy.conf").exists())
+
+        # 2. Option 2 + confirm directory switch -> customizes and saves in other_dir, leaving self.deploy_dir untouched
+        answers = (
+            "\n".join(
+                [
+                    "2",  # customize detected settings
+                    "y",  # switch target dir to other_dir
+                    "1",  # pgvector
+                    "n",  # sidecar
+                    "1",  # stable
+                    "3",  # keep specific version
+                    "",  # keep v0.3.0
+                    "",  # keep .env
+                    "n",  # skip editing ports/admin
+                    "n",  # skip advanced
+                    "n",  # don't start now
+                ]
+            )
+            + "\n"
+        )
+        res = self.run_deploy(
+            "init",
+            stdin=answers,
+            env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers_file)},
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertFalse((self.deploy_dir / ".glean-deploy.conf").exists())
+        self.assertFalse((self.deploy_dir / ".env").exists())
+        conf = (other_dir / ".glean-deploy.conf").read_text(encoding="utf-8")
+        self.assertIn("DEPLOY_PROJECT_NAME=otherproj", conf)
+        self.assertIn("DEPLOY_RELEASE_TAG=v0.3.0", conf)
+        other_env = (other_dir / ".env").read_text(encoding="utf-8")
+        self.assertIn("SECRET_KEY=other-dir-secret-0123456789abcdef", other_env)
+        self.assertIn("POSTGRES_PASSWORD=other-db-pass", other_env)
+
 
 if __name__ == "__main__":
     unittest.main()
