@@ -25,8 +25,21 @@ GLEAN_SECCOMP_URL="${GLEAN_SECCOMP_URL:-https://raw.githubusercontent.com/micros
 
 CONFIG_FILENAME=".glean-deploy.conf"
 AUTO_YES="false"
+USE_ANONYMOUS_DOCKER_CONFIG="${GLEAN_DOCKER_ANONYMOUS:-false}"
+ANONYMOUS_DOCKER_CONFIG_DIR=""
+ACTIVE_RUN_TMP_DIR=""
 DEPLOY_DIR=""
 CONFIG_FILE=""
+
+cleanup_temp_resources() {
+    if [ -n "$ACTIVE_RUN_TMP_DIR" ] && [ -d "$ACTIVE_RUN_TMP_DIR" ]; then
+        rm -rf "$ACTIVE_RUN_TMP_DIR"
+    fi
+    if [ -n "$ANONYMOUS_DOCKER_CONFIG_DIR" ] && [ -d "$ANONYMOUS_DOCKER_CONFIG_DIR" ]; then
+        rm -rf "$ANONYMOUS_DOCKER_CONFIG_DIR"
+    fi
+}
+trap cleanup_temp_resources EXIT
 
 # Saved deployment profile state
 DEPLOY_VECTOR_BACKEND="pgvector"
@@ -1246,11 +1259,82 @@ format_compose_command() {
     printf "%s" "$out"
 }
 
+prepare_anonymous_docker_config() {
+    if [ -n "$ANONYMOUS_DOCKER_CONFIG_DIR" ] && [ -d "$ANONYMOUS_DOCKER_CONFIG_DIR" ]; then
+        return 0
+    fi
+
+    local orig_dir="${DOCKER_CONFIG:-$HOME/.docker}"
+    local tmp_dir
+    tmp_dir="$(mktemp -d)"
+    chmod 700 "$tmp_dir"
+
+    if [ -d "$orig_dir" ]; then
+        local item base
+        for item in "$orig_dir"/* "$orig_dir"/.[!.]* "$orig_dir"/..?*; do
+            [ -e "$item" ] || [ -L "$item" ] || continue
+            base="$(basename "$item")"
+            [ "$base" = "config.json" ] && continue
+            ln -s "$item" "$tmp_dir/$base"
+        done
+
+        if [ -f "$orig_dir/config.json" ]; then
+            if command -v jq >/dev/null 2>&1 \
+                && jq 'if type == "object" then del(.credsStore, .credHelpers, .auths) else {} end' "$orig_dir/config.json" > "$tmp_dir/config.json" 2>/dev/null; then
+                :
+            elif command -v python3 >/dev/null 2>&1; then
+                python3 - "$orig_dir/config.json" "$tmp_dir/config.json" <<'PY' 2>/dev/null || printf '{}\n' > "$tmp_dir/config.json"
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        data = json.load(fh)
+    if isinstance(data, dict):
+        for key in ("credsStore", "credHelpers", "auths"):
+            data.pop(key, None)
+    else:
+        data = {}
+except Exception:
+    data = {}
+with open(sys.argv[2], "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2)
+    fh.write("\n")
+PY
+            else
+                printf '{}\n' > "$tmp_dir/config.json"
+            fi
+        else
+            printf '{}\n' > "$tmp_dir/config.json"
+        fi
+    else
+        printf '{}\n' > "$tmp_dir/config.json"
+    fi
+
+    chmod 600 "$tmp_dir/config.json" 2>/dev/null || true
+    ANONYMOUS_DOCKER_CONFIG_DIR="$tmp_dir"
+}
+
+is_docker_credential_error() {
+    local file
+    for file in "$@"; do
+        [ -f "$file" ] || continue
+        if grep -Eiq \
+            'error getting credentials|keychain cannot be accessed|security -v unlock-keychain|docker-credential-|cannot autolaunch d-bus|org\.freedesktop\.secrets|pass store is uninitialized' \
+            "$file"; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 run_compose() {
     require_docker_compose
     build_compose_args
 
     local env_args=()
+    if [ "$USE_ANONYMOUS_DOCKER_CONFIG" = "true" ]; then
+        prepare_anonymous_docker_config
+        env_args+=("DOCKER_CONFIG=${ANONYMOUS_DOCKER_CONFIG_DIR}")
+    fi
     if [ -n "$DEPLOY_IMAGE_TAG" ]; then
         env_args+=("IMAGE_TAG=${DEPLOY_IMAGE_TAG}")
     fi
@@ -1263,6 +1347,71 @@ run_compose() {
     else
         "$GLEAN_DOCKER_CMD" "${COMPOSE_ARGS[@]}" "$@"
     fi
+}
+
+run_compose_with_cred_fallback() {
+    require_docker_compose
+
+    if [ "$USE_ANONYMOUS_DOCKER_CONFIG" = "true" ]; then
+        run_compose "$@"
+        return $?
+    fi
+
+    local tmp_run_dir out_fifo err_fifo out_log err_log out_pid err_pid rc
+    tmp_run_dir="$(mktemp -d)"
+    chmod 700 "$tmp_run_dir"
+    ACTIVE_RUN_TMP_DIR="$tmp_run_dir"
+    out_fifo="$tmp_run_dir/out.fifo"
+    err_fifo="$tmp_run_dir/err.fifo"
+    out_log="$tmp_run_dir/out.log"
+    err_log="$tmp_run_dir/err.log"
+    mkfifo "$out_fifo" "$err_fifo"
+
+    tee "$out_log" < "$out_fifo" &
+    out_pid=$!
+    tee "$err_log" < "$err_fifo" >&2 &
+    err_pid=$!
+
+    set +e
+    run_compose "$@" > "$out_fifo" 2> "$err_fifo"
+    rc=$?
+    set -e
+
+    wait "$out_pid" 2>/dev/null || true
+    wait "$err_pid" 2>/dev/null || true
+
+    local cred_err="false"
+    local is_keychain="false"
+    if [ "$rc" -ne 0 ] && is_docker_credential_error "$out_log" "$err_log"; then
+        cred_err="true"
+        if grep -Eiq 'keychain|unlock-keychain' "$out_log" "$err_log" 2>/dev/null; then
+            is_keychain="true"
+        fi
+    fi
+
+    rm -rf "$tmp_run_dir"
+    ACTIVE_RUN_TMP_DIR=""
+
+    if [ "$cred_err" = "true" ]; then
+        printf "\n"
+        warn "Docker credential helper failed (cannot access system keychain/credential store in this session)."
+        info "Retrying with an anonymous Docker config (stripping credsStore/credHelpers while preserving contexts & CLI plugins)..."
+        if [ "$is_keychain" = "true" ]; then
+            info "Tip: To unlock macOS Keychain for private registries, run: security -v unlock-keychain ~/Library/Keychains/login.keychain-db"
+        fi
+        USE_ANONYMOUS_DOCKER_CONFIG="true"
+        set +e
+        run_compose "$@"
+        rc=$?
+        set -e
+        if [ "$rc" -eq 0 ]; then
+            success "Completed using anonymous Docker registry config."
+        else
+            warn "Anonymous Docker retry also failed. If you pull private images, unlock your credential store and retry."
+        fi
+    fi
+
+    return "$rc"
 }
 
 # =============================================================================
@@ -1908,6 +2057,7 @@ cmd_up() {
 
     local user_args=()
     local has_detach_or_attach="false"
+    local is_foreground="false"
     local has_build_flag="false"
     local has_help="false"
     local arg
@@ -1915,10 +2065,15 @@ cmd_up() {
         case "$arg" in
             --foreground)
                 has_detach_or_attach="true"
+                is_foreground="true"
                 continue
                 ;;
-            -d|--detach|--attach|--exit-code-from|--exit-code-from=*)
+            -d|--detach)
                 has_detach_or_attach="true"
+                ;;
+            --attach|--exit-code-from|--exit-code-from=*)
+                has_detach_or_attach="true"
+                is_foreground="true"
                 ;;
             --build|--no-build)
                 has_build_flag="true"
@@ -1944,7 +2099,11 @@ cmd_up() {
     fi
 
     info "Running: $(format_compose_command) ${final_args[*]}"
-    run_compose "${final_args[@]}"
+    if [ "$has_help" = "true" ] || [ "$is_foreground" = "true" ]; then
+        run_compose "${final_args[@]}"
+    else
+        run_compose_with_cred_fallback "${final_args[@]}"
+    fi
 }
 
 cmd_down() {
@@ -1992,16 +2151,16 @@ cmd_pull() {
     require_saved_config
     ensure_compose_files "false"
     if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ "$#" -eq 0 ]; then
-        run_compose pull --ignore-buildable
+        run_compose_with_cred_fallback pull --ignore-buildable
     else
-        run_compose pull "$@"
+        run_compose_with_cred_fallback pull "$@"
     fi
 }
 
 cmd_build() {
     require_saved_config
     ensure_compose_files "true"
-    run_compose build "$@"
+    run_compose_with_cred_fallback build "$@"
 }
 
 cmd_exec() {
@@ -2428,6 +2587,7 @@ Global Options:
   -d, --dir <path>       Deployment directory (default: auto-detected)
   -c, --config <path>    Config file path (default: <dir>/.glean-deploy.conf)
   -y, --yes              Accept default confirmation prompts automatically
+  --anonymous            Bypass Docker credential store (useful over SSH / locked keychain)
   -h, --help             Show this help message
 
 Deployment Plan Commands:
@@ -2482,6 +2642,10 @@ main() {
                 ;;
             -y|--yes)
                 AUTO_YES="true"
+                shift
+                ;;
+            --anonymous)
+                USE_ANONYMOUS_DOCKER_CONFIG="true"
                 shift
                 ;;
             -h|--help)
