@@ -175,6 +175,10 @@ run()
                 f"--load-extension={ext}",
                 "about:blank",
             ]
+            # Hosted Ubuntu blocks user namespaces for the downloaded Chrome binary.
+            # This CI-only browser has a disposable profile and loads the loopback fixture.
+            if os.environ.get("GITHUB_ACTIONS") == "true":
+                command.insert(1, "--no-sandbox")
 
         logfile = root / "browser.log"
         with logfile.open("w") as log:
@@ -182,10 +186,19 @@ run()
                 command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True
             )
             try:
-                if not done.wait(60):
-                    result.update(
-                        passed=False, error=f"{browser} did not report test results"
-                    )
+                deadline = time.monotonic() + 60
+                while not done.wait(0.25):
+                    if (exit_code := process.poll()) is not None:
+                        result.update(
+                            passed=False,
+                            error=f"{browser} exited with code {exit_code}",
+                        )
+                        break
+                    if time.monotonic() >= deadline:
+                        result.update(
+                            passed=False, error=f"{browser} did not report test results"
+                        )
+                        break
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGTERM)
