@@ -136,16 +136,21 @@ detect_deploy_dir() {
     DEPLOY_DIR="$PWD"
 }
 
-resolve_path() {
+resolve_path_in_dir() {
     local input="$1"
+    local base="${2:-$DEPLOY_DIR}"
     if [ -z "$input" ]; then
         printf ""
         return
     fi
     case "$input" in
         /*) printf "%s" "$input" ;;
-        *)  printf "%s/%s" "$DEPLOY_DIR" "$input" ;;
+        *)  printf "%s/%s" "${base%/}" "$input" ;;
     esac
+}
+
+resolve_path() {
+    resolve_path_in_dir "$1" "$DEPLOY_DIR"
 }
 
 relativize_path() {
@@ -285,7 +290,7 @@ read_env_var() {
     local target_key="$2"
     [ -f "$file" ] || return 1
 
-    local line key val found=""
+    local line key val found="" matched="false"
     while IFS= read -r line || [ -n "$line" ]; do
         line="${line%$'\r'}"
         case "$line" in
@@ -301,12 +306,78 @@ read_env_var() {
                         esac
                     fi
                     found="$val"
+                    matched="true"
                 fi
                 ;;
         esac
     done < "$file"
 
+    [ "$matched" = "true" ] || return 1
     printf "%s" "$found"
+}
+
+read_env_var_from_list() {
+    local env_csv="$1"
+    local base_dir="$2"
+    local target_key="$3"
+
+    local result="" matched="false"
+    local IFS=','
+    local entry
+    for entry in $env_csv; do
+        entry="$(trim_whitespace "$entry")"
+        [ -n "$entry" ] || continue
+        local ep
+        ep="$(resolve_path_in_dir "$entry" "$base_dir")"
+        [ -f "$ep" ] || continue
+        local val
+        if val="$(read_env_var "$ep" "$target_key")"; then
+            result="$val"
+            matched="true"
+        fi
+    done
+
+    [ "$matched" = "true" ] || return 1
+    printf "%s" "$result"
+}
+
+primary_env_file_entry() {
+    local env_csv="${1:-$DEPLOY_ENV_FILE}"
+    local last=""
+    local IFS=','
+    local entry
+    for entry in $env_csv; do
+        entry="$(trim_whitespace "$entry")"
+        [ -n "$entry" ] || continue
+        last="$entry"
+    done
+    printf "%s" "${last:-.env}"
+}
+
+primary_env_file_path() {
+    local env_csv="${1:-$DEPLOY_ENV_FILE}"
+    local base_dir="${2:-$DEPLOY_DIR}"
+    resolve_path_in_dir "$(primary_env_file_entry "$env_csv")" "$base_dir"
+}
+
+format_env_files_display() {
+    local env_csv="${1:-$DEPLOY_ENV_FILE}"
+    local base_dir="${2:-$DEPLOY_DIR}"
+    local out=""
+    local IFS=','
+    local entry
+    for entry in $env_csv; do
+        entry="$(trim_whitespace "$entry")"
+        [ -n "$entry" ] || continue
+        local resolved
+        resolved="$(resolve_path_in_dir "$entry" "$base_dir")"
+        if [ -n "$out" ]; then
+            out="${out}, ${resolved}"
+        else
+            out="$resolved"
+        fi
+    done
+    printf "%s" "$out"
 }
 
 upsert_env_var() {
@@ -395,7 +466,7 @@ upsert_env_var() {
 
 sync_plan_to_env() {
     local env_path
-    env_path="$(resolve_path "$DEPLOY_ENV_FILE")"
+    env_path="$(primary_env_file_path "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
     upsert_env_var "$env_path" "IMAGE_TAG" "$DEPLOY_IMAGE_TAG"
     upsert_env_var "$env_path" "VECTOR_BACKEND" "$DEPLOY_VECTOR_BACKEND"
     if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
@@ -696,12 +767,24 @@ EOF
     fi
     DETECTED_EXTRA_COMPOSE_FILES="$extra_list"
 
-    # Parse env file label (take first if comma-separated)
+    # Parse all env files in order (later files override earlier files in Docker Compose)
     if [ -n "$env_files" ]; then
-        local first_env="${env_files%%,*}"
-        first_env="$(trim_whitespace "$first_env")"
-        if [ -n "$first_env" ]; then
-            DETECTED_ENV_FILE="$(relativize_path "$first_env" "$effective_dir")"
+        local env_list=""
+        local IFS=','
+        local ef
+        for ef in $env_files; do
+            ef="$(trim_whitespace "$ef")"
+            [ -n "$ef" ] || continue
+            local rel_ef
+            rel_ef="$(relativize_path "$ef" "$effective_dir")"
+            if [ -n "$env_list" ]; then
+                env_list="${env_list},${rel_ef}"
+            else
+                env_list="$rel_ef"
+            fi
+        done
+        if [ -n "$env_list" ]; then
+            DETECTED_ENV_FILE="$env_list"
         fi
     fi
 
@@ -754,14 +837,8 @@ EOF
 
     # Detect Chromium seccomp profile if sidecar is enabled
     if [ "$DETECTED_ARTICLE_RENDERER" = "true" ]; then
-        local env_abs seccomp_val=""
-        case "$DETECTED_ENV_FILE" in
-            /*) env_abs="$DETECTED_ENV_FILE" ;;
-            *)  env_abs="${effective_dir}/${DETECTED_ENV_FILE}" ;;
-        esac
-        if [ -f "$env_abs" ]; then
-            seccomp_val="$(read_env_var "$env_abs" "GLEAN_CHROMIUM_SECCOMP_PROFILE" || true)"
-        fi
+        local seccomp_val=""
+        seccomp_val="$(read_env_var_from_list "$DETECTED_ENV_FILE" "$effective_dir" "GLEAN_CHROMIUM_SECCOMP_PROFILE" || true)"
         if [ -z "$seccomp_val" ] && [ -n "$renderer_cid" ]; then
             local sec_opt
             sec_opt="$(docker_inspect_field "$renderer_cid" '{{range .HostConfig.SecurityOpt}}{{println .}}{{end}}' | awk -F= '$1 == "seccomp" {print substr($0, 9); exit}')"
@@ -795,14 +872,7 @@ EOF
     fi
 
     local env_abs_tag=""
-    local env_path_eff
-    case "$DETECTED_ENV_FILE" in
-        /*) env_path_eff="$DETECTED_ENV_FILE" ;;
-        *)  env_path_eff="${effective_dir}/${DETECTED_ENV_FILE}" ;;
-    esac
-    if [ -f "$env_path_eff" ]; then
-        env_abs_tag="$(read_env_var "$env_path_eff" "IMAGE_TAG" || true)"
-    fi
+    env_abs_tag="$(read_env_var_from_list "$DETECTED_ENV_FILE" "$effective_dir" "IMAGE_TAG" || true)"
 
     local chosen_tag=""
     if [ -n "$tag_from_image" ] && [ "$tag_from_image" != "local" ]; then
@@ -922,7 +992,7 @@ print_detected_summary() {
     if [ -n "$DETECTED_EXTRA_COMPOSE_FILES" ]; then
         printf "  Extra compose:      %s\n" "$DETECTED_EXTRA_COMPOSE_FILES"
     fi
-    printf "  Env file:           %s\n" "$DETECTED_ENV_FILE"
+    printf "  Env file(s):        %s\n" "$DETECTED_ENV_FILE"
     printf "  Version / tag:      %s%s%s (IMAGE_TAG=%s, channel=%s)\n" \
         "${C_BOLD}" "$DETECTED_RELEASE_TAG" "${C_RESET}" "$DETECTED_IMAGE_TAG" "$DETECTED_RELEASE_CHANNEL"
     if [ "$DETECTED_LOCAL_BUILD" = "true" ]; then
@@ -1120,10 +1190,18 @@ build_compose_args() {
 
     COMPOSE_ARGS+=("--project-directory" "$DEPLOY_DIR")
 
-    local env_path
-    env_path="$(resolve_path "$DEPLOY_ENV_FILE")"
-    if [ -f "$env_path" ]; then
-        COMPOSE_ARGS+=("--env-file" "$env_path")
+    if [ -n "$DEPLOY_ENV_FILE" ]; then
+        local IFS=','
+        local env_entry
+        for env_entry in $DEPLOY_ENV_FILE; do
+            env_entry="$(trim_whitespace "$env_entry")"
+            [ -n "$env_entry" ] || continue
+            local env_path
+            env_path="$(resolve_path "$env_entry")"
+            if [ -f "$env_path" ]; then
+                COMPOSE_ARGS+=("--env-file" "$env_path")
+            fi
+        done
     fi
 
     COMPOSE_ARGS+=("-f" "$(resolve_path "$(base_compose_filename)")")
@@ -1321,9 +1399,55 @@ get_local_backend_digest() {
 # .env Initialization & Validation
 # =============================================================================
 
+postgres_data_exists() {
+    command -v "$GLEAN_DOCKER_CMD" >/dev/null 2>&1 || return 1
+
+    local pg_cids pg_cid pg_wdir
+    if [ -n "$DEPLOY_PROJECT_NAME" ]; then
+        pg_cids="$("$GLEAN_DOCKER_CMD" ps -a \
+            --filter "label=com.docker.compose.project=${DEPLOY_PROJECT_NAME}" \
+            --filter "label=com.docker.compose.service=postgres" \
+            --format '{{.ID}}' 2>/dev/null || true)"
+        [ -n "$pg_cids" ] && return 0
+    else
+        pg_cids="$("$GLEAN_DOCKER_CMD" ps -a \
+            --filter "label=com.docker.compose.service=postgres" \
+            --format '{{.ID}}' 2>/dev/null || true)"
+        while IFS= read -r pg_cid; do
+            [ -n "$pg_cid" ] || continue
+            pg_wdir="$(docker_inspect_field "$pg_cid" '{{with .Config.Labels}}{{index . "com.docker.compose.project.working_dir"}}{{end}}')"
+            if [ -n "$pg_wdir" ] && [ "${pg_wdir%/}" = "${DEPLOY_DIR%/}" ]; then
+                return 0
+            fi
+        done <<EOF
+$pg_cids
+EOF
+    fi
+
+    local project_name="$DEPLOY_PROJECT_NAME"
+    if [ -z "$project_name" ]; then
+        project_name="$(to_lower "$(basename "$DEPLOY_DIR")" | tr -cd 'a-z0-9_-')"
+    fi
+    if [ -n "$project_name" ]; then
+        local vol
+        vol="$("$GLEAN_DOCKER_CMD" volume ls -q \
+            --filter "label=com.docker.compose.project=${project_name}" \
+            --filter "label=com.docker.compose.volume=postgres_data" 2>/dev/null | head -n 1 || true)"
+        [ -n "$vol" ] && return 0
+
+        vol="$("$GLEAN_DOCKER_CMD" volume ls -q \
+            --filter "name=^${project_name}_postgres_data$" 2>/dev/null | head -n 1 || true)"
+        [ -n "$vol" ] && return 0
+    fi
+
+    return 1
+}
+
 init_env_file_interactive() {
-    local env_path
-    env_path="$(resolve_path "$DEPLOY_ENV_FILE")"
+    local is_existing_deployment="${1:-false}"
+    local env_label env_path
+    env_label="$(primary_env_file_entry "$DEPLOY_ENV_FILE")"
+    env_path="$(primary_env_file_path "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
     local is_new="false"
 
     if [ ! -f "$env_path" ]; then
@@ -1344,22 +1468,32 @@ init_env_file_interactive() {
     fi
 
     local current_secret
-    current_secret="$(read_env_var "$env_path" "SECRET_KEY" || true)"
+    current_secret="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "SECRET_KEY" || true)"
     if [ -z "$current_secret" ]; then
         local generated_secret
         generated_secret="$(generate_secret 32)"
         upsert_env_var "$env_path" "SECRET_KEY" "$generated_secret"
-        success "Generated strong SECRET_KEY in ${DEPLOY_ENV_FILE}"
+        success "Generated strong SECRET_KEY in ${env_label}"
     fi
 
-    if [ "$is_new" = "true" ] || prompt_yes_no "Configure ports / database password / admin bootstrap in ${DEPLOY_ENV_FILE}?" "n"; then
+    local pg_initialized="false"
+    if [ "$is_new" != "true" ] || [ "$is_existing_deployment" = "true" ] || postgres_data_exists; then
+        pg_initialized="true"
+    fi
+
+    local env_prompt="Configure ports / admin bootstrap in ${env_label}?"
+    if [ "$pg_initialized" != "true" ]; then
+        env_prompt="Configure ports / database password / admin bootstrap in ${env_label}?"
+    fi
+
+    if [ "$is_new" = "true" ] || prompt_yes_no "$env_prompt" "n"; then
         local cur_web cur_admin cur_pg cur_create_admin cur_admin_user cur_admin_pass
-        cur_web="$(read_env_var "$env_path" "WEB_PORT" || true)"; cur_web="${cur_web:-80}"
-        cur_admin="$(read_env_var "$env_path" "ADMIN_PORT" || true)"; cur_admin="${cur_admin:-3001}"
-        cur_pg="$(read_env_var "$env_path" "POSTGRES_PASSWORD" || true)"
-        cur_create_admin="$(read_env_var "$env_path" "CREATE_ADMIN" || true)"; cur_create_admin="${cur_create_admin:-false}"
-        cur_admin_user="$(read_env_var "$env_path" "ADMIN_USERNAME" || true)"; cur_admin_user="${cur_admin_user:-admin}"
-        cur_admin_pass="$(read_env_var "$env_path" "ADMIN_PASSWORD" || true)"
+        cur_web="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "WEB_PORT" || true)"; cur_web="${cur_web:-80}"
+        cur_admin="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "ADMIN_PORT" || true)"; cur_admin="${cur_admin:-3001}"
+        cur_pg="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "POSTGRES_PASSWORD" || true)"
+        cur_create_admin="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "CREATE_ADMIN" || true)"; cur_create_admin="${cur_create_admin:-false}"
+        cur_admin_user="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "ADMIN_USERNAME" || true)"; cur_admin_user="${cur_admin_user:-admin}"
+        cur_admin_pass="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "ADMIN_PASSWORD" || true)"
 
         local new_web new_admin
         new_web="$(prompt_input "Web interface port (WEB_PORT)" "$cur_web")"
@@ -1368,17 +1502,19 @@ init_env_file_interactive() {
         upsert_env_var "$env_path" "ADMIN_PORT" "$new_admin"
 
         if [ -z "$cur_pg" ] || [ "$cur_pg" = "glean" ]; then
-            if prompt_yes_no "Generate a strong random PostgreSQL password (POSTGRES_PASSWORD)?" "y"; then
+            if [ "$pg_initialized" = "true" ]; then
+                info "Preserving existing POSTGRES_PASSWORD (PostgreSQL only applies POSTGRES_PASSWORD on an empty data volume; rotate the role password in PostgreSQL before changing ${env_label})."
+            elif prompt_yes_no "Generate a strong random PostgreSQL password (POSTGRES_PASSWORD)?" "y"; then
                 local new_pg
                 new_pg="$(generate_secret 18)"
                 upsert_env_var "$env_path" "POSTGRES_PASSWORD" "$new_pg"
-                success "Generated POSTGRES_PASSWORD in ${DEPLOY_ENV_FILE}"
+                success "Generated POSTGRES_PASSWORD in ${env_label}"
             fi
         fi
 
         local admin_default="n"
         [ "$cur_create_admin" = "true" ] && admin_default="y"
-        if [ "$is_new" = "true" ]; then admin_default="y"; fi
+        if [ "$is_new" = "true" ] && [ "$is_existing_deployment" != "true" ]; then admin_default="y"; fi
 
         if prompt_yes_no "Auto-create initial admin account on first startup (CREATE_ADMIN)?" "$admin_default"; then
             upsert_env_var "$env_path" "CREATE_ADMIN" "true"
@@ -1401,8 +1537,9 @@ init_env_file_interactive() {
 }
 
 ensure_env_ready_for_up() {
-    local env_path
-    env_path="$(resolve_path "$DEPLOY_ENV_FILE")"
+    local env_label env_path
+    env_label="$(primary_env_file_entry "$DEPLOY_ENV_FILE")"
+    env_path="$(primary_env_file_path "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
     if [ ! -f "$env_path" ]; then
         warn "${env_path} does not exist yet."
         if [ -f "$DEPLOY_DIR/.env.example" ]; then
@@ -1416,13 +1553,13 @@ ensure_env_ready_for_up() {
     fi
 
     local secret_val debug_val
-    secret_val="$(read_env_var "$env_path" "SECRET_KEY" || true)"
-    debug_val="$(to_lower "$(read_env_var "$env_path" "DEBUG" || true)")"
+    secret_val="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "SECRET_KEY" || true)"
+    debug_val="$(to_lower "$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "DEBUG" || true)")"
     if [ -z "$secret_val" ] && [ "$debug_val" != "true" ]; then
         warn "SECRET_KEY is empty in ${DEPLOY_ENV_FILE} (required when DEBUG=false)."
         if prompt_yes_no "Generate a secure SECRET_KEY automatically?" "y"; then
             upsert_env_var "$env_path" "SECRET_KEY" "$(generate_secret 32)"
-            success "Generated SECRET_KEY in ${DEPLOY_ENV_FILE}"
+            success "Generated SECRET_KEY in ${env_label}"
         fi
     fi
 }
@@ -1437,7 +1574,7 @@ cmd_show_config() {
     header "Glean Deployment Plan"
     printf "  Config file:        %s\n" "$CONFIG_FILE"
     printf "  Deploy directory:   %s\n" "$DEPLOY_DIR"
-    printf "  Env file:           %s\n" "$(resolve_path "$DEPLOY_ENV_FILE")"
+    printf "  Env file(s):        %s\n" "$(format_env_files_display "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
     printf "  Vector backend:     %s%s%s (%s)\n" "${C_BOLD}" "$DEPLOY_VECTOR_BACKEND" "${C_RESET}" "$(base_compose_filename)"
     if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ]; then
         printf "  Chromium sidecar:   %senabled%s (docker-compose.article-renderer.yml)\n" "${C_GREEN}" "${C_RESET}"
@@ -1710,8 +1847,8 @@ cmd_init_or_config() {
 
     # 4. Environment File Setup
     printf "\n%s4. Environment Configuration (.env):%s\n" "${C_BOLD}" "${C_RESET}"
-    DEPLOY_ENV_FILE="$(prompt_input "Environment file path" "$DEPLOY_ENV_FILE")"
-    init_env_file_interactive
+    DEPLOY_ENV_FILE="$(prompt_input "Environment file path(s) (comma-separated)" "$DEPLOY_ENV_FILE")"
+    init_env_file_interactive "$had_existing"
 
     # 5. Optional Extra Compose Files / Project Name
     printf "\n%s5. Advanced Options (optional):%s\n" "${C_BOLD}" "${C_RESET}"
@@ -1892,16 +2029,12 @@ load_plan_or_fallback() {
         apply_detected_to_plan_vars
         return 0
     fi
-    local fallback_env
-    fallback_env="$(resolve_path "$DEPLOY_ENV_FILE")"
-    if [ -f "$fallback_env" ]; then
-        local env_tag
-        env_tag="$(read_env_var "$fallback_env" "IMAGE_TAG" || true)"
-        if [ -n "$env_tag" ]; then
-            normalize_tags "$env_tag"
-            DEPLOY_RELEASE_TAG="$NORM_RELEASE_TAG"
-            DEPLOY_IMAGE_TAG="$NORM_IMAGE_TAG"
-        fi
+    local env_tag
+    env_tag="$(read_env_var_from_list "$DEPLOY_ENV_FILE" "$DEPLOY_DIR" "IMAGE_TAG" || true)"
+    if [ -n "$env_tag" ]; then
+        normalize_tags "$env_tag"
+        DEPLOY_RELEASE_TAG="$NORM_RELEASE_TAG"
+        DEPLOY_IMAGE_TAG="$NORM_IMAGE_TAG"
     fi
 }
 

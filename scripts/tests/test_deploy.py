@@ -190,6 +190,36 @@ if args and args[0] == "ps":
             print(c["id"])
     sys.exit(0)
 
+if args and args[0] == "volume" and len(args) > 1 and args[1] == "ls":
+    vol_path = os.environ.get("MOCK_DOCKER_VOLUMES_FILE", "")
+    volumes = []
+    if vol_path and os.path.exists(vol_path):
+        with open(vol_path, encoding="utf-8") as fh:
+            volumes = json.load(fh)
+    filters = []
+    i = 2
+    while i < len(args):
+        if args[i] == "--filter" and i + 1 < len(args):
+            filters.append(args[i + 1])
+            i += 2
+        else:
+            i += 1
+    for v in volumes:
+        matched = True
+        for f in filters:
+            if f.startswith("label="):
+                kv = f[len("label="):]
+                k, _, val = kv.partition("=")
+                if v.get("labels", {{}}).get(k) != val:
+                    matched = False
+            elif f.startswith("name="):
+                pat = f[len("name="):]
+                if not re.search(pat, v.get("name", "")):
+                    matched = False
+        if matched:
+            print(v["name"])
+    sys.exit(0)
+
 if args and args[0] == "inspect":
     fmt = ""
     target = args[-1]
@@ -1116,6 +1146,184 @@ class DeployScriptTest(unittest.TestCase):
         self.assertIn("Aborted cross-directory adoption", res.stderr)
         self.assertFalse((self.deploy_dir / ".glean-deploy.conf").exists())
         self.assertFalse((other_dir / ".glean-deploy.conf").exists())
+
+    def test_reconfigure_preserves_default_postgres_password(self) -> None:
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_ARTICLE_RENDERER="false",
+        )
+        (self.deploy_dir / ".env").write_text(
+            "SECRET_KEY=0123456789abcdef0123456789abcdef\n"
+            "POSTGRES_PASSWORD=glean\n"
+            "WEB_PORT=80\n"
+            "ADMIN_PORT=3001\n",
+            encoding="utf-8",
+        )
+
+        # Run `config`, opt in to configuring env ('y'), change WEB_PORT to 8081,
+        # keep ADMIN_PORT default, skip CREATE_ADMIN ('n'), skip advanced ('n'), don't start ('n').
+        # Note: must NOT prompt to regenerate POSTGRES_PASSWORD!
+        answers = (
+            "\n".join(
+                [
+                    "1",  # pgvector
+                    "n",  # sidecar
+                    "1",  # stable
+                    "1",  # latest
+                    "",  # env file (.env)
+                    "y",  # configure ports / admin bootstrap
+                    "8081",  # WEB_PORT
+                    "",  # ADMIN_PORT
+                    "n",  # CREATE_ADMIN
+                    "n",  # advanced
+                    "n",  # start now
+                ]
+            )
+            + "\n"
+        )
+        res = self.run_deploy("config", stdin=answers)
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("Preserving existing POSTGRES_PASSWORD", res.stdout)
+        env_text = (self.deploy_dir / ".env").read_text(encoding="utf-8")
+        self.assertIn("POSTGRES_PASSWORD=glean", env_text)
+        self.assertIn("WEB_PORT=8081", env_text)
+
+    def test_init_preserves_postgres_password_when_existing_volume_detected(self) -> None:
+        # Simulate an existing postgres_data volume with no .env created yet
+        volumes_file = self.root / "volumes.json"
+        volumes_file.write_text(
+            json.dumps(
+                [
+                    {
+                        "name": f"{self.deploy_dir.name}_postgres_data",
+                        "labels": {
+                            "com.docker.compose.project": self.deploy_dir.name,
+                            "com.docker.compose.volume": "postgres_data",
+                        },
+                    }
+                ]
+            ),
+            encoding="utf-8",
+        )
+
+        # Fresh `init` without .env, but existing volume -> must NOT prompt/overwrite POSTGRES_PASSWORD
+        answers = (
+            "\n".join(
+                [
+                    "1",  # pgvector
+                    "n",  # sidecar
+                    "1",  # stable
+                    "1",  # latest
+                    "",  # env file (.env)
+                    "",  # WEB_PORT default
+                    "",  # ADMIN_PORT default
+                    "n",  # CREATE_ADMIN
+                    "n",  # advanced
+                    "n",  # start now
+                ]
+            )
+            + "\n"
+        )
+        res = self.run_deploy(
+            "init",
+            stdin=answers,
+            env_extra={"MOCK_DOCKER_VOLUMES_FILE": str(volumes_file)},
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("Preserving existing POSTGRES_PASSWORD", res.stdout)
+        env_text = (self.deploy_dir / ".env").read_text(encoding="utf-8")
+        self.assertIn("POSTGRES_PASSWORD=glean", env_text)
+
+    def test_adopt_preserves_multiple_env_files_in_order(self) -> None:
+        seccomp = self.deploy_dir / "chromium-seccomp.json"
+        seccomp.write_text('{"defaultAction":"SCMP_ACT_ERRNO"}\n', encoding="utf-8")
+        base_env = self.deploy_dir / ".env"
+        prod_env = self.deploy_dir / ".env.production"
+        base_env_orig = (
+            "SECRET_KEY=\n"
+            "POSTGRES_PASSWORD=base-pass\n"
+            "IMAGE_TAG=0.2.7\n"
+            "GLEAN_CHROMIUM_SECCOMP_PROFILE=stale-seccomp.json\n"
+        )
+        prod_env_orig = (
+            "SECRET_KEY=prod-secret-0123456789abcdef0123456789abcdef\n"
+            "POSTGRES_PASSWORD=prod-pass\n"
+            "IMAGE_TAG=0.3.0\n"
+            f"GLEAN_CHROMIUM_SECCOMP_PROFILE={seccomp}\n"
+        )
+        base_env.write_text(base_env_orig, encoding="utf-8")
+        prod_env.write_text(prod_env_orig, encoding="utf-8")
+
+        containers_file = self.write_mock_containers(
+            [
+                {
+                    "id": "cid-backend-multi-env",
+                    "name": "glean-backend",
+                    "status": "running",
+                    "image": "ghcr.io/leslieleung/glean-backend:0.3.0",
+                    "env": ["VECTOR_BACKEND=pgvector"],
+                    "labels": {
+                        "com.docker.compose.project": "prodglean",
+                        "com.docker.compose.service": "backend",
+                        "com.docker.compose.project.working_dir": str(self.deploy_dir),
+                        "com.docker.compose.project.config_files": ",".join(
+                            [
+                                str(self.deploy_dir / "docker-compose.pgvector.yml"),
+                                str(self.deploy_dir / "docker-compose.article-renderer.yml"),
+                            ]
+                        ),
+                        "com.docker.compose.project.environment_file": f"{base_env},{prod_env}",
+                    },
+                },
+                {
+                    "id": "cid-renderer-multi-env",
+                    "name": "prodglean-article-renderer-1",
+                    "status": "running",
+                    "image": "prodglean-article-renderer:latest",
+                    "labels": {
+                        "com.docker.compose.project": "prodglean",
+                        "com.docker.compose.service": "article-renderer",
+                    },
+                },
+            ]
+        )
+
+        # Adopt must preserve both env files in exact order and resolve effective values from later file
+        res = self.run_deploy(
+            "-y", "adopt", env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers_file)}
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        conf = (self.deploy_dir / ".glean-deploy.conf").read_text(encoding="utf-8")
+        self.assertIn("DEPLOY_ENV_FILE=.env,.env.production", conf)
+        self.assertIn("DEPLOY_CHROMIUM_SECCOMP_PROFILE=chromium-seccomp.json", conf)
+
+        # `up` must pass both --env-file flags in order and see SECRET_KEY from .env.production
+        res = self.run_deploy("up")
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertEqual(base_env.read_text(encoding="utf-8"), base_env_orig)
+        self.assertEqual(prod_env.read_text(encoding="utf-8"), prod_env_orig)
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 1)
+        args = calls[0]["args"]
+        env_flag_values = [args[i + 1] for i, a in enumerate(args) if a == "--env-file"]
+        self.assertEqual(env_flag_values, [str(base_env), str(prod_env)])
+
+        # Switching version updates the highest-precedence (last) env file so overrides take effect
+        res = self.run_deploy("version", "v0.3.1-alpha.6", "--no-apply")
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("IMAGE_TAG=0.3.1-alpha.6", prod_env.read_text(encoding="utf-8"))
+        self.assertEqual(base_env.read_text(encoding="utf-8"), base_env_orig)
+
+        # Real docker compose config honors multi --env-file precedence
+        if shutil.which("docker"):
+            real = self.run_deploy(
+                "compose",
+                "config",
+                env_extra={"GLEAN_DOCKER_CMD": "docker"},
+            )
+            self.assertEqual(real.returncode, 0, msg=real.stdout + real.stderr)
+            self.assertIn("prod-pass", real.stdout)
+            self.assertIn("prod-secret-0123456789abcdef0123456789abcdef", real.stdout)
 
 
 if __name__ == "__main__":
