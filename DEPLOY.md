@@ -24,6 +24,29 @@ This guide provides comprehensive instructions for deploying Glean in production
 
 The default deployment uses PostgreSQL's pgvector extension for vector storage.
 
+### Interactive Deployment Script (Recommended)
+
+Use [deploy.sh](deploy.sh) to interactively configure and manage your deployment. It saves your deployment plan (vector backend, optional Chromium article-renderer sidecar, release channel, and pinned version) to `.glean-deploy.conf`, automatically detects and seamlessly adopts existing Glean deployments without restarting containers, wraps common `docker compose` commands, checks for updates, and lets you switch versions from GitHub Releases:
+
+```bash
+# Run interactive setup wizard (auto-detects existing deployment, or opens menu once configured)
+./deploy.sh
+
+# Seamlessly detect & adopt an already running Glean deployment (preserves project name, volumes, and compose files)
+./deploy.sh detect
+./deploy.sh adopt
+
+# Common commands using the saved deployment plan
+./deploy.sh up            # Start services (adds --build when Chromium sidecar is enabled)
+./deploy.sh down          # Stop and remove containers
+./deploy.sh logs          # Follow logs (or: ./deploy.sh logs backend -f)
+./deploy.sh pull          # Pull updated images
+./deploy.sh ps            # Show service status
+./deploy.sh check-update  # Check for newer releases / GHCR 'latest' digest
+./deploy.sh version       # Fetch GitHub Releases and switch version interactively
+./deploy.sh config        # Reconfigure saved deployment plan
+```
+
 ### Default: pgvector
 
 ```bash
