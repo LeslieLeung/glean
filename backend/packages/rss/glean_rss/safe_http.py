@@ -548,7 +548,10 @@ async def safe_fetch_bytes(
     Protects against unbounded response buffering and gzip decompression bombs
     by tracking decompressed bytes incrementally via ``response.aiter_bytes()``.
     """
-    async with client.stream("GET", url, headers=headers) as response:
+    stream = (
+        client.stream("GET", url) if headers is None else client.stream("GET", url, headers=headers)
+    )
+    async with stream as response:
         if return_on_304 and response.status_code == 304:
             return b"", response
 

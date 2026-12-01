@@ -8,6 +8,7 @@ import json
 from functools import reduce
 from math import ceil
 from operator import add
+from uuid import UUID, uuid5
 
 from arq.connections import ArqRedis
 from sqlalchemy import case, false, func, or_, select
@@ -17,6 +18,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from glean_core import get_logger
 from glean_core.schemas.bookmark import (
+    AnnotationCreate,
     AnnotationResponse,
     BookmarkCreate,
     BookmarkFolderSimple,
@@ -26,6 +28,7 @@ from glean_core.schemas.bookmark import (
     BookmarkSearchMatch,
     BookmarkTagSimple,
     BookmarkUpdate,
+    EntryAnnotationResponse,
 )
 from glean_database.models import (
     Bookmark,
@@ -44,6 +47,7 @@ from glean_database.search_text import html_text
 from glean_rss import strip_html_tags
 
 from .article_content import article_content_for
+from .bookmark_knowledge_service import BookmarkKnowledgeService
 
 logger = get_logger(__name__)
 
@@ -352,11 +356,34 @@ class BookmarkService:
         Raises:
             ValueError: If entry not found, user not subscribed, or validation fails.
         """
+        bookmark, needs_metadata_fetch, already_exists = await self._prepare_bookmark(user_id, data)
+        await self.session.commit()
+        result = await self.get_bookmark(bookmark.id, user_id)
+        result.already_exists = already_exists
+        return result, needs_metadata_fetch
+
+    async def create_entry_annotation(
+        self, user_id: str, entry_id: str, data: AnnotationCreate, request_id: UUID | None = None
+    ) -> EntryAnnotationResponse:
+        """Save the RSS article and its annotation in the same transaction."""
+        bookmark, _, _ = await self._prepare_bookmark(
+            user_id, BookmarkCreate(entry_id=entry_id), use_rss_summary=True
+        )
+        await self.session.flush()
+        annotation_id = str(uuid5(UUID(bookmark.id), str(request_id))) if request_id else None
+        annotation = await BookmarkKnowledgeService(self.session).create_annotation(
+            bookmark.id, user_id, data, annotation_id=annotation_id
+        )
+        return EntryAnnotationResponse(bookmark_id=bookmark.id, annotation=annotation)
+
+    async def _prepare_bookmark(
+        self, user_id: str, data: BookmarkCreate, *, use_rss_summary: bool = False
+    ) -> tuple[Bookmark, bool, bool]:
         # Serialize creates per owner, including cross-source duplicates.
         await self.session.execute(select(User.id).where(User.id == user_id).with_for_update())
         entry_id = data.entry_id
         entry = None
-        article_content = None
+        content = None
         url = data.url
         source_name = None
         if data.entry_id:
@@ -372,13 +399,18 @@ class BookmarkService:
             if not sub_result.scalar_one_or_none():
                 raise ValueError("Not subscribed to this feed")
 
-            article_content = await self.session.scalar(
+            content = await self.session.scalar(
                 select(article_content_for(user_id)).where(Entry.id == entry.id)
             )
             url = entry.url
             source_name = await self.session.scalar(
                 select(Feed.title).where(Feed.id == entry.feed_id)
             )
+        if use_rss_summary and entry:
+            content = content or entry.summary
+            if not content:
+                raise ValueError("RSS article content is required for highlighting")
+
         conditions: list[ColumnElement[bool]] = []
         if data.entry_id:
             conditions.append(Bookmark.entry_id == data.entry_id)
@@ -394,18 +426,18 @@ class BookmarkService:
                 case((Bookmark.entry_id == entry_id, 0), else_=1)
             )
         existing = await self.session.scalar(
-            existing_stmt.order_by(Bookmark.created_at, Bookmark.id).limit(1)
+            existing_stmt.order_by(Bookmark.created_at, Bookmark.id).limit(1).with_for_update()
         )
         if existing:
+            if use_rss_summary and not existing.content:
+                existing.content = content
+                existing.snapshot_status = "done"
             # Attach an external save to its RSS entry without replacing user metadata.
             if entry and not existing.entry_id:
                 existing.entry_id = entry.id
-                existing.content = existing.content or article_content
-            await self.session.commit()
-            result = await self.get_bookmark(existing.id, user_id)
-            result.already_exists = True
-            return result, False
-        needs_metadata_fetch = bool(url) and not article_content
+                existing.content = existing.content or content
+            return existing, False, True
+        needs_metadata_fetch = bool(url) and not content
         bookmark = Bookmark(
             user_id=user_id,
             entry_id=data.entry_id,
@@ -414,11 +446,9 @@ class BookmarkService:
             excerpt=data.excerpt
             if data.excerpt is not None
             else (
-                strip_html_tags(entry.summary or article_content or "", max_length=200)
-                if entry
-                else None
+                strip_html_tags(entry.summary or content or "", max_length=200) if entry else None
             ),
-            content=article_content,
+            content=content,
             source_type="rss" if entry else "external",
             source_name=source_name,
             title_edited=bool(data.title),
@@ -448,10 +478,7 @@ class BookmarkService:
             if tag_result.scalar_one_or_none():
                 self.session.add(BookmarkTag(bookmark_id=bookmark.id, tag_id=tag_id))
 
-        await self.session.commit()
-
-        # Return with associations
-        return await self.get_bookmark(bookmark.id, user_id), needs_metadata_fetch
+        return bookmark, needs_metadata_fetch, False
 
     async def update_bookmark(
         self, bookmark_id: str, user_id: str, data: BookmarkUpdate
@@ -503,8 +530,6 @@ class BookmarkService:
             raise ValueError("Bookmark not found")
         if self.redis_pool:
             snapshot = (await self.get_bookmark(bookmark_id, user_id)).model_dump(mode="json")
-            from .bookmark_knowledge_service import BookmarkKnowledgeService
-
             knowledge = BookmarkKnowledgeService(self.session)
             snapshot.update(
                 title_edited=bookmark.title_edited,
@@ -536,8 +561,10 @@ class BookmarkService:
                 raise RuntimeError("Queue unavailable")
             await self.redis_pool.enqueue_job("fetch_bookmark_metadata_task", bookmark_id)
         except Exception:
-            bookmark = await self.session.get(Bookmark, bookmark_id)
-            if bookmark:
+            bookmark = await self.session.get(
+                Bookmark, bookmark_id, with_for_update=True, populate_existing=True
+            )
+            if bookmark and bookmark.snapshot_status == "pending":
                 bookmark.snapshot_status = "failed"
                 await self.session.commit()
             logger.exception("Unable to queue bookmark content")

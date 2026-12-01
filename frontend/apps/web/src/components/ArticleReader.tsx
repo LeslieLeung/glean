@@ -2,7 +2,7 @@ import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery'
 import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useContentRenderer } from '../hooks/useContentRenderer'
 import { useUpdateEntryState } from '../hooks/useEntries'
-import { useToggleEntryBookmark } from '../hooks/useToggleEntryBookmark'
+import { useCreateEntryAnnotation, useToggleEntryBookmark } from '../hooks/useToggleEntryBookmark'
 import { useTranslation } from '@glean/i18n'
 import type { EntryWithState } from '@glean/types'
 import {
@@ -153,6 +153,9 @@ export function ArticleReader({
   }
   const updateMutation = useUpdateEntryState(entry.id)
   const bookmarkMutation = useToggleEntryBookmark(entry, onBookmarkChange)
+  const annotationMutation = useCreateEntryAnnotation()
+  const archiveBusy = bookmarkMutation.isPending || annotationMutation.isPending
+  const savedBookmarkId = bookmarkId ?? entry.bookmark_id ?? undefined
   const source = entry.content || entry.summary
   const articleHtml = useMemo(() => {
     if (!source) return ''
@@ -195,6 +198,24 @@ export function ArticleReader({
       data: { read_later: !entry.read_later },
     })
   }
+
+  const knowledge = (savedBookmarkId || articleHtml) && (
+    <BookmarkKnowledge
+      key={`${entry.id}:${savedBookmarkId ?? ''}`}
+      bookmarkId={savedBookmarkId}
+      contentRef={contentRef}
+      scrollContainerRef={scrollContainerRef}
+      contentKey={articleHtml}
+      canHighlight={!!articleHtml && (!bookmarkId || !!entry.content)}
+      mobile={isMobile}
+      archivePending={bookmarkMutation.isPending}
+      createForEntry={
+        bookmarkId
+          ? undefined
+          : async (data) => (await annotationMutation.mutateAsync({ entry, data })).annotation
+      }
+    />
+  )
 
   return (
     <div className="bg-background relative flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -344,26 +365,17 @@ export function ArticleReader({
               variant="ghost"
               size="sm"
               onClick={() => bookmarkMutation.mutate()}
-              disabled={bookmarkMutation.isPending}
+              disabled={archiveBusy}
               className={`action-btn ${bookmarkAnimation} ${entry.is_bookmarked ? 'text-primary' : 'text-muted-foreground'}`}
             >
-              {bookmarkMutation.isPending ? (
+              {archiveBusy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Archive className="h-4 w-4" />
               )}
               <span>{entry.is_bookmarked ? t('actions.archived') : t('actions.archive')}</span>
             </Button>
-            {bookmarkId && (
-              <BookmarkKnowledge
-                key={bookmarkId}
-                bookmarkId={bookmarkId}
-                contentRef={contentRef}
-                scrollContainerRef={scrollContainerRef}
-                contentKey={articleHtml}
-                canHighlight={!!entry.content}
-              />
-            )}
+            {knowledge}
           </div>
         </div>
       )}
@@ -473,12 +485,12 @@ export function ArticleReader({
 
             <button
               onClick={() => bookmarkMutation.mutate()}
-              disabled={bookmarkMutation.isPending}
+              disabled={archiveBusy}
               className={`action-btn action-btn-mobile ${bookmarkAnimation} transition-colors ${
                 entry.is_bookmarked ? 'text-primary' : 'text-muted-foreground'
               } disabled:opacity-50`}
             >
-              {bookmarkMutation.isPending ? (
+              {archiveBusy ? (
                 <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
                 <Archive className="h-5 w-5" />
@@ -487,17 +499,7 @@ export function ArticleReader({
                 {entry.is_bookmarked ? t('actions.archived') : t('actions.archive')}
               </span>
             </button>
-            {bookmarkId && (
-              <BookmarkKnowledge
-                key={bookmarkId}
-                bookmarkId={bookmarkId}
-                contentRef={contentRef}
-                scrollContainerRef={scrollContainerRef}
-                contentKey={articleHtml}
-                canHighlight={!!entry.content}
-                mobile
-              />
-            )}
+            {knowledge}
           </div>
         </div>
       )}

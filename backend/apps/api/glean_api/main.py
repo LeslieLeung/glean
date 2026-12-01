@@ -42,7 +42,9 @@ from .routers import (
     bookmarks,
     entries,
     feeds,
+    fever,
     folders,
+    greader,
     preference,
     system,
     tags,
@@ -95,6 +97,8 @@ def get_oss_routers() -> list[RouterConfig]:
         (preference.router, "/api/preference", ["Preference"]),
         (system.router, "/api/system", ["System"]),
         (api_tokens.router, "/api/tokens", ["API Tokens"]),
+        (fever.router, "/api", ["Fever"]),
+        (greader.router, "/api/greader.php", ["Google Reader"]),
     ]
 
 

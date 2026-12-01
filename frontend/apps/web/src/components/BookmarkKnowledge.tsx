@@ -27,19 +27,25 @@ export function BookmarkKnowledge({
   contentKey,
   canHighlight,
   mobile = false,
+  createForEntry,
+  archivePending = false,
 }: {
-  bookmarkId: string
+  bookmarkId?: string
   contentRef: RefObject<HTMLElement | null>
   scrollContainerRef?: RefObject<HTMLElement | null>
   contentKey: string
   canHighlight: boolean
   mobile?: boolean
+  createForEntry?: (
+    data: AnnotationAnchor & { body: string; color: AnnotationColor }
+  ) => Promise<BookmarkAnnotation>
+  archivePending?: boolean
 }) {
   const { t } = useTranslation('bookmarks')
   const note = useBookmarkNote(bookmarkId)
   const [open, setOpen] = useState(false)
   const [annotations, setAnnotations] = useState<BookmarkAnnotation[]>([])
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(!!bookmarkId)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -57,6 +63,7 @@ export function BookmarkKnowledge({
     scrollContainerRef
   )
   useEffect(() => {
+    if (!bookmarkId) return
     let active = true
     bookmarkService
       .getAnnotations(bookmarkId)
@@ -77,6 +84,7 @@ export function BookmarkKnowledge({
     }
   }, [bookmarkId])
   const reload = async () => {
+    if (!bookmarkId) return
     setLoading(true)
     try {
       setAnnotations(await bookmarkService.getAnnotations(bookmarkId))
@@ -88,24 +96,24 @@ export function BookmarkKnowledge({
     }
   }
   const create = async (anchor: AnnotationAnchor, body = '', color: AnnotationColor = 'yellow') => {
-    if (busy) return
+    if (busy || archivePending || (!createForEntry && !bookmarkId)) return
+    dismissSelection()
     setBusy(true)
     setError('')
     try {
-      const item = await bookmarkService.createAnnotation(bookmarkId, {
-        ...anchor,
-        body,
-        color,
-      })
+      const data = { ...anchor, body, color }
+      const item = createForEntry
+        ? await createForEntry(data)
+        : await bookmarkService.createAnnotation(bookmarkId!, data)
       setAnnotations((items) => [...items, item])
       setSelectedId(item.id)
       setPending(null)
       setNewBody('')
       setNewColor('yellow')
-      clearSelection()
-      window.getSelection()?.removeAllRanges()
     } catch {
       setPending(anchor)
+      setNewBody(body)
+      setNewColor(color)
       setError('saveFailed')
       setOpen(true)
     } finally {
@@ -113,6 +121,7 @@ export function BookmarkKnowledge({
     }
   }
   const update = async (item: BookmarkAnnotation, body: string, color: AnnotationColor) => {
+    if (!bookmarkId) return false
     setBusy(true)
     setError('')
     try {
@@ -140,6 +149,7 @@ export function BookmarkKnowledge({
     }
   }
   const remove = async (item: BookmarkAnnotation) => {
+    if (!bookmarkId) return
     setBusy(true)
     setError('')
     try {
@@ -168,6 +178,10 @@ export function BookmarkKnowledge({
   const openAnnotateForSelection = () => {
     if (!selection) return
     setPending(selection)
+    setNewBody('')
+    setNewColor('yellow')
+    setError('')
+    dismissSelection()
     setOpen(true)
   }
   const dismissSelection = () => {
@@ -177,22 +191,24 @@ export function BookmarkKnowledge({
   return (
     <>
       <div className="contents">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setOpen(true)}
-          aria-label={t('knowledge.title')}
-          className={actionButtonClass}
-        >
-          <NotebookPen className={iconClass} />
-          <span className={labelClass}>
-            {t(mobile ? 'knowledge.shortTitle' : 'knowledge.title')}
-            {annotations.length > 0 && (
-              <span className="text-muted-foreground ml-1.5">{annotations.length}</span>
-            )}
-          </span>
-        </Button>
-        {canHighlight && selection && (
+        {bookmarkId && (
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => setOpen(true)}
+            aria-label={t('knowledge.title')}
+            className={actionButtonClass}
+          >
+            <NotebookPen className={iconClass} />
+            <span className={labelClass}>
+              {t(mobile ? 'knowledge.shortTitle' : 'knowledge.title')}
+              {annotations.length > 0 && (
+                <span className="text-muted-foreground ml-1.5">{annotations.length}</span>
+              )}
+            </span>
+          </Button>
+        )}
+        {canHighlight && selection && !createForEntry && (
           <>
             <Button
               variant="ghost"
@@ -233,7 +249,7 @@ export function BookmarkKnowledge({
           rect={selectionRect}
           scrollContainerRef={scrollContainerRef}
           mobile={mobile}
-          disabled={busy || loading}
+          disabled={busy || loading || archivePending}
           onHighlight={() => create(selection)}
           onAnnotate={openAnnotateForSelection}
           onDismiss={dismissSelection}
@@ -248,41 +264,47 @@ export function BookmarkKnowledge({
       >
         <SheetPopup className="w-full sm:max-w-md">
           <SheetHeader>
-            <SheetTitle>{t('knowledge.title')}</SheetTitle>
-            <SheetDescription>{t('knowledge.description')}</SheetDescription>
+            <SheetTitle>{t(bookmarkId ? 'knowledge.title' : 'knowledge.annotate')}</SheetTitle>
+            {bookmarkId && <SheetDescription>{t('knowledge.description')}</SheetDescription>}
           </SheetHeader>
           <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-6 pb-6">
-            <section className="space-y-3" aria-label={t('knowledge.note')}>
-              <h3 className="font-medium">{t('knowledge.note')}</h3>
-              <Suspense fallback={<Skeleton className="h-48 w-full" />}>
-                <MarkdownEditor
-                  label={t('knowledge.note')}
-                  maxLength={100_000}
-                  value={note.body}
-                  disabled={!note.ready}
-                  onChange={note.change}
-                  placeholder={t('knowledge.notePlaceholder')}
-                />
-              </Suspense>
-              <div className="flex flex-wrap items-center gap-2 text-xs" aria-live="polite">
-                <span>{t(`knowledge.${note.status}`)}</span>
-                {note.status === 'error' && (
-                  <Button size="sm" variant="outline" onClick={() => note.save()}>
-                    {t('knowledge.retry')}
-                  </Button>
-                )}
-                {note.status === 'conflict' && (
-                  <>
-                    <Button size="sm" variant="outline" onClick={() => note.resolveConflict(true)}>
-                      {t('knowledge.keepMine')}
+            {bookmarkId && (
+              <section className="space-y-3" aria-label={t('knowledge.note')}>
+                <h3 className="font-medium">{t('knowledge.note')}</h3>
+                <Suspense fallback={<Skeleton className="h-48 w-full" />}>
+                  <MarkdownEditor
+                    label={t('knowledge.note')}
+                    maxLength={100_000}
+                    value={note.body}
+                    disabled={!note.ready}
+                    onChange={note.change}
+                    placeholder={t('knowledge.notePlaceholder')}
+                  />
+                </Suspense>
+                <div className="flex flex-wrap items-center gap-2 text-xs" aria-live="polite">
+                  <span>{t(`knowledge.${note.status}`)}</span>
+                  {note.status === 'error' && (
+                    <Button size="sm" variant="outline" onClick={() => note.save()}>
+                      {t('knowledge.retry')}
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => note.resolveConflict(false)}>
-                      {t('knowledge.useLatest')}
-                    </Button>
-                  </>
-                )}
-              </div>
-            </section>
+                  )}
+                  {note.status === 'conflict' && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => note.resolveConflict(true)}
+                      >
+                        {t('knowledge.keepMine')}
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => note.resolveConflict(false)}>
+                        {t('knowledge.useLatest')}
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </section>
+            )}
             <section className="space-y-3" aria-label={t('knowledge.annotations')}>
               <h3 className="font-medium">{t('knowledge.annotations')}</h3>
               {pending && (
@@ -303,7 +325,7 @@ export function BookmarkKnowledge({
                   <div className="flex gap-2">
                     <Button
                       size="sm"
-                      disabled={busy}
+                      disabled={busy || archivePending}
                       onClick={() => create(pending, newBody, newColor)}
                     >
                       {t('knowledge.save')}
@@ -326,14 +348,17 @@ export function BookmarkKnowledge({
               {error && (
                 <div role="alert" className="text-destructive space-y-2 text-sm">
                   <p>{t(`knowledge.${error}`)}</p>
-                  <Button variant="outline" size="sm" disabled={busy || loading} onClick={reload}>
-                    {t('knowledge.reload')}
-                  </Button>
+                  {bookmarkId && (
+                    <Button variant="outline" size="sm" disabled={busy || loading} onClick={reload}>
+                      {t('knowledge.reload')}
+                    </Button>
+                  )}
                 </div>
               )}
               {loading ? (
                 <p role="status">{t('knowledge.loading')}</p>
               ) : (
+                bookmarkId &&
                 annotations.length === 0 && (
                   <p className="text-muted-foreground text-sm">{t('knowledge.empty')}</p>
                 )

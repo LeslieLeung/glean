@@ -189,7 +189,9 @@ class EntryService:
                 )
             )
             .correlate(Entry)
-            .order_by(Bookmark.created_at, Bookmark.id)
+            .order_by(
+                case((Bookmark.entry_id == Entry.id, 0), else_=1), Bookmark.created_at, Bookmark.id
+            )
             .limit(1)
             .scalar_subquery()
         )
@@ -441,6 +443,31 @@ class EntryService:
         await ranker.load_feedback_vectors()
         return ranker
 
+    async def score_reader_entries(
+        self,
+        user_id: str,
+        entry_ids: list[str],
+        get_embeddings: Callable[[], Awaitable[EmbeddingReader | None]],
+    ) -> list[RankedEntry]:
+        """Score a bounded batch selected by the reader protocol adapters."""
+        candidates = (
+            select(
+                Entry.id,
+                Entry.feed_id,
+                Entry.published_at,
+                Entry.created_at,
+                Entry.title,
+                Entry.summary,
+                UserEntry.is_liked,
+                Entry.classification_result,
+            )
+            .outerjoin(UserEntry, UserEntry.id == url_user_entry_id(user_id))
+            .where(Entry.id.in_(entry_ids))
+        )
+        return await self._rank_entries(
+            user_id, candidates, datetime.now(UTC), False, get_embeddings
+        )
+
     async def _rank_entries(
         self,
         user_id: str,
@@ -542,7 +569,9 @@ class EntryService:
                 )
             )
             .correlate(Entry)
-            .order_by(Bookmark.created_at, Bookmark.id)
+            .order_by(
+                case((Bookmark.entry_id == Entry.id, 0), else_=1), Bookmark.created_at, Bookmark.id
+            )
             .limit(1)
             .scalar_subquery()
         )
