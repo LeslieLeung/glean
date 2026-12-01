@@ -151,7 +151,7 @@ export function useTextAnnotations(
   }, [selection, ref, scrollContainerRef, updateSelectionRect])
   useEffect(() => {
     const root = ref.current
-    if (!root) return
+    if (!root || annotations.length === 0) return
     let cancelled = false
     // Parent reader effects enhance code and images first; index the final text nodes.
     void Promise.resolve().then(async () => {

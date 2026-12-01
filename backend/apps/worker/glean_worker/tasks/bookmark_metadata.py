@@ -144,8 +144,8 @@ async def fetch_bookmark_metadata_task(
 ) -> dict[str, str | int | None]:
     """Fetch content without overwriting edits made while the request was in flight."""
     async with get_session_context() as session:
-        bookmark = await session.get(Bookmark, bookmark_id)
-        if not bookmark or not bookmark.url:
+        bookmark = await session.get(Bookmark, bookmark_id, with_for_update=True)
+        if not bookmark or not bookmark.url or bookmark.snapshot_status == "done":
             return {"status": "skipped"}
         url = bookmark.url
         bookmark.snapshot_status = "processing"
@@ -184,7 +184,7 @@ async def fetch_bookmark_metadata_task(
             .with_for_update()
             .execution_options(populate_existing=True)
         )
-        if not bookmark:
+        if not bookmark or bookmark.snapshot_status == "done":
             return {"status": "skipped"}
         if title and not bookmark.title_edited:
             bookmark.title = unescape_html(title)[:500]

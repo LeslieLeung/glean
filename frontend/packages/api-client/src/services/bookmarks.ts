@@ -108,6 +108,17 @@ export class BookmarkService {
     return this.client.post<BookmarkAnnotation>(`/bookmarks/${id}/annotations`, data)
   }
 
+  async createEntryAnnotation(
+    entryId: string,
+    data: AnnotationAnchor & { body: string; color: AnnotationColor },
+    requestId: string
+  ): Promise<{ bookmark_id: string; annotation: BookmarkAnnotation }> {
+    return this.client.post(
+      `/bookmarks/entries/${entryId}/annotations?request_id=${requestId}`,
+      data
+    )
+  }
+
   async updateAnnotation(
     id: string,
     annotationId: string,
