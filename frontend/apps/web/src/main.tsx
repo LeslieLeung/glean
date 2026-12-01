@@ -8,9 +8,13 @@ import 'lightgallery/css/lg-thumbnail.css'
 // Custom highlight.js theme is defined in globals.css
 import './styles/globals.css'
 import App from './App'
+import { initializeDesktopBridge } from './lib/desktop'
 import { initializeTheme } from './stores/themeStore'
 import { useLanguageStore } from './stores/languageStore'
 import { initializeLanguage } from '@glean/i18n'
+
+// Register Tauri desktop bridge before any API calls or auth checks run
+initializeDesktopBridge()
 
 // Initialize theme before rendering to avoid flash of wrong theme
 initializeTheme()

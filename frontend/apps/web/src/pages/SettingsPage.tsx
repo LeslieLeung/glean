@@ -23,6 +23,7 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
+  Server,
 } from 'lucide-react'
 import {
   Label,
@@ -42,6 +43,9 @@ import { SubscriptionsTab } from '../components/tabs/SubscriptionsTab'
 import { ReadingTab } from '../components/tabs/ReadingTab'
 import { PreferenceTab } from '../components/tabs/PreferenceTab'
 import { APITokensTab } from '../components/tabs/APITokensTab'
+import { ApiConfigDialog } from '../components/ApiConfigDialog'
+import { useServerConfigStore } from '../stores/serverConfigStore'
+import { isDesktopApp } from '@glean/api-client'
 import { useTranslation } from '@glean/i18n'
 
 /**
@@ -61,6 +65,7 @@ export default function SettingsPage() {
   const { user, updateSettings, isLoading } = useAuthStore()
   const { theme, setTheme } = useThemeStore()
   const { language, setLanguage } = useLanguageStore()
+  const { apiUrl: desktopServerUrl } = useServerConfigStore()
   const [isSaving, setIsSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
 
@@ -202,6 +207,30 @@ export default function SettingsPage() {
             </Select>
           </div>
         </div>
+
+        {/* Desktop Backend Server */}
+        {isDesktopApp() && (
+          <div className="animate-fade-in" style={{ animationDelay: '200ms' }}>
+            <Label className="text-muted-foreground mb-2 block text-sm font-medium">
+              {t('profile.server')}
+            </Label>
+            <div className="from-muted/50 to-muted/30 ring-border/50 hover:ring-primary/20 flex items-center justify-between gap-3 rounded-xl bg-gradient-to-br p-4 ring-1 transition-all">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="bg-primary/10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
+                  <Server className="text-primary h-5 w-5" />
+                </div>
+                <span className="text-foreground min-w-0 truncate font-mono text-sm font-medium">
+                  {desktopServerUrl || t('profile.notSet')}
+                </span>
+              </div>
+              <ApiConfigDialog>
+                <Button variant="outline" size="sm" className="shrink-0">
+                  {t('profile.changeServer')}
+                </Button>
+              </ApiConfigDialog>
+            </div>
+          </div>
+        )}
       </div>
     )
   }

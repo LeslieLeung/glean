@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import axios from 'axios'
 import { ApiClient } from '../client'
+import { registerDesktopBridge, type DesktopBridge } from '../desktop'
 import { CrossTabLockTimeoutError } from '../refreshCoordinator'
 
 const { mockAxiosInstance } = vi.hoisted(() => {
@@ -52,6 +53,7 @@ describe('ApiClient', () => {
   beforeEach(async () => {
     vi.clearAllMocks()
     localStorage.clear()
+    registerDesktopBridge(null)
     const instance = getAxiosInstance()
     instance.mockReset()
     instance.get.mockReset()
@@ -209,14 +211,26 @@ describe('ApiClient', () => {
       expect(result.headers.Authorization).toBeUndefined()
     })
 
-    it('should reject non-loopback HTTP API URL in Electron mode', async () => {
-      Object.defineProperty(window, 'electronAPI', {
-        configurable: true,
-        writable: true,
-        value: {
-          getApiUrl: vi.fn().mockResolvedValue('http://remote.example.com:8000'),
-        },
-      })
+    it('should reject non-loopback HTTP API URL in desktop mode', async () => {
+      const mockBridge: DesktopBridge = {
+        isDesktop: true,
+        getApiUrl: vi.fn().mockResolvedValue('http://remote.example.com:8000'),
+        setApiUrl: vi.fn().mockResolvedValue(false),
+        testServerConnection: vi.fn().mockResolvedValue({ ok: false }),
+        getPlatform: vi.fn().mockResolvedValue({
+          platform: 'linux',
+          arch: 'x86_64',
+          version: '0.3.1-alpha.7',
+          name: 'Glean',
+        }),
+        getAccessToken: vi.fn().mockResolvedValue(null),
+        getRefreshToken: vi.fn().mockResolvedValue(null),
+        setAccessToken: vi.fn().mockResolvedValue(true),
+        setRefreshToken: vi.fn().mockResolvedValue(true),
+        clearTokens: vi.fn().mockResolvedValue(true),
+        openExternalUrl: vi.fn().mockResolvedValue(undefined),
+      }
+      registerDesktopBridge(mockBridge)
 
       new ApiClient()
       const instance = getAxiosInstance()
@@ -233,6 +247,50 @@ describe('ApiClient', () => {
 
       // Refused insecure URL leaves relative baseURL instead of prepending remote http://
       expect(result.baseURL).toBe('/api')
+    })
+
+    it('should prepend valid desktop API URL, replace default Axios adapter, and avoid duplicating on retry', async () => {
+      const mockFetch = vi.fn()
+      const mockBridge: DesktopBridge = {
+        isDesktop: true,
+        getApiUrl: vi.fn().mockResolvedValue('https://glean.example.com/'),
+        setApiUrl: vi.fn().mockResolvedValue(true),
+        testServerConnection: vi.fn().mockResolvedValue({ ok: true }),
+        getPlatform: vi.fn().mockResolvedValue({
+          platform: 'darwin',
+          arch: 'aarch64',
+          version: '0.3.1-alpha.7',
+          name: 'Glean',
+        }),
+        getAccessToken: vi.fn().mockResolvedValue(null),
+        getRefreshToken: vi.fn().mockResolvedValue(null),
+        setAccessToken: vi.fn().mockResolvedValue(true),
+        setRefreshToken: vi.fn().mockResolvedValue(true),
+        clearTokens: vi.fn().mockResolvedValue(true),
+        openExternalUrl: vi.fn().mockResolvedValue(undefined),
+        fetch: mockFetch,
+      }
+      registerDesktopBridge(mockBridge)
+
+      new ApiClient()
+      const instance = getAxiosInstance()
+      const requestInterceptor = vi.mocked(instance.interceptors.request.use).mock.calls[0][0]
+
+      const config = {
+        headers: {} as Record<string, string>,
+        baseURL: '/api',
+        method: 'get',
+        url: '/entries',
+        adapter: ['xhr', 'http', 'fetch'],
+      }
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const firstPass = await (requestInterceptor as any)(config)
+      expect(firstPass.baseURL).toBe('https://glean.example.com/api')
+      expect(typeof firstPass.adapter).toBe('function')
+
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const secondPass = await (requestInterceptor as any)(firstPass)
+      expect(secondPass.baseURL).toBe('https://glean.example.com/api')
     })
   })
 

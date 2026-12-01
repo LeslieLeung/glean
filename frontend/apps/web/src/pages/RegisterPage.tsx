@@ -4,6 +4,7 @@ import { useAuthStore } from '../stores/authStore'
 import { AlertCircle, Sparkles, Check } from 'lucide-react'
 import { Button, Input, Label, Alert, AlertTitle, AlertDescription } from '@glean/ui'
 import { useTranslation } from '@glean/i18n'
+import { DesktopServerBadge } from '../components/DesktopServerBadge'
 
 /**
  * Registration page.
@@ -79,6 +80,7 @@ export default function RegisterPage() {
 
   return (
     <div className="bg-background relative flex min-h-screen overflow-x-hidden overflow-y-auto">
+      <div data-tauri-drag-region className="fixed inset-x-0 top-0 z-20 h-10" />
       {/* Left side - Form */}
       <div className="relative flex flex-1 items-center justify-center px-4 py-12">
         {/* Background decorations */}
@@ -107,6 +109,7 @@ export default function RegisterPage() {
 
           {/* Registration form */}
           <div className="glass rounded-2xl p-8 shadow-xl">
+            <DesktopServerBadge />
             <form onSubmit={handleSubmit} className="space-y-5">
               {/* Error message */}
               {validationError && (

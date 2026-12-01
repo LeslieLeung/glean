@@ -1,4 +1,4 @@
-.PHONY: help setup up down api worker web admin electron db-migrate db-upgrade db-downgrade \
+.PHONY: help setup up down api worker web admin desktop db-migrate db-upgrade db-downgrade \
         test test-db-up test-db-down test-cov lint format clean logs install-backend install-frontend install-root verify dev-all \
         pre-commit-install pre-commit-uninstall pre-commit-run
 
@@ -22,7 +22,7 @@ help:
 	@echo "  make worker         - Start background worker"
 	@echo "  make web            - Start web app (port 3000)"
 	@echo "  make admin          - Start admin dashboard"
-	@echo "  make electron       - Start Electron desktop app"
+	@echo "  make desktop        - Start Tauri desktop app"
 	@echo "  make dev-all        - Start all services concurrently (api + worker + web)"
 	@echo ""
 	@echo "Database:"
@@ -106,9 +106,9 @@ admin:
 	@echo "🔧 Starting admin dashboard..."
 	@cd frontend && pnpm dev:admin
 
-electron:
-	@echo "⚡ Starting Electron desktop app..."
-	@cd frontend/apps/web && pnpm dev:electron
+desktop:
+	@echo "🖥️  Starting Tauri desktop app..."
+	@cd frontend/apps/web && pnpm dev:desktop
 
 # =============================================================================
 # Database

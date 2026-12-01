@@ -22,6 +22,8 @@
     "verified": "已验证",
     "notVerified": "未验证",
     "language": "语言",
+    "server": "后端服务器",
+    "changeServer": "切换服务器",
     "changePassword": "更改密码",
     "deleteAccount": "删除账号"
   },

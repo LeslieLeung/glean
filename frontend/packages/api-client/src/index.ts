@@ -4,6 +4,22 @@
 
 export { ApiClient, apiClient } from './client'
 export { hashPassword } from './crypto'
+export {
+  getDesktopBridge,
+  isAllowedApiUrl,
+  isDesktopApp,
+  isLoopbackHost,
+  isSafeExternalUrl,
+  normalizeApiUrl,
+  registerDesktopBridge,
+  type DesktopBridge,
+  type DesktopFetchFn,
+  type DesktopPlatformInfo,
+  type DesktopUpdateInfo,
+  type OidcCallbackResult,
+  type ServerHealthResult,
+} from './desktop'
+export { createDesktopFetchAdapter } from './desktopFetchAdapter'
 export { AuthService } from './services/auth'
 export { FeedService } from './services/feeds'
 export { EntryService, type ContentCategoryOption } from './services/entries'

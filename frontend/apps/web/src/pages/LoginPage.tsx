@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuthStore } from '../stores/authStore'
-import { AlertCircle, Sparkles, Server } from 'lucide-react'
+import { AlertCircle, Sparkles } from 'lucide-react'
 import { Button, Input, Label, Alert, AlertTitle, AlertDescription } from '@glean/ui'
 import { useTranslation } from '@glean/i18n'
-import { ApiConfigDialog } from '../components/ApiConfigDialog'
+import { DesktopServerBadge } from '../components/DesktopServerBadge'
 import { OIDCLoginButton } from '../components/auth/OIDCLoginButton'
 
 /**
@@ -52,6 +52,7 @@ export default function LoginPage() {
 
   return (
     <div className="bg-background relative flex min-h-screen items-center justify-center overflow-x-hidden overflow-y-auto px-4 py-8">
+      <div data-tauri-drag-region className="fixed inset-x-0 top-0 z-20 h-10" />
       {/* Background decorations */}
       <div className="bg-pattern absolute inset-0" />
       <div className="bg-primary/10 absolute -top-48 -left-48 h-96 w-96 rounded-full blur-3xl" />
@@ -91,6 +92,7 @@ export default function LoginPage() {
 
         {/* Login form */}
         <div className="glass rounded-2xl p-8 shadow-xl">
+          <DesktopServerBadge />
           <form onSubmit={handleSubmit} className="space-y-6">
             {/* Error message */}
             {validationError && (
@@ -169,18 +171,6 @@ export default function LoginPage() {
               <span aria-hidden="true">→</span>
             </Link>
           </div>
-
-          {/* Server configuration - Electron only */}
-          {window.electronAPI?.isElectron && (
-            <div className="border-border mt-6 flex justify-center border-t pt-6">
-              <ApiConfigDialog>
-                <button className="text-muted-foreground hover:text-foreground inline-flex items-center gap-2 text-xs transition-colors">
-                  <Server className="h-3.5 w-3.5" />
-                  {t('config.configureServer')}
-                </button>
-              </ApiConfigDialog>
-            </div>
-          )}
         </div>
 
         {/* Footer */}

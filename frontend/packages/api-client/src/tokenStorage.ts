@@ -1,22 +1,19 @@
+import { getDesktopBridge } from './desktop'
+
 /**
  * Token storage abstraction for cross-platform token persistence.
  *
- * Automatically uses Electron's secure storage in desktop app,
- * and localStorage in web browser.
+ * Uses the registered desktop bridge (e.g. Tauri secure storage) when running
+ * inside the desktop shell, and falls back to browser localStorage on the web.
  */
 class TokenStorage {
-  private isElectron: boolean
-
-  constructor() {
-    this.isElectron = typeof window !== 'undefined' && !!window.electronAPI
-  }
-
   /**
    * Get access token from storage.
    */
   async getAccessToken(): Promise<string | null> {
-    if (this.isElectron && window.electronAPI) {
-      return await window.electronAPI.getAccessToken()
+    const bridge = getDesktopBridge()
+    if (bridge) {
+      return await bridge.getAccessToken()
     }
     return localStorage.getItem('access_token')
   }
@@ -25,8 +22,9 @@ class TokenStorage {
    * Get refresh token from storage.
    */
   async getRefreshToken(): Promise<string | null> {
-    if (this.isElectron && window.electronAPI) {
-      return await window.electronAPI.getRefreshToken()
+    const bridge = getDesktopBridge()
+    if (bridge) {
+      return await bridge.getRefreshToken()
     }
     return localStorage.getItem('refresh_token')
   }
@@ -35,8 +33,9 @@ class TokenStorage {
    * Save access token to storage.
    */
   async setAccessToken(token: string | null): Promise<void> {
-    if (this.isElectron && window.electronAPI) {
-      await window.electronAPI.setAccessToken(token)
+    const bridge = getDesktopBridge()
+    if (bridge) {
+      await bridge.setAccessToken(token)
       return
     }
     if (token === null) {
@@ -50,8 +49,9 @@ class TokenStorage {
    * Save refresh token to storage.
    */
   async setRefreshToken(token: string | null): Promise<void> {
-    if (this.isElectron && window.electronAPI) {
-      await window.electronAPI.setRefreshToken(token)
+    const bridge = getDesktopBridge()
+    if (bridge) {
+      await bridge.setRefreshToken(token)
       return
     }
     if (token === null) {
@@ -65,8 +65,9 @@ class TokenStorage {
    * Clear all tokens from storage.
    */
   async clearTokens(): Promise<void> {
-    if (this.isElectron && window.electronAPI) {
-      await window.electronAPI.clearTokens()
+    const bridge = getDesktopBridge()
+    if (bridge) {
+      await bridge.clearTokens()
       return
     }
     localStorage.removeItem('access_token')

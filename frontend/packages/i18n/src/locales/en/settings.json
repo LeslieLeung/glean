@@ -22,6 +22,8 @@
     "verified": "Verified",
     "notVerified": "Not Verified",
     "language": "Language",
+    "server": "Backend Server",
+    "changeServer": "Change Server",
     "changePassword": "Change Password",
     "deleteAccount": "Delete Account"
   },

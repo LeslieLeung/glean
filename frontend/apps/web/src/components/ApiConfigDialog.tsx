@@ -1,4 +1,6 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
+import { useNavigate, useLocation } from 'react-router-dom'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   Dialog,
   DialogTrigger,
@@ -14,47 +16,79 @@ import {
   Label,
   buttonVariants,
 } from '@glean/ui'
-import { Server, Loader2, CheckCircle, XCircle, RefreshCw, AlertTriangle } from 'lucide-react'
+import { Server, Loader2, CheckCircle, XCircle, RefreshCw, Globe } from 'lucide-react'
 import { useTranslation } from '@glean/i18n'
 import { createNamedLogger } from '@glean/logger'
-import type { HealthCheckResponse } from '@glean/types'
+import {
+  getDesktopBridge,
+  isAllowedApiUrl,
+  isDesktopApp,
+  normalizeApiUrl,
+  type ServerHealthResult,
+} from '@glean/api-client'
+import { useServerConfigStore } from '../stores/serverConfigStore'
+import { useAuthStore } from '../stores/authStore'
 
 const logger = createNamedLogger({ name: 'ApiConfigDialog' })
 
 interface ApiConfigDialogProps {
   children: React.ReactElement
+  onSaved?: (url: string) => void
 }
 
 interface ConnectionStatus {
-  status: 'idle' | 'testing' | 'success' | 'error' | 'warning'
+  status: 'idle' | 'testing' | 'success' | 'error'
   message?: string
   version?: string
 }
 
+function resolveHealthError(result: ServerHealthResult): {
+  key: string
+  params?: Record<string, unknown>
+} {
+  switch (result.errorCode) {
+    case 'invalid_url':
+      return { key: 'config.invalidUrl' }
+    case 'timeout':
+      return { key: 'config.connectionTimeout' }
+    case 'http_error':
+      return { key: 'config.serverError', params: { status: result.status ?? 'unknown' } }
+    case 'invalid_response':
+      return { key: 'config.invalidResponse' }
+    default:
+      return { key: 'config.connectionFailed' }
+  }
+}
+
 /**
- * Dialog for configuring backend API URL in Electron environment.
+ * Dialog for viewing, testing, and switching the backend API URL in the Tauri desktop app.
  *
- * Only functional when running in Electron (window.electronAPI exists).
+ * Updates the active server seamlessly without forcing a full WebView reload.
  */
-export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
+export function ApiConfigDialog({ children, onSaved }: ApiConfigDialogProps) {
   const { t } = useTranslation('auth')
+  const navigate = useNavigate()
+  const location = useLocation()
+  const queryClient = useQueryClient()
+  const { apiUrl: currentServerUrl, saveServerUrl } = useServerConfigStore()
+  const { isAuthenticated, setUser } = useAuthStore()
+
   const [open, setOpen] = useState(false)
   const [apiUrl, setApiUrl] = useState('')
   const [originalUrl, setOriginalUrl] = useState('')
   const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>({ status: 'idle' })
   const [isSaving, setIsSaving] = useState(false)
-  const [isReloading, setIsReloading] = useState(false)
-  const reloadTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const shouldReloadRef = useRef(false)
 
   // Load current API URL when dialog opens
   useEffect(() => {
-    if (open && window.electronAPI?.isElectron) {
-      window.electronAPI
+    const bridge = getDesktopBridge()
+    if (open && bridge) {
+      bridge
         .getApiUrl()
         .then((url) => {
-          setApiUrl(url)
-          setOriginalUrl(url)
+          const initial = url ?? currentServerUrl ?? ''
+          setApiUrl(initial)
+          setOriginalUrl(initial)
           setConnectionStatus({ status: 'idle' })
         })
         .catch((error) => {
@@ -65,155 +99,57 @@ export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
           })
         })
     }
-  }, [open, t])
+  }, [open, currentServerUrl, t])
 
-  // Cleanup timeout when dialog closes or component unmounts
-  // This prevents race conditions where the dialog closes but reload still happens
   useEffect(() => {
     if (!open) {
-      // Reset all state when dialog closes
       setConnectionStatus({ status: 'idle' })
-      setIsReloading(false)
       setIsSaving(false)
-      shouldReloadRef.current = false
-      // Clear any pending reload timeout
-      if (reloadTimeoutRef.current) {
-        clearTimeout(reloadTimeoutRef.current)
-        reloadTimeoutRef.current = null
-      }
-    }
-
-    return () => {
-      // Cleanup on unmount
-      shouldReloadRef.current = false
-      if (reloadTimeoutRef.current) {
-        clearTimeout(reloadTimeoutRef.current)
-        reloadTimeoutRef.current = null
-      }
     }
   }, [open])
 
-  // Early return if not in Electron environment (after all hooks)
-  if (!window.electronAPI?.isElectron) {
+  if (!isDesktopApp()) {
     return null
   }
 
-  const isValidUrl = (url: string): boolean => {
-    try {
-      const parsed = new URL(url)
-      if (parsed.username || parsed.password) {
-        return false
-      }
-      if (parsed.protocol === 'https:') {
-        return true
-      }
-      if (parsed.protocol === 'http:') {
-        const hostname = parsed.hostname.toLowerCase()
-        return (
-          hostname === 'localhost' ||
-          hostname === '127.0.0.1' ||
-          hostname === '::1' ||
-          hostname === '[::1]'
-        )
-      }
-      return false
-    } catch {
-      return false
-    }
-  }
-
-  const isInsecureUrl = (url: string): boolean => {
-    try {
-      const parsed = new URL(url)
-      return parsed.protocol === 'http:' && parsed.hostname !== 'localhost'
-    } catch {
-      return false
-    }
-  }
+  const trimmed = apiUrl.trim()
+  const normalized = normalizeApiUrl(trimmed)
+  const showNormalizedPreview = Boolean(trimmed && normalized && normalized !== trimmed)
+  const hasChanges = Boolean(normalized) && normalized !== normalizeApiUrl(originalUrl)
 
   const testConnection = async () => {
-    const url = apiUrl.trim().replace(/\/+$/, '')
-    if (!url) {
+    if (!trimmed) {
       setConnectionStatus({ status: 'error', message: t('config.urlRequired') })
       return
     }
 
-    if (!isValidUrl(url)) {
+    if (!isAllowedApiUrl(normalized)) {
       setConnectionStatus({ status: 'error', message: t('config.invalidUrl') })
       return
     }
 
-    // Warn about insecure HTTP URLs (non-localhost)
-    if (isInsecureUrl(url)) {
-      setConnectionStatus({ status: 'warning', message: t('config.insecureWarning') })
-    } else {
-      setConnectionStatus({ status: 'testing' })
-    }
+    const bridge = getDesktopBridge()
+    if (!bridge) return
+
+    setConnectionStatus({ status: 'testing', message: t('config.testingConnection') })
 
     try {
-      if (window.electronAPI?.testApiConnection) {
-        const result = await window.electronAPI.testApiConnection(url)
-        if (result.ok) {
-          setConnectionStatus({
-            status: 'success',
-            message: t('config.connectionSuccess'),
-            version: result.version,
-          })
-          return
-        }
-        if (result.errorCode === 'invalid_url') {
-          setConnectionStatus({ status: 'error', message: t('config.invalidUrl') })
-          return
-        }
-        if (result.errorCode === 'invalid_response') {
-          setConnectionStatus({ status: 'error', message: t('config.invalidResponse') })
-          return
-        }
-        if (result.errorCode === 'http_error') {
-          setConnectionStatus({
-            status: 'error',
-            message: t('config.serverError', { status: result.status }),
-          })
-          return
-        }
-        setConnectionStatus({ status: 'error', message: t('config.connectionFailed') })
-        return
-      }
-
-      const response = await fetch(`${url.replace(/\/+$/, '')}/api/health`, {
-        method: 'GET',
-        signal: AbortSignal.timeout(5000),
-      })
-
-      if (response.ok) {
-        try {
-          const data = (await response.json()) as HealthCheckResponse
-
-          // Runtime validation: ensure response has expected structure
-          if (!data || typeof data.status !== 'string') {
-            throw new Error('Invalid health check response format')
-          }
-
-          setConnectionStatus({
-            status: 'success',
-            message: t('config.connectionSuccess'),
-            version: data.version,
-          })
-        } catch (parseError) {
-          logger.error('Failed to parse server response', { parseError, url })
-          setConnectionStatus({
-            status: 'error',
-            message: t('config.invalidResponse'),
-          })
-        }
+      const result = await bridge.testServerConnection(normalized)
+      if (result.ok) {
+        setConnectionStatus({
+          status: 'success',
+          message: t('config.connectionSuccess'),
+          version: result.version,
+        })
       } else {
+        const mapped = resolveHealthError(result)
         setConnectionStatus({
           status: 'error',
-          message: t('config.serverError', { status: response.status }),
+          message: mapped.params ? t(mapped.key, mapped.params) : t(mapped.key),
         })
       }
     } catch (error) {
-      logger.error('Connection test failed', { error, url })
+      logger.error('Connection test failed', { error, url: normalized })
       setConnectionStatus({
         status: 'error',
         message: t('config.connectionFailed'),
@@ -222,15 +158,12 @@ export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
   }
 
   const handleSave = async () => {
-    if (!window.electronAPI?.isElectron) return
-
-    const url = apiUrl.trim().replace(/\/+$/, '')
-    if (!url) {
+    if (!trimmed) {
       setConnectionStatus({ status: 'error', message: t('config.urlRequired') })
       return
     }
 
-    if (!isValidUrl(url)) {
+    if (!isAllowedApiUrl(normalized)) {
       setConnectionStatus({ status: 'error', message: t('config.invalidUrl') })
       return
     }
@@ -238,45 +171,42 @@ export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
     setIsSaving(true)
 
     try {
-      const success = await window.electronAPI.setApiUrl(url)
-      if (success) {
+      const result = await saveServerUrl(normalized)
+      if (result.saved) {
+        setOriginalUrl(result.normalized)
+        setApiUrl(result.normalized)
         setConnectionStatus({
           status: 'success',
           message: t('config.saveSuccess'),
         })
-        // Set isReloading flag to track reload state (for UI updates)
-        setIsReloading(true)
-        // Set ref to allow reload (checked in timeout callback)
-        shouldReloadRef.current = true
-        // Settings are persisted synchronously via electron-store before the promise resolves.
-        // Wait briefly for user to see success message, then reload to apply the new configuration.
-        reloadTimeoutRef.current = setTimeout(() => {
-          // Only reload if:
-          // 1. Dialog hasn't been closed (checked via ref)
-          // 2. Component hasn't unmounted (ref is reset in cleanup)
-          // 3. User hasn't cancelled the reload somehow
-          if (shouldReloadRef.current) {
-            window.location.reload()
-          }
-        }, 800)
+
+        if (result.changed) {
+          queryClient.clear()
+          setUser(null)
+        }
+
+        onSaved?.(result.normalized)
+        setOpen(false)
+
+        if (result.changed && location.pathname !== '/login' && location.pathname !== '/register') {
+          navigate('/login', { replace: true })
+        }
       } else {
         setConnectionStatus({
           status: 'error',
           message: t('config.saveFailed'),
         })
-        setIsSaving(false)
       }
     } catch (error) {
-      logger.error('Failed to save API URL', { error, url })
+      logger.error('Failed to save API URL', { error, url: normalized })
       setConnectionStatus({
         status: 'error',
         message: t('config.saveFailed'),
       })
+    } finally {
       setIsSaving(false)
     }
   }
-
-  const hasChanges = apiUrl.trim() !== originalUrl
 
   const getConnectionStatusClassName = (status: ConnectionStatus['status']): string => {
     switch (status) {
@@ -284,8 +214,6 @@ export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
         return 'border-border bg-muted/50 text-muted-foreground'
       case 'success':
         return 'border-success/30 bg-success/10 text-success'
-      case 'warning':
-        return 'border-warning/30 bg-warning/10 text-warning'
       case 'error':
         return 'border-destructive/30 bg-destructive/10 text-destructive'
       default:
@@ -293,16 +221,8 @@ export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
     }
   }
 
-  const handleOpenChange = (newOpen: boolean) => {
-    // Prevent closing dialog during reload to avoid race conditions
-    if (isReloading && !newOpen) {
-      return
-    }
-    setOpen(newOpen)
-  }
-
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger render={children} />
       <DialogPopup className="sm:max-w-md">
         <DialogHeader>
@@ -322,31 +242,64 @@ export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
               </Label>
               <Input
                 id="api-url"
-                type="url"
+                type="text"
+                inputMode="url"
                 value={apiUrl}
                 onChange={(e) => {
                   setApiUrl(e.target.value)
                   setConnectionStatus({ status: 'idle' })
                 }}
-                placeholder="http://localhost:8000"
+                placeholder="https://glean.example.com"
                 className="w-full"
-                disabled={isReloading}
+                disabled={isSaving}
               />
-              <p className="text-muted-foreground text-xs">{t('config.urlHint')}</p>
+              {showNormalizedPreview ? (
+                <p className="text-primary flex items-center gap-1.5 text-xs">
+                  <Globe className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">
+                    {t('config.normalizedPreview', { url: normalized })}
+                  </span>
+                </p>
+              ) : (
+                <p className="text-muted-foreground text-xs">{t('config.urlHint')}</p>
+              )}
             </div>
+
+            {/* Quick preset */}
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => {
+                  setApiUrl('http://localhost:8000')
+                  setConnectionStatus({ status: 'idle' })
+                }}
+                className="border-border bg-muted/40 text-muted-foreground hover:border-primary/40 hover:text-foreground inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors"
+              >
+                <Server className="h-3 w-3" />
+                {t('config.quickLocal')}
+              </button>
+            </div>
+
+            {isAuthenticated && hasChanges && (
+              <p className="text-muted-foreground text-xs">{t('config.switchServerNotice')}</p>
+            )}
 
             {/* Connection Status */}
             {connectionStatus.status !== 'idle' && (
               <div
-                className={`flex items-center gap-2 rounded-lg border p-3 text-sm ${getConnectionStatusClassName(connectionStatus.status)}`}
+                className={`flex items-start gap-2 rounded-lg border p-3 text-sm ${getConnectionStatusClassName(connectionStatus.status)}`}
               >
                 {connectionStatus.status === 'testing' && (
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin" />
                 )}
-                {connectionStatus.status === 'success' && <CheckCircle className="h-4 w-4" />}
-                {connectionStatus.status === 'warning' && <AlertTriangle className="h-4 w-4" />}
-                {connectionStatus.status === 'error' && <XCircle className="h-4 w-4" />}
-                <span>
+                {connectionStatus.status === 'success' && (
+                  <CheckCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                {connectionStatus.status === 'error' && (
+                  <XCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                )}
+                <span className="min-w-0 flex-1">
                   {connectionStatus.message}
                   {connectionStatus.version && ` (v${connectionStatus.version})`}
                 </span>
@@ -356,13 +309,13 @@ export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
         </DialogPanel>
 
         <DialogFooter variant="bare">
-          <DialogClose className={buttonVariants({ variant: 'ghost' })} disabled={isReloading}>
+          <DialogClose className={buttonVariants({ variant: 'ghost' })} disabled={isSaving}>
             {t('config.cancel')}
           </DialogClose>
           <Button
             variant="outline"
             onClick={testConnection}
-            disabled={connectionStatus.status === 'testing' || !apiUrl.trim() || isReloading}
+            disabled={connectionStatus.status === 'testing' || !trimmed || isSaving}
           >
             {connectionStatus.status === 'testing' ? (
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -371,8 +324,8 @@ export function ApiConfigDialog({ children }: ApiConfigDialogProps) {
             )}
             {t('config.testConnection')}
           </Button>
-          <Button onClick={handleSave} disabled={isSaving || !hasChanges || isReloading}>
-            {(isSaving || isReloading) && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+          <Button onClick={handleSave} disabled={isSaving || !hasChanges}>
+            {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {t('config.saveAndReload')}
           </Button>
         </DialogFooter>

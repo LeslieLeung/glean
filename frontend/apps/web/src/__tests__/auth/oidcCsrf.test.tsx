@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
-import { authService } from '@glean/api-client'
+import { authService, registerDesktopBridge, type DesktopBridge } from '@glean/api-client'
 import { OIDCLoginButton } from '@/components/auth/OIDCLoginButton'
 import AuthCallbackPage from '@/pages/AuthCallbackPage'
 
@@ -10,14 +10,40 @@ const { setUserMock } = vi.hoisted(() => ({
   setUserMock: vi.fn(),
 }))
 
-vi.mock('@glean/api-client', () => ({
-  authService: {
-    getAuthProviders: vi.fn().mockResolvedValue({ oidc_enabled: true }),
-    getOIDCAuthUrl: vi.fn(),
-    handleOIDCCallback: vi.fn(),
-    saveTokens: vi.fn(),
-  },
-}))
+vi.mock('@glean/api-client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@glean/api-client')>()
+  return {
+    ...actual,
+    authService: {
+      getAuthProviders: vi.fn().mockResolvedValue({ oidc_enabled: true }),
+      getOIDCAuthUrl: vi.fn(),
+      handleOIDCCallback: vi.fn(),
+      saveTokens: vi.fn(),
+    },
+  }
+})
+
+function registerMockOidcBridge(authenticateOIDC: NonNullable<DesktopBridge['authenticateOIDC']>) {
+  registerDesktopBridge({
+    isDesktop: true,
+    getApiUrl: vi.fn().mockResolvedValue('https://glean.example.com'),
+    setApiUrl: vi.fn().mockResolvedValue(true),
+    testServerConnection: vi.fn().mockResolvedValue({ ok: true }),
+    getPlatform: vi.fn().mockResolvedValue({
+      platform: 'linux',
+      arch: 'x86_64',
+      version: '0.3.1-alpha.7',
+      name: 'Glean',
+    }),
+    getAccessToken: vi.fn().mockResolvedValue(null),
+    getRefreshToken: vi.fn().mockResolvedValue(null),
+    setAccessToken: vi.fn().mockResolvedValue(true),
+    setRefreshToken: vi.fn().mockResolvedValue(true),
+    clearTokens: vi.fn().mockResolvedValue(true),
+    openExternalUrl: vi.fn().mockResolvedValue(undefined),
+    authenticateOIDC,
+  })
+}
 
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({
@@ -29,12 +55,12 @@ describe('OIDC client CSRF & redirect validation', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     sessionStorage.clear()
-    Reflect.deleteProperty(window, 'electronAPI')
+    registerDesktopBridge(null)
   })
 
   afterEach(() => {
     cleanup()
-    Reflect.deleteProperty(window, 'electronAPI')
+    registerDesktopBridge(null)
   })
 
   it('stores OIDC state in sessionStorage and blocks unsafe authorization_url schemes', async () => {
@@ -103,14 +129,7 @@ describe('OIDC client CSRF & redirect validation', () => {
       code: 'auth-code-123',
       state: 'state-electron',
     })
-    Object.defineProperty(window, 'electronAPI', {
-      configurable: true,
-      writable: true,
-      value: {
-        isElectron: true,
-        authenticateOIDC: authenticateOIDCMock,
-      },
-    })
+    registerMockOidcBridge(authenticateOIDCMock)
 
     vi.mocked(authService.getOIDCAuthUrl).mockResolvedValueOnce({
       authorization_url:
@@ -196,16 +215,9 @@ describe('OIDC client CSRF & redirect validation', () => {
     expect(sessionStorage.getItem('oidc_state_binding')).toBeNull()
   })
 
-  it('resets loading without showing an error when Electron OIDC window is cancelled', async () => {
+  it('resets loading without showing an error when desktop OIDC window is cancelled', async () => {
     const authenticateOIDCMock = vi.fn().mockResolvedValue({ cancelled: true })
-    Object.defineProperty(window, 'electronAPI', {
-      configurable: true,
-      writable: true,
-      value: {
-        isElectron: true,
-        authenticateOIDC: authenticateOIDCMock,
-      },
-    })
+    registerMockOidcBridge(authenticateOIDCMock)
 
     vi.mocked(authService.getOIDCAuthUrl).mockResolvedValueOnce({
       authorization_url:
@@ -226,18 +238,13 @@ describe('OIDC client CSRF & redirect validation', () => {
     expect(sessionStorage.getItem('oidc_state')).toBeNull()
   })
 
-  it('rejects mismatched state returned by Electron authenticateOIDC', async () => {
-    Object.defineProperty(window, 'electronAPI', {
-      configurable: true,
-      writable: true,
-      value: {
-        isElectron: true,
-        authenticateOIDC: vi.fn().mockResolvedValue({
-          code: 'auth-code-123',
-          state: 'forged-state',
-        }),
-      },
-    })
+  it('rejects mismatched state returned by desktop authenticateOIDC', async () => {
+    registerMockOidcBridge(
+      vi.fn().mockResolvedValue({
+        code: 'auth-code-123',
+        state: 'forged-state',
+      })
+    )
 
     vi.mocked(authService.getOIDCAuthUrl).mockResolvedValueOnce({
       authorization_url:
@@ -255,18 +262,13 @@ describe('OIDC client CSRF & redirect validation', () => {
     expect(sessionStorage.getItem('oidc_state')).toBeNull()
   })
 
-  it('surfaces OIDC provider error descriptions returned by Electron authenticateOIDC', async () => {
-    Object.defineProperty(window, 'electronAPI', {
-      configurable: true,
-      writable: true,
-      value: {
-        isElectron: true,
-        authenticateOIDC: vi.fn().mockResolvedValue({
-          error: 'access_denied',
-          errorDescription: 'User denied',
-        }),
-      },
-    })
+  it('surfaces OIDC provider error descriptions returned by desktop authenticateOIDC', async () => {
+    registerMockOidcBridge(
+      vi.fn().mockResolvedValue({
+        error: 'access_denied',
+        errorDescription: 'User denied',
+      })
+    )
 
     vi.mocked(authService.getOIDCAuthUrl).mockResolvedValueOnce({
       authorization_url:

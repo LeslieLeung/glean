@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Alert, AlertDescription, AlertTitle, Button } from '@glean/ui'
 import { AlertCircle, KeyRound } from 'lucide-react'
-import { authService } from '@glean/api-client'
+import { authService, getDesktopBridge } from '@glean/api-client'
 import { logger } from '@glean/logger'
 import { useTranslation } from '@glean/i18n'
 import { toSafeExternalUrl } from '../../lib/html'
@@ -51,8 +51,9 @@ export function OIDCLoginButton() {
         sessionStorage.setItem('oidc_state', state)
       }
 
-      if (window.electronAPI?.authenticateOIDC) {
-        const callbackResult = await window.electronAPI.authenticateOIDC(safeUrl)
+      const desktopBridge = getDesktopBridge()
+      if (desktopBridge?.authenticateOIDC) {
+        const callbackResult = await desktopBridge.authenticateOIDC(safeUrl)
         const expectedState = sessionStorage.getItem('oidc_state')
         sessionStorage.removeItem('oidc_state')
         sessionStorage.removeItem('oidc_state_binding')

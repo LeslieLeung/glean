@@ -3,6 +3,8 @@ import axios, {
   type AxiosRequestConfig,
   type InternalAxiosRequestConfig,
 } from 'axios'
+import { getDesktopBridge, isAllowedApiUrl, normalizeApiUrl } from './desktop'
+import { createDesktopFetchAdapter } from './desktopFetchAdapter'
 import { tokenStorage } from './tokenStorage'
 import {
   coordinateTokenRefresh,
@@ -35,57 +37,52 @@ export class ApiClient {
   private client: AxiosInstance
   private refreshPromise: Promise<string> | null = null
   private cachedApiUrl: string | null = null
-  private isElectron: boolean
+  private defaultBasePath: string
 
   constructor(config: { baseURL?: string; timeout?: number } = {}) {
-    // Check if running in Electron environment
-    this.isElectron = typeof window !== 'undefined' && !!window.electronAPI
-
-    // Always use /api as base URL (works for both web and Electron)
-    const baseURL = config.baseURL || '/api'
-
-    if (this.isElectron) {
-      // Initialize cache asynchronously
-      this.initializeApiUrlCache()
-    }
+    this.defaultBasePath = config.baseURL || '/api'
 
     this.client = axios.create({
-      baseURL,
+      baseURL: this.defaultBasePath,
       timeout: config.timeout || 30000,
       headers: { 'Content-Type': 'application/json' },
       withCredentials: true,
     })
 
-    // Request interceptor: Attach auth token and handle Electron API URL
-    this.client.interceptors.request.use(async (config) => {
-      // In Electron, modify baseURL to include the backend server URL
-      if (this.isElectron) {
+    // Request interceptor: Attach auth token and resolve desktop API URL / native fetch adapter
+    this.client.interceptors.request.use(async (reqConfig) => {
+      const bridge = getDesktopBridge()
+      if (bridge) {
         const apiUrl = await this.getApiUrl()
         if (apiUrl) {
-          // Additional validation: ensure apiUrl is safe to use
-          if (!this.isValidUrl(apiUrl)) {
+          if (!isAllowedApiUrl(apiUrl)) {
             console.error('Refusing to use invalid API URL in request:', apiUrl)
             return Promise.reject(new Error('Invalid API URL configuration'))
           }
 
-          // apiUrl is like "http://localhost:8000"
-          // baseURL is like "/api"
-          // Result should be "http://localhost:8000/api"
-          config.baseURL = `${apiUrl}${config.baseURL}`
+          const currentBase = reqConfig.baseURL || this.defaultBasePath
+          if (!/^https?:\/\//i.test(currentBase)) {
+            const normalizedPath = currentBase.startsWith('/') ? currentBase : `/${currentBase}`
+            reqConfig.baseURL = `${apiUrl}${normalizedPath}`
+          }
+        }
+
+        if (bridge.fetch && typeof reqConfig.adapter !== 'function') {
+          reqConfig.adapter = createDesktopFetchAdapter(bridge.fetch)
         }
       }
 
       const token = await tokenStorage.getAccessToken()
       if (token) {
-        config.headers.Authorization = `Bearer ${token}`
+        reqConfig.headers.Authorization = `Bearer ${token}`
       }
 
       // Log request in development mode
       if (import.meta.env?.MODE !== 'production') {
-        logger.debug(`API Request: ${config.method?.toUpperCase()} ${config.url}`)
+        logger.debug(`API Request: ${reqConfig.method?.toUpperCase()} ${reqConfig.url}`)
       }
 
-      return config
+      return reqConfig
     })
 
     // Response interceptor: Handle 401 errors with token refresh
@@ -174,79 +171,53 @@ export class ApiClient {
   }
 
   /**
-   * Initialize API URL cache for Electron environment
+   * Update the cached desktop API URL immediately (e.g. after switching servers)
+   * without requiring a full page reload.
    */
-  private async initializeApiUrlCache(): Promise<void> {
-    if (!this.isElectron || !window.electronAPI) return
-
-    try {
-      const url = await window.electronAPI.getApiUrl()
-      // Validate URL before caching
-      if (this.isValidUrl(url)) {
-        this.cachedApiUrl = url
-      } else {
-        console.error('Invalid API URL loaded from configuration:', url)
-        // Fall back to default
-        this.cachedApiUrl = 'http://localhost:8000'
-      }
-    } catch (error) {
-      console.error('Failed to initialize API URL cache:', error)
+  setApiUrlCache(url: string | null): void {
+    if (!url) {
+      this.cachedApiUrl = null
+      return
     }
+    const normalized = normalizeApiUrl(url)
+    this.cachedApiUrl = isAllowedApiUrl(normalized) ? normalized : null
   }
 
   /**
-   * Validate URL format and protocol
-   * Only allows HTTP and HTTPS protocols
+   * Clear the cached desktop API URL so the next request re-reads from the desktop bridge.
    */
-  private isValidUrl(url: string): boolean {
-    try {
-      const parsedUrl = new URL(url)
-      if (parsedUrl.username || parsedUrl.password) {
-        return false
-      }
-      if (parsedUrl.protocol === 'https:') {
-        return true
-      }
-      if (parsedUrl.protocol === 'http:') {
-        const hostname = parsedUrl.hostname.toLowerCase()
-        return (
-          hostname === 'localhost' ||
-          hostname === '127.0.0.1' ||
-          hostname === '::1' ||
-          hostname === '[::1]'
-        )
-      }
-      return false
-    } catch {
-      return false
-    }
+  clearApiUrlCache(): void {
+    this.cachedApiUrl = null
   }
 
   /**
-   * Get API URL with caching for performance
-   * Cache is invalidated on page reload (when settings change)
+   * Get API URL with caching for performance.
    */
   private async getApiUrl(): Promise<string> {
     if (this.cachedApiUrl) {
       return this.cachedApiUrl
     }
 
-    if (!window.electronAPI) {
+    const bridge = getDesktopBridge()
+    if (!bridge) {
       return ''
     }
 
     try {
-      const url = await window.electronAPI.getApiUrl()
-      // Validate URL before caching
-      if (this.isValidUrl(url)) {
-        this.cachedApiUrl = url
-        return url
+      const rawUrl = await bridge.getApiUrl()
+      if (!rawUrl) {
+        return ''
+      }
+      const normalized = normalizeApiUrl(rawUrl)
+      if (isAllowedApiUrl(normalized)) {
+        this.cachedApiUrl = normalized
+        return normalized
       } else {
-        console.error('Invalid API URL retrieved from Electron:', url)
+        console.error('Invalid API URL retrieved from desktop bridge:', rawUrl)
         return ''
       }
     } catch (error) {
-      console.error('Failed to get API URL from Electron:', error)
+      console.error('Failed to get API URL from desktop bridge:', error)
       return ''
     }
   }

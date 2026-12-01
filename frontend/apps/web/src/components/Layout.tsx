@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState, useEffect, useRef, useMemo } from 'react'
 import { ChevronLeft, Menu as MenuIcon, X } from 'lucide-react'
 import { useTranslation } from '@glean/i18n'
+import { getDesktopBridge } from '@glean/api-client'
 import {
   buttonVariants,
   cn,
@@ -69,24 +70,22 @@ export function Layout() {
   // Fetch all subscriptions for sidebar (with ETag-based caching)
   const { data: subscriptions = [] } = useAllSubscriptions()
 
-  // Detect if running on macOS Electron
-  const [isMacElectron, setIsMacElectron] = useState(false)
+  // Detect if running on macOS desktop shell (for overlay traffic lights)
+  const [isMacDesktop, setIsMacDesktop] = useState(false)
 
   useEffect(() => {
     const checkPlatform = async () => {
-      const electron = window.electronAPI
-      if (electron?.isElectron) {
+      const bridge = getDesktopBridge()
+      if (bridge) {
         try {
-          const platformInfo = await electron.getPlatform?.()
-          if (platformInfo) {
-            setIsMacElectron(platformInfo.platform === 'darwin')
-          }
+          const platformInfo = await bridge.getPlatform()
+          setIsMacDesktop(platformInfo.platform === 'darwin')
         } catch (error) {
           console.error('Failed to get platform info:', error)
         }
       }
     }
-    checkPlatform()
+    void checkPlatform()
   }, [])
 
   // Sidebar resize state
@@ -396,7 +395,7 @@ export function Layout() {
   return (
     <div
       className="app-shell bg-background relative flex h-screen flex-col overflow-hidden supports-[height:100dvh]:h-dvh md:flex-row"
-      data-mac-electron={isMacElectron ? '' : undefined}
+      data-mac-electron={isMacDesktop ? '' : undefined}
     >
       <header className="app-mobile-header border-border bg-card flex h-14 shrink-0 items-center justify-between gap-2 border-b px-4 md:hidden">
         <button
@@ -444,12 +443,13 @@ export function Layout() {
       >
         {/* Logo */}
         <div
+          data-tauri-drag-region={isMacDesktop ? '' : undefined}
           className={cn(
             'border-border flex items-center justify-between border-b p-2',
             isSidebarOpen
               ? 'md:gap-2 md:p-4'
               : 'md:flex-col md:justify-center md:gap-2 md:px-2 md:py-3',
-            isMacElectron && 'md:pt-12'
+            isMacDesktop && 'md:pt-12'
           )}
         >
           <Link
