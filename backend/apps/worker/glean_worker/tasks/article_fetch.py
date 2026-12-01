@@ -47,14 +47,27 @@ async def fetch_public_article(ctx: dict[str, Any], entry_id: str) -> None:
     if not candidate:
         return
 
+    regenerate_embedding = False
     async with get_session_context() as session:
         entry = await session.get(Entry, entry_id, with_for_update=True)
         if entry is None or entry.url != row.url or entry.fulltext_source is not None:
             return
         if await asyncio.to_thread(improves_article, candidate, entry.content or entry.summary):
             entry.content = candidate
+            regenerate_embedding = entry.embedding_status != "pending"
+            entry.embedding_status = "pending"
+            entry.embedding_error = None
+            entry.embedding_at = None
+            entry.word_count = None
         if extracted_by_firecrawl:
             entry.fulltext_source = "firecrawl"
+
+    if regenerate_embedding and (redis := ctx.get("redis")) is not None:
+        try:
+            await redis.enqueue_job("generate_entry_embedding", entry_id)
+        except Exception:
+            # The embedding maintenance job also picks up entries left pending.
+            logger.warning("Could not queue article re-embedding", extra={"entry_id": entry_id})
 
 
 async def fetch_subscription_articles(

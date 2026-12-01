@@ -81,18 +81,23 @@ async def test_forced_fulltext_for_one_subscriber(
 
 
 async def test_opening_legacy_entry_queues_and_displays_public_fulltext(
-    client, auth_headers, db_session, test_subscription, test_mock_redis, monkeypatch
+    client, auth_headers, db_session, test_user, test_mock_redis, monkeypatch
 ):
     @asynccontextmanager
     async def session_context():
         yield db_session
         await db_session.commit()
 
+    feed = Feed(url="https://article.example/legacy-feed.xml", title="Legacy feed")
+    db_session.add(feed)
+    await db_session.flush()
+    db_session.add(Subscription(user_id=test_user.id, feed_id=feed.id))
     entry = Entry(
-        feed_id=test_subscription.feed_id,
+        feed_id=feed.id,
         url="https://example.com/legacy",
         title="Legacy story",
         content="<p>RSS excerpt</p>",
+        embedding_status="done",
     )
     db_session.add(entry)
     await db_session.commit()
@@ -110,23 +115,31 @@ async def test_opening_legacy_entry_queues_and_displays_public_fulltext(
     assert initial.json()["content"] == entry.content
     assert test_mock_redis.enqueued_jobs == [("fetch_public_article", (entry.id,))]
 
-    await article_fetch.fetch_public_article({}, entry.id)
+    await article_fetch.fetch_public_article({"redis": test_mock_redis}, entry.id)
 
     completed = await client.get(path, headers=auth_headers)
     assert completed.status_code == 200
     assert completed.json()["fulltext_pending"] is False
     assert completed.json()["content"] == fulltext
-    assert len(test_mock_redis.enqueued_jobs) == 1
+    assert entry.embedding_status == "pending"
+    assert test_mock_redis.enqueued_jobs == [
+        ("fetch_public_article", (entry.id,)),
+        ("generate_entry_embedding", (entry.id,)),
+    ]
     extract.assert_awaited_once()
 
 
 async def test_feed_import_queues_excerpts_and_caches_known_full_content(
-    db_session, test_feed, test_mock_redis, monkeypatch
+    db_session, test_mock_redis, monkeypatch
 ):
     @asynccontextmanager
     async def session_context():
         yield db_session
         await db_session.commit()
+
+    test_feed = Feed(url="https://article.example/import-feed.xml", title="Import feed")
+    db_session.add(test_feed)
+    await db_session.commit()
 
     parsed = ParsedFeed({})
     parsed.entries = [

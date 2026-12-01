@@ -4,8 +4,8 @@ Entry service.
 Handles entry retrieval and user-specific entry state management.
 """
 
-from collections.abc import Awaitable, Callable
 import os
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 

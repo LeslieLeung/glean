@@ -37,6 +37,7 @@ class _EmbeddingInput:
     author: str | None
     embedding_status: str
     text: str
+    content: str | None
 
 
 def _vector_published_at(entry: Entry | _EmbeddingInput) -> datetime | None:
@@ -178,11 +179,12 @@ class EmbeddingService:
         await self.db.commit()
 
         # Extract text (content-level issue → return False, no exception)
+        content = entry.content
         text = self._extract_text(entry)
         word_count = self._calculate_word_count(text)
 
         if not text:
-            await self._mark_failed_fenced(entry_id, "No text content to embed")
+            await self._mark_failed_fenced(entry_id, "No text content to embed", content)
             return False
 
         try:
@@ -195,13 +197,12 @@ class EmbeddingService:
             # Detect language (simple heuristic)
             language = self._detect_language(text)
 
-            await self._store_embedding(
+            return await self._store_embedding(
                 entry=entry,
                 embedding=embedding,
                 language=language,
                 word_count=word_count,
             )
-            return True
 
         except StaleEmbeddingGenerationError:
             # Do not mark an entry failed when the job itself is obsolete.
@@ -212,7 +213,7 @@ class EmbeddingService:
         except Exception as e:
             # Persist the entry error and let the single-entry job retry.
             logger.error(f"Failed to generate embedding for entry {entry_id}: {e}")
-            await self._mark_failed_fenced(entry_id, str(e))
+            await self._mark_failed_fenced(entry_id, str(e), content)
             raise
 
     async def _store_embedding(
@@ -222,14 +223,15 @@ class EmbeddingService:
         embedding: list[float],
         language: str,
         word_count: int,
-    ) -> None:
-        """Fence the vector write against collection recreation."""
+    ) -> bool:
+        """Write only while the collection and article content are current."""
         entry_id = entry.id
         feed_id = entry.feed_id
         published_at = _vector_published_at(entry)
         author = entry.author or ""
         lock = None
         acquired = False
+        content_row_locked = False
         if self.generation_lock is not None:
             lock = self.generation_lock.lock(
                 RedisKeys.REBUILD_LOCK_KEY,
@@ -243,6 +245,21 @@ class EmbeddingService:
         try:
             if self.generation_guard is not None and not await self.generation_guard():
                 raise StaleEmbeddingGenerationError("Embedding generation is stale")
+            # Hold the row through the vector write so article completion cannot
+            # replace the content between checking the input and marking it done.
+            current = await self.db.execute(
+                select(Entry.id)
+                .where(
+                    Entry.id == entry_id,
+                    Entry.embedding_status == "processing",
+                    Entry.content.is_not_distinct_from(entry.content),
+                )
+                .with_for_update(key_share=True)
+            )
+            if current.scalar_one_or_none() is None:
+                await self.db.commit()
+                return False
+            content_row_locked = True
             await self.vector_client.insert_entry_embedding(
                 entry_id=entry_id,
                 embedding=embedding,
@@ -270,21 +287,30 @@ class EmbeddingService:
                 )
             )
             await self.db.commit()
+            return True
+        except (Exception, asyncio.CancelledError):
+            if content_row_locked:
+                await self.db.rollback()
+            raise
         finally:
             if lock is not None and acquired:
                 with contextlib.suppress(Exception):
                     await lock.release()
 
-    async def _mark_failed(self, entry_id: str, error: str) -> None:
+    async def _mark_failed(self, entry_id: str, error: str, content: str | None) -> None:
         """Mark entry embedding as failed."""
         await self.db.execute(
             update(Entry)
-            .where(Entry.id == entry_id, Entry.embedding_status == "processing")
+            .where(
+                Entry.id == entry_id,
+                Entry.embedding_status == "processing",
+                Entry.content.is_not_distinct_from(content),
+            )
             .values(embedding_status="failed", embedding_error=error)
         )
         await self.db.flush()
 
-    async def _mark_failed_fenced(self, entry_id: str, error: str) -> None:
+    async def _mark_failed_fenced(self, entry_id: str, error: str, content: str | None) -> None:
         """Persist a failure only while this config generation still owns it."""
         lock = None
         acquired = False
@@ -304,13 +330,13 @@ class EmbeddingService:
                 raise StaleEmbeddingGenerationError(
                     "Embedding generation changed while handling a failure"
                 )
-            await self._mark_failed_safe(entry_id, error)
+            await self._mark_failed_safe(entry_id, error, content)
         finally:
             if lock is not None and acquired:
                 with contextlib.suppress(Exception):
                     await lock.release()
 
-    async def _mark_failed_safe(self, entry_id: str, error: str) -> None:
+    async def _mark_failed_safe(self, entry_id: str, error: str, content: str | None) -> None:
         """Durably mark entry as failed, recovering a poisoned session if needed.
 
         When a prior flush/execute fails, asyncpg puts the connection into a
@@ -324,7 +350,7 @@ class EmbeddingService:
         for attempt in range(2):
             try:
                 await self.db.rollback()
-                await self._mark_failed(entry_id, error)
+                await self._mark_failed(entry_id, error, content)
                 await self.db.commit()
                 return
             except Exception:
@@ -487,6 +513,7 @@ class EmbeddingService:
                 author=entry.author,
                 embedding_status=entry.embedding_status,
                 text=self._extract_text(entry),
+                content=entry.content,
             )
             for entry in result.scalars().all()
         }
@@ -503,9 +530,11 @@ class EmbeddingService:
             if entry.embedding_status == "done":
                 processed += 1
                 continue
+            if entry.embedding_status != "processing":
+                continue
             text = entry.text
             if not text:
-                await self._mark_failed_fenced(entry_id, "No text content to embed")
+                await self._mark_failed_fenced(entry_id, "No text content to embed", entry.content)
                 failed += 1
                 continue
             embeddable.append((entry, text, self._calculate_word_count(text)))
@@ -542,8 +571,8 @@ class EmbeddingService:
             try:
                 if embedding is None:
                     embedding = await self._retry_single_input(text, deadline)
-                await self._store_with_retry(entry, embedding, text, word_count)
-                processed += 1
+                if await self._store_with_retry(entry, embedding, text, word_count):
+                    processed += 1
             except (StaleEmbeddingGenerationError, RateLimitDeadlineError, asyncio.CancelledError):
                 raise
             except Exception as error:
@@ -551,7 +580,7 @@ class EmbeddingService:
                     "Article embedding failed after retries",
                     extra={"entry_id": entry.id, "error": str(error)},
                 )
-                await self._mark_failed_fenced(entry.id, str(error))
+                await self._mark_failed_fenced(entry.id, str(error), entry.content)
                 failed += 1
 
         return processed, failed
@@ -572,20 +601,20 @@ class EmbeddingService:
 
     async def _store_with_retry(
         self, entry: _EmbeddingInput, embedding: list[float], text: str, word_count: int
-    ) -> None:
+    ) -> bool:
         language = self._detect_language(text)
         for attempt in range(3):
             try:
-                await self._store_embedding(
+                return await self._store_embedding(
                     entry=entry, embedding=embedding, language=language, word_count=word_count
                 )
-                return
             except (StaleEmbeddingGenerationError, asyncio.CancelledError):
                 raise
             except Exception:
                 await self.db.rollback()
                 if attempt == 2:
                     raise
+        raise AssertionError("Unreachable retry state")
 
     async def restore_claimed_entries(self, entry_ids: list[str]) -> None:
         """Return stale generation claims to the pending queue."""
