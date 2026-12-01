@@ -166,7 +166,7 @@ class EmbeddingConfigResponse(BaseModel):
     rebuild_phase: EmbeddingRebuildPhase | None
 
     @classmethod
-    def from_config(cls, config: EmbeddingConfig) -> "EmbeddingConfigResponse":
+    def from_config(cls, config: EmbeddingConfig) -> EmbeddingConfigResponse:
         """Create response from config, masking sensitive fields."""
         return cls(
             enabled=config.enabled,

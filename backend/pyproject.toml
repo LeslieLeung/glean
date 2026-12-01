@@ -2,7 +2,7 @@
 name = "glean-backend"
 version = "0.2.7"
 description = "Glean Backend - Personal Knowledge Management Tool"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 readme = "README.md"
 license = { text = "AGPL-3.0" }
 dependencies = [
@@ -34,7 +34,7 @@ members = [
 
 [tool.ruff]
 line-length = 100
-target-version = "py311"
+target-version = "py314"
 exclude = ["**/migrations/**"]
 
 [tool.ruff.lint]
@@ -55,7 +55,7 @@ ignore = ["E501", "B008"]  # B008 is a false positive for FastAPI Query() patter
 known-first-party = ["glean_api", "glean_worker", "glean_database", "glean_core", "glean_rss", "glean_vector"]
 
 [tool.pyright]
-pythonVersion = "3.11"
+pythonVersion = "3.14"
 typeCheckingMode = "strict"
 venvPath = "."
 venv = ".venv"

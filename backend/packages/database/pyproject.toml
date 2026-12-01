@@ -2,7 +2,7 @@
 name = "glean-database"
 version = "0.1.0"
 description = "Glean Database Layer"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 
 dependencies = [
     "sqlalchemy[asyncio]>=2.0.0",

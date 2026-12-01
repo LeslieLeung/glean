@@ -13,7 +13,7 @@ python3 scripts/migrate-to-pgvector.py migrate --image-tag RELEASE_IMAGE_TAG
 
 ## 前置条件
 
-- Linux、Python 3.11+、Docker，以及较新的 Docker Compose V2 或更新版本。
+- Linux、Python 3.14+、Docker，以及较新的 Docker Compose V2 或更新版本。
 - 当前 Glean 正在运行，使用本机 PostgreSQL 16、本机 Redis、命名数据卷和标准的六个
   核心服务，可包含 Milvus 服务。
 - 在原部署目录使用原 Compose 文件和环境配置执行。默认读取 `docker-compose.yml`，

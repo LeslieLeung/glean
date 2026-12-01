@@ -2,7 +2,7 @@
 name = "glean-vector"
 version = "0.1.0"
 description = "Glean Vector - Embedding and Preference Services"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = [
     "pymilvus>=2.6.3",
     "pgvector>=0.3.6",

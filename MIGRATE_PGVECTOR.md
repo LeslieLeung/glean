@@ -14,7 +14,7 @@ upgraded together. Keep external access closed during the maintenance window.
 
 ## Requirements
 
-- Linux, Python 3.11+, Docker, and a recent Docker Compose V2 or newer.
+- Linux, Python 3.14+, Docker, and a recent Docker Compose V2 or newer.
 - An existing, running Glean deployment using local PostgreSQL 16, local Redis,
   named data volumes, and the standard six core services (plus optional Milvus).
 - Run from the original deployment directory, with its original Compose files and

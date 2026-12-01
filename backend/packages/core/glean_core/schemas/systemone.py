@@ -543,7 +543,7 @@ class SystemOneConfigResponse(BaseModel):
         cls,
         config: SystemOneConfig,
         descriptors: Sequence[ProviderDescriptor] | None = None,
-    ) -> "SystemOneConfigResponse":
+    ) -> SystemOneConfigResponse:
         active = config.active_profile
         available = (
             list(descriptors)
@@ -603,7 +603,7 @@ class SystemOneChoiceAnswer(BaseModel):
     probabilities: dict[str, Probability] = Field(default_factory=dict)
 
     @model_validator(mode="after")
-    def require_confidence(self) -> "SystemOneChoiceAnswer":
+    def require_confidence(self) -> SystemOneChoiceAnswer:
         if self.confidence is None:
             self.confidence = self.probabilities.get(self.choice)
         if self.confidence is None:

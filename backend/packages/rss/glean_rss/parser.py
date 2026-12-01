@@ -59,7 +59,7 @@ class ParsedFeed:
     site_url: str
     language: str | None
     icon_url: str | None
-    entries: list["ParsedEntry"]
+    entries: list[ParsedEntry]
 
     def __init__(self, data: FeedParserDict):
         """

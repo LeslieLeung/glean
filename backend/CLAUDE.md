@@ -24,7 +24,7 @@ backend/
 
 ## Technology Stack
 
-- **Language**: Python 3.11+ (strict pyright)
+- **Language**: Python 3.14+ (strict pyright)
 - **Framework**: FastAPI
 - **Database**: SQLAlchemy 2.0 (async) + PostgreSQL 16
 - **State/Cache**: Redis 7 + arq
@@ -178,7 +178,7 @@ cd backend && uv run pytest --cov
 
 Configured in `backend/pyproject.toml`:
 - Line length: **100 characters**
-- Target: Python 3.11
+- Target: Python 3.14
 - Enabled rules: `E` (pycodestyle), `F` (pyflakes), `I` (isort), `N` (pep8-naming), `W` (warnings), `UP` (pyupgrade), `B` (bugbear), `C4` (comprehensions), `SIM` (simplify)
 - Ignored: `E501` (line length - handled by formatter), `B008` (FastAPI `Query()` pattern)
 

@@ -4,7 +4,7 @@ The extension connects to your self-hosted Glean instance with an API key. It ca
 
 ## Build and install
 
-Run from the repository root using Python 3.11 or later.
+Run from the repository root using Python 3.14 or later.
 
 ```sh
 pnpm --dir frontend install --frozen-lockfile
@@ -26,7 +26,7 @@ The key stays in local extension storage. The extension sends the URL and, when 
 
 ## 中文
 
-扩展支持 **Chrome 123+** 和 **Firefox 140+**。在仓库根目录执行上方命令安装前端依赖和构建扩展，需要 Python 3.11 或更新版本。
+扩展支持 **Chrome 123+** 和 **Firefox 140+**。在仓库根目录执行上方命令安装前端依赖和构建扩展，需要 Python 3.14 或更新版本。
 
 - **Chrome**：进入 `chrome://extensions`，开启开发者模式，点击「加载已解压的扩展程序」，选择 `frontend/apps/extension/dist/chrome`。
 - **Firefox**：进入 `about:debugging#/runtime/this-firefox`，点击「临时载入附加组件」，选择 `frontend/apps/extension/dist/firefox/manifest.json`。临时扩展在 Firefox 重启后会移除，长期安装需要 Mozilla 签名。

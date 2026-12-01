@@ -14,7 +14,7 @@ Glean is a monorepo for a self-hosted RSS reader and personal knowledge tool. Ba
 - `cd frontend && pnpm test`: run frontend Vitest suites.
 
 ## Coding Style & Naming Conventions
-Backend targets Python 3.11 with ruff formatting, 100-character lines, strict pyright, and explicit type hints. Use `Mapped[T]` for SQLAlchemy models and keep imports sorted by ruff. Frontend uses TypeScript strict mode, Prettier with 2-space indentation, single quotes, no semicolons, ES5 trailing commas, and Tailwind class sorting. Prefer workspace imports such as `@glean/api-client` over deep relative paths.
+Backend targets Python 3.14 with ruff formatting, 100-character lines, strict pyright, and explicit type hints. Use `Mapped[T]` for SQLAlchemy models and keep imports sorted by ruff. Frontend uses TypeScript strict mode, Prettier with 2-space indentation, single quotes, no semicolons, ES5 trailing commas, and Tailwind class sorting. Prefer workspace imports such as `@glean/api-client` over deep relative paths.
 
 ## Testing Guidelines
 Python tests live under `backend/tests`, `backend/apps/*/tests`, and `backend/packages/*/tests`; name files `test_*.py`. Frontend tests live near code in `src/__tests__` or as `*.test.ts`. Add focused tests for changed API behavior, database models, workers, stores, hooks, and API-client services. Use `make test` for backend changes that need PostgreSQL on port `5433`.
