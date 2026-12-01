@@ -24,6 +24,29 @@
 
 默认部署使用 PostgreSQL 的 pgvector 扩展存储向量。
 
+### 交互式部署脚本（推荐）
+
+可以使用根目录的 [deploy.sh](deploy.sh) 交互式配置和管理部署。脚本会将部署方案（向量后端 pgvector/Milvus、是否启用 Chromium 无头浏览器侧车、发布渠道与版本）保存到 `.glean-deploy.conf`，支持自动检测已有部署并无损接管（保留原有 Compose 项目名、数据卷与配置文件，不重启容器），同时封装常用 `docker compose` 命令、检查更新及从 GitHub Releases 列表切换部署版本：
+
+```bash
+# 首次运行自动检测已有部署或进入配置向导；已保存方案后进入交互菜单
+./deploy.sh
+
+# 检测并将已运行的 Glean 部署无缝迁移至 deploy.sh 管理
+./deploy.sh detect
+./deploy.sh adopt
+
+# 使用已保存方案执行常用命令
+./deploy.sh up            # 启动服务（启用 Chromium 侧车时自动附加 --build）
+./deploy.sh down          # 停止并移除容器
+./deploy.sh logs          # 查看日志（也支持 ./deploy.sh logs backend -f）
+./deploy.sh pull          # 拉取最新镜像
+./deploy.sh ps            # 查看服务状态
+./deploy.sh check-update  # 检查新版本或远程 latest 镜像更新
+./deploy.sh version       # 拉取 GitHub Releases 列表并交互切换版本
+./deploy.sh config        # 重新配置已保存的部署方案
+```
+
 ### 默认：pgvector
 
 ```bash
