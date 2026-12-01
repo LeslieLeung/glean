@@ -74,6 +74,7 @@ DETECTED_LOCAL_BUILD="false"
 COMPOSE_ARGS=()
 NORM_RELEASE_TAG=""
 NORM_IMAGE_TAG=""
+LAST_ERROR_REPORTED="false"
 
 # =============================================================================
 # Output Formatting
@@ -102,7 +103,7 @@ fi
 info()    { printf "%s[INFO]%s %s\n" "${C_BLUE}" "${C_RESET}" "$*"; }
 success() { printf "%s[OK]%s   %s\n" "${C_GREEN}" "${C_RESET}" "$*"; }
 warn()    { printf "%s[WARN]%s %s\n" "${C_YELLOW}" "${C_RESET}" "$*" >&2; }
-error()   { printf "%s[ERR]%s  %s\n" "${C_RED}" "${C_RESET}" "$*" >&2; }
+error()   { LAST_ERROR_REPORTED="true"; printf "%s[ERR]%s  %s\n" "${C_RED}" "${C_RESET}" "$*" >&2; }
 die()     { error "$*"; exit 1; }
 header()  { printf "\n%s%s%s\n" "${C_BOLD}${C_CYAN}" "$*" "${C_RESET}"; }
 
@@ -1261,7 +1262,7 @@ prepare_anonymous_docker_config() {
 
     local orig_dir="${DOCKER_CONFIG:-$HOME/.docker}"
     local tmp_dir
-    tmp_dir="$(mktemp -d)"
+    tmp_dir="$(mktemp -d)" || return 1
     chmod 700 "$tmp_dir"
 
     # Docker CLI calls credentials.DetectDefaultStore() whenever ContainsAuth() is false
@@ -1367,24 +1368,26 @@ run_compose_with_cred_fallback() {
     fi
 
     local tmp_run_dir out_fifo err_fifo out_log err_log out_pid err_pid rc
-    tmp_run_dir="$(mktemp -d)"
+    tmp_run_dir="$(mktemp -d)" || return 1
     chmod 700 "$tmp_run_dir"
     ACTIVE_RUN_TMP_DIR="$tmp_run_dir"
     out_fifo="$tmp_run_dir/out.fifo"
     err_fifo="$tmp_run_dir/err.fifo"
     out_log="$tmp_run_dir/out.log"
     err_log="$tmp_run_dir/err.log"
-    mkfifo "$out_fifo" "$err_fifo"
+    if ! mkfifo "$out_fifo" "$err_fifo"; then
+        rm -rf "$tmp_run_dir"
+        ACTIVE_RUN_TMP_DIR=""
+        return 1
+    fi
 
     tee "$out_log" < "$out_fifo" &
     out_pid=$!
     tee "$err_log" < "$err_fifo" >&2 &
     err_pid=$!
 
-    set +e
-    run_compose "$@" > "$out_fifo" 2> "$err_fifo"
-    rc=$?
-    set -e
+    rc=0
+    run_compose "$@" > "$out_fifo" 2> "$err_fifo" || rc=$?
 
     wait "$out_pid" 2>/dev/null || true
     wait "$err_pid" 2>/dev/null || true
@@ -1412,10 +1415,8 @@ run_compose_with_cred_fallback() {
             return "$rc"
         fi
         USE_ANONYMOUS_DOCKER_CONFIG="true"
-        set +e
-        run_compose "$@"
-        rc=$?
-        set -e
+        rc=0
+        run_compose "$@" || rc=$?
         if [ "$rc" -eq 0 ]; then
             success "Completed using anonymous Docker registry config."
         else
@@ -1424,6 +1425,37 @@ run_compose_with_cred_fallback() {
     fi
 
     return "$rc"
+}
+
+run_compose_checked() {
+    local use_cred_fallback="$1"
+    shift
+
+    local subcmd="compose"
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            -*) ;;
+            *) subcmd="$arg"; break ;;
+        esac
+    done
+
+    local rc=0
+    if [ "$use_cred_fallback" = "true" ]; then
+        run_compose_with_cred_fallback "$@" || rc=$?
+    else
+        run_compose "$@" || rc=$?
+    fi
+
+    if [ "$rc" -ne 0 ]; then
+        # Ctrl-C (SIGINT=130) while tailing logs is a normal user exit, not an error.
+        if [ "$subcmd" = "logs" ] && [ "$rc" -eq 130 ]; then
+            return 0
+        fi
+        error "Docker Compose '${subcmd}' failed (exit code ${rc}). Check the output above for details."
+        return "$rc"
+    fi
+    return 0
 }
 
 # =============================================================================
@@ -2016,9 +2048,9 @@ cmd_init_or_config() {
         DEPLOY_EXTRA_COMPOSE_FILES="$(prompt_input "Extra compose files (comma-separated, blank for none)" "$DEPLOY_EXTRA_COMPOSE_FILES")"
     fi
 
-    save_config
-    sync_plan_to_env
-    ensure_compose_files
+    save_config || return $?
+    sync_plan_to_env || return $?
+    ensure_compose_files || return $?
 
     printf "\n"
     success "Saved deployment plan to ${CONFIG_FILE}"
@@ -2026,7 +2058,7 @@ cmd_init_or_config() {
 
     printf "\n"
     if prompt_yes_no "Start/update services now with this deployment plan?" "n"; then
-        cmd_up
+        cmd_up || return $?
     fi
 }
 
@@ -2058,10 +2090,10 @@ require_saved_config() {
 }
 
 cmd_up() {
-    require_saved_config
-    ensure_compose_files
-    ensure_seccomp_profile
-    ensure_env_ready_for_up
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    ensure_seccomp_profile || return $?
+    ensure_env_ready_for_up || return $?
 
     local user_args=()
     local has_detach_or_attach="false"
@@ -2101,77 +2133,77 @@ cmd_up() {
 
     info "Running: $(format_compose_command) ${final_args[*]}"
     if [ "$has_help" = "true" ] || [ "$is_foreground" = "true" ]; then
-        run_compose "${final_args[@]}"
+        run_compose_checked "false" "${final_args[@]}"
     else
-        run_compose_with_cred_fallback "${final_args[@]}"
+        run_compose_checked "true" "${final_args[@]}"
     fi
 }
 
 cmd_down() {
-    require_saved_config
-    ensure_compose_files
+    require_saved_config || return $?
+    ensure_compose_files || return $?
     info "Stopping Glean services..."
-    run_compose down "$@"
+    run_compose_checked "false" down "$@"
 }
 
 cmd_restart() {
-    require_saved_config
-    ensure_compose_files
-    run_compose restart "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "false" restart "$@"
 }
 
 cmd_start() {
-    require_saved_config
-    ensure_compose_files
-    run_compose start "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "false" start "$@"
 }
 
 cmd_stop() {
-    require_saved_config
-    ensure_compose_files
-    run_compose stop "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "false" stop "$@"
 }
 
 cmd_ps() {
-    require_saved_config
-    ensure_compose_files
-    run_compose ps "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "false" ps "$@"
 }
 
 cmd_logs() {
-    require_saved_config
-    ensure_compose_files
+    require_saved_config || return $?
+    ensure_compose_files || return $?
     if [ "$#" -eq 0 ]; then
-        run_compose logs -f --tail=100
+        run_compose_checked "false" logs -f --tail=100
     else
-        run_compose logs "$@"
+        run_compose_checked "false" logs "$@"
     fi
 }
 
 cmd_pull() {
-    require_saved_config
-    ensure_compose_files
-    run_compose_with_cred_fallback pull "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "true" pull "$@"
 }
 
 cmd_build() {
-    require_saved_config
-    ensure_compose_files
-    run_compose_with_cred_fallback build "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "true" build "$@"
 }
 
 cmd_exec() {
-    require_saved_config
-    ensure_compose_files
+    require_saved_config || return $?
+    ensure_compose_files || return $?
     [ "$#" -ge 1 ] || die "Usage: ./${SCRIPT_NAME} exec <service> [command...]"
-    run_compose exec "$@"
+    run_compose_checked "false" exec "$@"
 }
 
 cmd_compose() {
-    require_saved_config
-    ensure_compose_files
+    require_saved_config || return $?
+    ensure_compose_files || return $?
     [ "$#" -ge 1 ] || die "Usage: ./${SCRIPT_NAME} compose <docker-compose-subcommand> [args...]"
-    run_compose "$@"
+    run_compose_checked "false" "$@"
 }
 
 load_plan_or_fallback() {
@@ -2209,7 +2241,7 @@ cmd_releases() {
     done
 
     local tsv
-    tsv="$(fetch_releases_tsv "$limit" "$stable_only")" || exit 1
+    tsv="$(fetch_releases_tsv "$limit" "$stable_only")" || return 1
 
     header "GitHub Releases (${GLEAN_REPO})"
     printf "  %-22s %-12s %-12s %s\n" "TAG" "CHANNEL" "DATE" "URL"
@@ -2349,7 +2381,7 @@ cmd_check_update() {
     done
 
     load_plan_or_fallback
-    evaluate_updates || exit 1
+    evaluate_updates || return 1
 
     if [ "$exit_code_mode" = "true" ] && [ "$UPDATE_AVAILABLE" = "true" ]; then
         return 10
@@ -2406,8 +2438,13 @@ apply_version_change() {
     esac
 
     if [ "$do_apply" = "true" ]; then
-        cmd_pull
-        cmd_up
+        local rc=0
+        cmd_pull || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            warn "Skipping service startup because image pull failed."
+            return "$rc"
+        fi
+        cmd_up || return $?
     else
         info "Run './${SCRIPT_NAME} pull && ./${SCRIPT_NAME} up' when ready to apply."
     fi
@@ -2461,10 +2498,11 @@ EOF
         fi
         local picker_args=(--limit "$limit")
         [ "$stable_only" = "true" ] && picker_args+=(--stable-only)
-        if ! select_version_interactive "${picker_args[@]}"; then
-            local rc=$?
-            [ "$rc" -eq 2 ] && return 0
-            exit 1
+        local picker_rc=0
+        select_version_interactive "${picker_args[@]}" || picker_rc=$?
+        if [ "$picker_rc" -ne 0 ]; then
+            [ "$picker_rc" -eq 2 ] && return 0
+            return "$picker_rc"
         fi
     else
         normalize_tags "$target_tag"
@@ -2474,16 +2512,21 @@ EOF
 }
 
 cmd_update() {
-    require_saved_config
-    evaluate_updates || exit 1
+    require_saved_config || return $?
+    evaluate_updates || return 1
 
     if [ "$DEPLOY_IMAGE_TAG" = "latest" ]; then
         printf "\n"
         local msg="Pull latest images and recreate containers?"
         [ "$UPDATE_AVAILABLE" = "true" ] && msg="Pull newer 'latest' images and restart services now?"
         if prompt_yes_no "$msg" "y"; then
-            cmd_pull
-            cmd_up
+            local rc=0
+            cmd_pull || rc=$?
+            if [ "$rc" -ne 0 ]; then
+                warn "Skipping service startup because image pull failed."
+                return "$rc"
+            fi
+            cmd_up || return $?
         else
             info "Update cancelled."
         fi
@@ -2498,7 +2541,7 @@ cmd_update() {
     printf "\n"
     if prompt_yes_no "Upgrade deployment from ${DEPLOY_RELEASE_TAG} to ${UPDATE_TARGET_TAG}?" "y"; then
         normalize_tags "$UPDATE_TARGET_TAG"
-        apply_version_change "$NORM_RELEASE_TAG" "$NORM_IMAGE_TAG" "yes" "false"
+        apply_version_change "$NORM_RELEASE_TAG" "$NORM_IMAGE_TAG" "yes" "false" || return $?
     else
         info "Update cancelled."
     fi
@@ -2508,6 +2551,22 @@ cmd_update() {
 # Interactive Main Menu
 # =============================================================================
 
+run_menu_action() {
+    local label="$1"
+    shift
+    LAST_ERROR_REPORTED="false"
+    local rc=0
+    "$@" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        if [ "$LAST_ERROR_REPORTED" = "true" ]; then
+            warn "Action '${label}' did not complete (exit code ${rc}); returning to menu."
+        else
+            error "Action '${label}' failed (exit code ${rc}); returning to menu."
+        fi
+    fi
+    return "$rc"
+}
+
 cmd_interactive_menu() {
     if ! is_interactive; then
         print_usage
@@ -2515,8 +2574,11 @@ cmd_interactive_menu() {
     fi
 
     if ! config_exists; then
-        cmd_init_or_config "init"
-        config_exists || return 0
+        local init_rc=0
+        run_menu_action "Initial setup (init)" cmd_init_or_config "init" || init_rc=$?
+        if ! config_exists; then
+            return "$init_rc"
+        fi
     fi
 
     while true; do
@@ -2547,17 +2609,17 @@ cmd_interactive_menu() {
         local choice
         choice="$(prompt_input "Choose an action (0-11)" "0")"
         case "$choice" in
-            1)  cmd_up || true ;;
-            2)  cmd_down || true ;;
-            3)  cmd_restart || true ;;
-            4)  cmd_ps || true ;;
-            5)  cmd_logs || true ;;
-            6)  cmd_pull || true ;;
-            7)  cmd_check_update || true ;;
-            8)  cmd_version || true ;;
-            9)  cmd_init_or_config "config" || true ;;
-            10) cmd_show_config || true ;;
-            11) cmd_detect_or_adopt "adopt" || true ;;
+            1)  run_menu_action "Start / recreate services (up -d)" cmd_up || true ;;
+            2)  run_menu_action "Stop & remove services (down)" cmd_down || true ;;
+            3)  run_menu_action "Restart services (restart)" cmd_restart || true ;;
+            4)  run_menu_action "Show service status (ps)" cmd_ps || true ;;
+            5)  run_menu_action "View service logs (logs -f)" cmd_logs || true ;;
+            6)  run_menu_action "Pull images (pull)" cmd_pull || true ;;
+            7)  run_menu_action "Check for updates (check-update)" cmd_check_update || true ;;
+            8)  run_menu_action "Change deployment version (version)" cmd_version || true ;;
+            9)  run_menu_action "Reconfigure deployment plan (config)" cmd_init_or_config "config" || true ;;
+            10) run_menu_action "Show saved configuration (show-config)" cmd_show_config || true ;;
+            11) run_menu_action "Re-detect existing deployment (adopt)" cmd_detect_or_adopt "adopt" || true ;;
             0|q|Q)
                 info "Bye!"
                 return 0

@@ -299,8 +299,19 @@ if os.environ.get("MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE") == "1":
         sys.exit(1)
 
 if os.environ.get("MOCK_FAIL_GENERIC_ERROR") == "1":
-    sys.stderr.write("Error response from daemon: dial tcp: i/o timeout\\n")
-    sys.exit(1)
+    msg = os.environ.get("MOCK_FAIL_MESSAGE", "Error response from daemon: dial tcp: i/o timeout")
+    code = int(os.environ.get("MOCK_EXIT_CODE", "1"))
+    if msg:
+        sys.stderr.write(msg + "\\n")
+    sys.exit(code)
+
+fail_subcmd = os.environ.get("MOCK_FAIL_SUBCOMMAND", "")
+if fail_subcmd and fail_subcmd in args:
+    msg = os.environ.get("MOCK_FAIL_MESSAGE", f"Error response from daemon: {{fail_subcmd}} failed")
+    code = int(os.environ.get("MOCK_EXIT_CODE", "1"))
+    if msg:
+        sys.stderr.write(msg + "\\n")
+    sys.exit(code)
 """,
         encoding="utf-8",
     )
@@ -1703,6 +1714,197 @@ class DeployScriptTest(unittest.TestCase):
         calls = self.read_docker_calls()
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["docker_cfg_json"], {"auths": {"anonymous.invalid": {}}})
+
+    def test_compose_command_failure_reports_error_and_handles_logs_sigint(self) -> None:
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        # Detached up failure reports clear [ERR] message with subcommand and exit code
+        res = self.run_deploy(
+            "up",
+            env_extra={
+                "MOCK_FAIL_GENERIC_ERROR": "1",
+                "MOCK_FAIL_MESSAGE": "Error response from daemon: bind-mount /proc/123/ns/net: no such file or directory",
+            },
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("bind-mount /proc/123/ns/net", res.stderr)
+        self.assertIn("[ERR]", res.stderr)
+        self.assertIn("Docker Compose 'up' failed (exit code 1)", res.stderr)
+
+        # Direct compose wrapper (down) also reports failure clearly
+        res = self.run_deploy(
+            "down",
+            env_extra={"MOCK_FAIL_GENERIC_ERROR": "1", "MOCK_EXIT_CODE": "2"},
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("[ERR]", res.stderr)
+        self.assertIn("Docker Compose 'down' failed (exit code 2)", res.stderr)
+
+        # Ctrl-C (exit 130) during logs is treated as normal exit without [ERR]
+        res = self.run_deploy(
+            "logs",
+            env_extra={
+                "MOCK_FAIL_SUBCOMMAND": "logs",
+                "MOCK_EXIT_CODE": "130",
+                "MOCK_FAIL_MESSAGE": "",
+            },
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertNotIn("[ERR]", res.stderr)
+
+        # Real error during logs still reports failure
+        res = self.run_deploy(
+            "logs",
+            env_extra={"MOCK_FAIL_SUBCOMMAND": "logs", "MOCK_EXIT_CODE": "1"},
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("Docker Compose 'logs' failed (exit code 1)", res.stderr)
+
+    def test_interactive_menu_reports_compose_failure_via_pty(self) -> None:
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_RELEASE_TAG="v0.3.0",
+            DEPLOY_IMAGE_TAG="0.3.0",
+        )
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        env = self.base_env()
+        env["MOCK_FAIL_GENERIC_ERROR"] = "1"
+        env["MOCK_FAIL_MESSAGE"] = (
+            "Error response from daemon: bind-mount /proc/1486823/ns/net: no such file or directory"
+        )
+
+        master_fd, slave_fd = pty.openpty()
+        proc = subprocess.Popen(
+            ["bash", str(DEPLOY_SCRIPT)],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            env=env,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+
+        output_chunks: list[bytes] = []
+        stage = 0
+        deadline = time.time() + 10.0
+        try:
+            while time.time() < deadline:
+                rlist, _, _ = select.select([master_fd], [], [], 0.2)
+                if rlist:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output_chunks.append(chunk)
+                    joined = b"".join(output_chunks).decode("utf-8", errors="replace")
+                    if stage == 0 and "Choose an action" in joined:
+                        os.write(master_fd, b"1\n")
+                        stage = 1
+                    elif stage == 1 and joined.count("Choose an action") >= 2:
+                        os.write(master_fd, b"0\n")
+                        stage = 2
+                if proc.poll() is not None:
+                    break
+            proc.wait(timeout=5)
+        finally:
+            os.close(master_fd)
+
+        text = b"".join(output_chunks).decode("utf-8", errors="replace")
+        self.assertEqual(proc.returncode, 0, msg=text)
+        self.assertIn("bind-mount /proc/1486823/ns/net", text)
+        self.assertIn("Docker Compose 'up' failed (exit code 1)", text)
+        self.assertIn(
+            "Action 'Start / recreate services (up -d)' did not complete (exit code 1); returning to menu.",
+            text,
+        )
+        self.assertIn("Bye!", text)
+
+    def test_interactive_version_apply_stops_on_pull_failure_and_cancel_stays_in_menu(
+        self,
+    ) -> None:
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_RELEASE_TAG="v0.2.7",
+            DEPLOY_IMAGE_TAG="0.2.7",
+        )
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        env = self.base_env()
+        env["MOCK_FAIL_SUBCOMMAND"] = "pull"
+
+        master_fd, slave_fd = pty.openpty()
+        proc = subprocess.Popen(
+            ["bash", str(DEPLOY_SCRIPT)],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            env=env,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+
+        output_chunks: list[bytes] = []
+        stage = 0
+        deadline = time.time() + 15.0
+        try:
+            while time.time() < deadline:
+                rlist, _, _ = select.select([master_fd], [], [], 0.2)
+                if rlist:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output_chunks.append(chunk)
+                    joined = b"".join(output_chunks).decode("utf-8", errors="replace")
+                    if stage == 0 and "Choose an action" in joined:
+                        # 1. Open version selector and press q to cancel -> must stay in menu without error
+                        os.write(master_fd, b"8\n")
+                        stage = 1
+                    elif stage == 1 and "Select version number" in joined:
+                        os.write(master_fd, b"q\n")
+                        stage = 2
+                    elif stage == 2 and joined.count("Choose an action") >= 2:
+                        # 2. Open version selector again, pick v0.3.0 ([2]), confirm apply -> pull fails & up skipped
+                        os.write(master_fd, b"8\n")
+                        stage = 3
+                    elif stage == 3 and joined.count("Select version number") >= 2:
+                        os.write(master_fd, b"2\n")
+                        stage = 4
+                    elif stage == 4 and "Pull new images and restart services now?" in joined:
+                        os.write(master_fd, b"y\n")
+                        stage = 5
+                    elif stage == 5 and joined.count("Choose an action") >= 3:
+                        os.write(master_fd, b"0\n")
+                        stage = 6
+                if proc.poll() is not None:
+                    break
+            proc.wait(timeout=5)
+        finally:
+            os.close(master_fd)
+
+        text = b"".join(output_chunks).decode("utf-8", errors="replace")
+        self.assertEqual(proc.returncode, 0, msg=text)
+        self.assertIn("Cancelled.", text)
+        self.assertIn("Docker Compose 'pull' failed (exit code 1)", text)
+        self.assertIn("Skipping service startup because image pull failed.", text)
+        self.assertIn(
+            "Action 'Change deployment version (version)' did not complete (exit code 1); returning to menu.",
+            text,
+        )
+        self.assertIn("Bye!", text)
+
+        # Crucially, 'up' was NOT invoked after 'pull' failed even inside interactive menu
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["args"][-1], "pull")
 
 
 if __name__ == "__main__":
