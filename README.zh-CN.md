@@ -131,12 +131,13 @@ curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/.env.example
 
 Cookie 和自定义请求头的值仅支持写入 API，并存放在 Glean 数据库中。将 **请求来源** 填为文章站点的协议、主机名和端口，例如 `https://example.com`。凭据仅发送到这个来源的文章请求，自定义请求头每行填写一个「名称: 值」。
 
-对于依赖 JavaScript 渲染的站点，可使用 [Playwright 的 Chromium seccomp 配置](https://playwright.dev/python/docs/docker#crawling-and-scraping)启动可选侧车。在仓库根目录运行以下命令。使用 Milvus 时，将 `docker-compose.pgvector.yml` 换成 `docker-compose.yml`。
+对于依赖 JavaScript 渲染的站点，可使用 [Playwright 的 Chromium seccomp 配置](https://playwright.dev/python/docs/docker#crawling-and-scraping)启动可选侧车。在部署目录中下载侧车 overlay 与 seccomp 配置（若直接在克隆仓库根目录使用 pgvector，将 `docker-compose.yml` 换成 `docker-compose.pgvector.yml`）：
 
 ```bash
-curl -fsSLo chromium-seccomp.json https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json
+curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/docker-compose.article-renderer.yml -o docker-compose.article-renderer.yml
+curl -fsSL https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json -o chromium-seccomp.json
 GLEAN_CHROMIUM_SECCOMP_PROFILE="$PWD/chromium-seccomp.json" \
-  docker compose -f docker-compose.pgvector.yml -f docker-compose.article-renderer.yml up -d --build
+  docker compose -f docker-compose.yml -f docker-compose.article-renderer.yml up -d
 ```
 
 然后为订阅开启 **使用无头浏览器渲染**。侧车不可用或渲染失败时，worker 会回退到普通 HTTP 抓取。
@@ -148,6 +149,7 @@ GLEAN_CHROMIUM_SECCOMP_PROFILE="$PWD/chromium-seccomp.json" \
 - `ghcr.io/leslieleung/glean-backend:latest` - API 服务器 & Worker
 - `ghcr.io/leslieleung/glean-web:latest` - Web 前端
 - `ghcr.io/leslieleung/glean-admin:latest` - 管理后台
+- `ghcr.io/leslieleung/glean-article-renderer:latest` - 可选的无头浏览器文章渲染侧车
 
 支持架构：`linux/amd64`、`linux/arm64`
 

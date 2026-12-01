@@ -8,9 +8,8 @@ services:
       - article-renderer-control
 
   article-renderer:
-    build:
-      context: ./backend
-      dockerfile: article_renderer/Dockerfile
+    image: ghcr.io/leslieleung/glean-article-renderer:${IMAGE_TAG:-latest}
+    container_name: glean-article-renderer
     init: true
     restart: unless-stopped
     security_opt:
