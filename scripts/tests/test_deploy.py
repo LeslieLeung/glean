@@ -260,13 +260,42 @@ if args and args[0] == "inspect":
         sys.exit(0)
     sys.exit(0)
 
+docker_cfg_dir = os.environ.get("DOCKER_CONFIG", "")
+docker_cfg_json = None
+has_contexts = False
+has_cli_plugins = False
+if docker_cfg_dir:
+    cfg_file = os.path.join(docker_cfg_dir, "config.json")
+    if os.path.isfile(cfg_file):
+        with open(cfg_file, encoding="utf-8") as fh:
+            docker_cfg_json = json.load(fh)
+    has_contexts = os.path.isfile(os.path.join(docker_cfg_dir, "contexts", "meta.json"))
+    has_cli_plugins = os.path.isfile(os.path.join(docker_cfg_dir, "cli-plugins", "docker-compose"))
+
 record = {{
     "args": args,
     "IMAGE_TAG": os.environ.get("IMAGE_TAG", ""),
     "GLEAN_CHROMIUM_SECCOMP_PROFILE": os.environ.get("GLEAN_CHROMIUM_SECCOMP_PROFILE", ""),
+    "DOCKER_CONFIG": docker_cfg_dir,
+    "docker_cfg_json": docker_cfg_json,
+    "has_contexts": has_contexts,
+    "has_cli_plugins": has_cli_plugins,
 }}
 with open({str(log_file)!r}, "a", encoding="utf-8") as fh:
     fh.write(json.dumps(record) + "\\n")
+
+if os.environ.get("MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE") == "1":
+    if isinstance(docker_cfg_json, dict) and ("credsStore" in docker_cfg_json or "credHelpers" in docker_cfg_json):
+        sys.stderr.write(
+            'failed to solve: error getting credentials - err: exit status 1, '
+            'out: `keychain cannot be accessed because the current session does not allow user interaction. '
+            'The keychain may be locked; unlock it by running "security -v unlock-keychain ~/Library/Keychains/login.keychain-db" and try again`\\n'
+        )
+        sys.exit(1)
+
+if os.environ.get("MOCK_FAIL_GENERIC_ERROR") == "1":
+    sys.stderr.write("Error response from daemon: dial tcp: i/o timeout\\n")
+    sys.exit(1)
 """,
         encoding="utf-8",
     )
@@ -1402,6 +1431,114 @@ class DeployScriptTest(unittest.TestCase):
         other_env = (other_dir / ".env").read_text(encoding="utf-8")
         self.assertIn("SECRET_KEY=other-dir-secret-0123456789abcdef", other_env)
         self.assertIn("POSTGRES_PASSWORD=other-db-pass", other_env)
+
+    def make_mock_docker_config(self) -> Path:
+        cfg_dir = self.root / "docker-cfg"
+        (cfg_dir / "contexts").mkdir(parents=True)
+        (cfg_dir / "cli-plugins").mkdir(parents=True)
+        (cfg_dir / "contexts" / "meta.json").write_text('{"Name":"orbstack"}\n', encoding="utf-8")
+        (cfg_dir / "cli-plugins" / "docker-compose").write_text("#!/bin/sh\n", encoding="utf-8")
+        (cfg_dir / "config.json").write_text(
+            json.dumps(
+                {
+                    "credsStore": "osxkeychain",
+                    "credHelpers": {"ghcr.io": "osxkeychain"},
+                    "auths": {"ghcr.io": {}},
+                    "currentContext": "orbstack",
+                    "cliPluginsExtraDirs": ["/opt/homebrew/lib/docker/cli-plugins"],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return cfg_dir
+
+    def test_pull_retries_anonymously_on_macos_keychain_error(self) -> None:
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+        cfg_dir = self.make_mock_docker_config()
+        orig_cfg_text = (cfg_dir / "config.json").read_text(encoding="utf-8")
+
+        res = self.run_deploy(
+            "pull",
+            env_extra={
+                "DOCKER_CONFIG": str(cfg_dir),
+                "MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE": "1",
+            },
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("security -v unlock-keychain", res.stdout)
+        self.assertIn("Completed using anonymous Docker registry config", res.stdout)
+
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0]["DOCKER_CONFIG"], str(cfg_dir))
+        self.assertNotEqual(calls[1]["DOCKER_CONFIG"], str(cfg_dir))
+
+        sanitized = calls[1]["docker_cfg_json"]
+        self.assertNotIn("credsStore", sanitized)
+        self.assertNotIn("credHelpers", sanitized)
+        self.assertNotIn("auths", sanitized)
+        self.assertEqual(sanitized["currentContext"], "orbstack")
+        self.assertEqual(sanitized["cliPluginsExtraDirs"], ["/opt/homebrew/lib/docker/cli-plugins"])
+        self.assertTrue(calls[1]["has_contexts"])
+        self.assertTrue(calls[1]["has_cli_plugins"])
+
+        # Original Docker config untouched and temporary config cleaned up on exit
+        self.assertEqual((cfg_dir / "config.json").read_text(encoding="utf-8"), orig_cfg_text)
+        self.assertFalse(Path(calls[1]["DOCKER_CONFIG"]).exists())
+
+    def test_version_apply_reuses_anonymous_fallback_and_anonymous_flag(self) -> None:
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_RELEASE_TAG="v0.2.7",
+            DEPLOY_IMAGE_TAG="0.2.7",
+        )
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+        cfg_dir = self.make_mock_docker_config()
+
+        # pull fails once -> retries anonymously -> subsequent up reuses anonymous config immediately
+        res = self.run_deploy(
+            "version",
+            "v0.3.0",
+            "--apply",
+            env_extra={
+                "DOCKER_CONFIG": str(cfg_dir),
+                "MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE": "1",
+            },
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(calls[0]["args"][-1], "pull")
+        self.assertEqual(calls[1]["args"][-1], "pull")
+        self.assertEqual(calls[2]["args"][-2:], ["up", "-d"])
+        self.assertEqual(calls[1]["DOCKER_CONFIG"], calls[2]["DOCKER_CONFIG"])
+
+        # Explicit --anonymous flag succeeds on the first attempt
+        self.docker_log.unlink(missing_ok=True)
+        res = self.run_deploy(
+            "--anonymous",
+            "up",
+            env_extra={
+                "DOCKER_CONFIG": str(cfg_dir),
+                "MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE": "1",
+            },
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("credsStore", calls[0]["docker_cfg_json"])
+
+    def test_non_credential_pull_error_does_not_retry(self) -> None:
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        res = self.run_deploy("pull", env_extra={"MOCK_FAIL_GENERIC_ERROR": "1"})
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("i/o timeout", res.stderr)
+        self.assertEqual(len(self.read_docker_calls()), 1)
 
 
 if __name__ == "__main__":
