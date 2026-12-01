@@ -49,3 +49,14 @@ The key stays in local extension storage. The extension sends the URL and, when 
 ## Signed Firefox package
 
 After the workflow lands on the default branch, add the Mozilla API credentials as repository secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`. Run **Actions → Sign Firefox Extension** with an unused numeric release version. The workflow submits to Mozilla's unlisted channel and stores the signed `.xpi` as a workflow artifact. Extract it and choose **Install Add-on From File** in Firefox's `about:addons`.
+
+## PR checks
+
+Browser Extension CI builds the packages and smoke-tests Chrome and Firefox against a loopback API fixture. The test temporarily grants access to the fixture host, then verifies API key connection, bookmarking, subscribing and the duplicate-subscription message.
+
+To reproduce on Linux, build the extension first and run the smoke test with Xvfb, xdotool and the browser binary installed.
+
+```sh
+xvfb-run -a python3 frontend/apps/extension/tests/browser_smoke.py chrome /path/to/chromium
+xvfb-run -a python3 frontend/apps/extension/tests/browser_smoke.py firefox /path/to/firefox
+```
