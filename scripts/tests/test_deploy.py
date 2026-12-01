@@ -164,6 +164,50 @@ def load_containers():
             return json.load(fh)
     return []
 
+if args and args[0] == "compose" and "ps" in args and "-a" in args and "-q" in args:
+    if os.environ.get("MOCK_FAIL_STATUS_QUERY") == "1":
+        sys.stderr.write("Cannot connect to the Docker daemon\\n")
+        sys.exit(1)
+    for c in load_containers():
+        print(c["id"])
+    sys.exit(0)
+
+if args and args[0] == "compose" and "config" in args and "--services" in args:
+    if os.environ.get("MOCK_FAIL_STATUS_QUERY") == "1":
+        sys.exit(1)
+    override = os.environ.get("MOCK_COMPOSE_SERVICES", "")
+    if override:
+        for svc in override.split(","):
+            svc = svc.strip()
+            if svc:
+                print(svc)
+        sys.exit(0)
+    seen = []
+    i = 1
+    while i < len(args):
+        if args[i] == "-f" and i + 1 < len(args):
+            fpath = args[i + 1]
+            if os.path.isfile(fpath):
+                in_services = False
+                with open(fpath, encoding="utf-8") as fh:
+                    for raw_line in fh:
+                        if raw_line.startswith("services:"):
+                            in_services = True
+                            continue
+                        if in_services:
+                            if raw_line and not raw_line[0].isspace() and not raw_line.startswith("#"):
+                                in_services = False
+                                continue
+                            m = re.match(r"^  ([a-zA-Z0-9_-]+):\\s*(?:#.*)?$", raw_line)
+                            if m and m.group(1) not in seen:
+                                seen.append(m.group(1))
+            i += 2
+        else:
+            i += 1
+    for svc in seen:
+        print(svc)
+    sys.exit(0)
+
 if args and args[0] == "ps":
     containers = load_containers()
     filters = []
@@ -223,33 +267,44 @@ if args and args[0] == "volume" and len(args) > 1 and args[1] == "ls":
 
 if args and args[0] == "inspect":
     fmt = ""
-    target = args[-1]
-    for i, a in enumerate(args):
-        if a == "--format" and i + 1 < len(args):
+    targets = []
+    i = 1
+    while i < len(args):
+        if args[i] == "--format" and i + 1 < len(args):
             fmt = args[i + 1]
+            i += 2
+        else:
+            targets.append(args[i])
+            i += 1
     containers = {{c["id"]: c for c in load_containers()}}
-    if target in containers:
-        c = containers[target]
-        if "com.docker.compose.project.working_dir" in fmt:
-            print(c.get("labels", {{}}).get("com.docker.compose.project.working_dir", ""))
-        elif "com.docker.compose.project.config_files" in fmt:
-            print(c.get("labels", {{}}).get("com.docker.compose.project.config_files", ""))
-        elif "com.docker.compose.project.environment_file" in fmt:
-            print(c.get("labels", {{}}).get("com.docker.compose.project.environment_file", ""))
-        elif "com.docker.compose.project" in fmt:
-            print(c.get("labels", {{}}).get("com.docker.compose.project", ""))
-        elif "com.docker.compose.service" in fmt:
-            print(c.get("labels", {{}}).get("com.docker.compose.service", ""))
-        elif ".State.Status" in fmt:
-            print(c.get("status", "running"))
-        elif ".Config.Image" in fmt:
-            print(c.get("image", ""))
-        elif ".Config.Env" in fmt:
-            for item in c.get("env", []):
-                print(item)
-        elif ".HostConfig.SecurityOpt" in fmt:
-            for item in c.get("security_opt", []):
-                print(item)
+    if targets and all(t in containers for t in targets):
+        for target in targets:
+            c = containers[target]
+            if "|" in fmt and "com.docker.compose.service" in fmt and ".State.Status" in fmt:
+                svc = c.get("labels", {{}}).get("com.docker.compose.service", "")
+                st = c.get("status", "running")
+                hl = c.get("health", "")
+                print(f"{{svc}}|{{st}}|{{hl}}")
+            elif "com.docker.compose.project.working_dir" in fmt:
+                print(c.get("labels", {{}}).get("com.docker.compose.project.working_dir", ""))
+            elif "com.docker.compose.project.config_files" in fmt:
+                print(c.get("labels", {{}}).get("com.docker.compose.project.config_files", ""))
+            elif "com.docker.compose.project.environment_file" in fmt:
+                print(c.get("labels", {{}}).get("com.docker.compose.project.environment_file", ""))
+            elif "com.docker.compose.project" in fmt:
+                print(c.get("labels", {{}}).get("com.docker.compose.project", ""))
+            elif "com.docker.compose.service" in fmt:
+                print(c.get("labels", {{}}).get("com.docker.compose.service", ""))
+            elif ".State.Status" in fmt:
+                print(c.get("status", "running"))
+            elif ".Config.Image" in fmt:
+                print(c.get("image", ""))
+            elif ".Config.Env" in fmt:
+                for item in c.get("env", []):
+                    print(item)
+            elif ".HostConfig.SecurityOpt" in fmt:
+                for item in c.get("security_opt", []):
+                    print(item)
         sys.exit(0)
     if "RepoDigests" in fmt:
         digest = os.environ.get("MOCK_LOCAL_DIGEST", {local_digest!r})
@@ -299,8 +354,19 @@ if os.environ.get("MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE") == "1":
         sys.exit(1)
 
 if os.environ.get("MOCK_FAIL_GENERIC_ERROR") == "1":
-    sys.stderr.write("Error response from daemon: dial tcp: i/o timeout\\n")
-    sys.exit(1)
+    msg = os.environ.get("MOCK_FAIL_MESSAGE", "Error response from daemon: dial tcp: i/o timeout")
+    code = int(os.environ.get("MOCK_EXIT_CODE", "1"))
+    if msg:
+        sys.stderr.write(msg + "\\n")
+    sys.exit(code)
+
+fail_subcmd = os.environ.get("MOCK_FAIL_SUBCOMMAND", "")
+if fail_subcmd and fail_subcmd in args:
+    msg = os.environ.get("MOCK_FAIL_MESSAGE", f"Error response from daemon: {{fail_subcmd}} failed")
+    code = int(os.environ.get("MOCK_EXIT_CODE", "1"))
+    if msg:
+        sys.stderr.write(msg + "\\n")
+    sys.exit(code)
 """,
         encoding="utf-8",
     )
@@ -1703,6 +1769,433 @@ class DeployScriptTest(unittest.TestCase):
         calls = self.read_docker_calls()
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["docker_cfg_json"], {"auths": {"anonymous.invalid": {}}})
+
+    def test_compose_command_failure_reports_error_and_handles_logs_sigint(self) -> None:
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        # Detached up failure reports clear [ERR] message with subcommand and exit code
+        res = self.run_deploy(
+            "up",
+            env_extra={
+                "MOCK_FAIL_GENERIC_ERROR": "1",
+                "MOCK_FAIL_MESSAGE": "Error response from daemon: bind-mount /proc/123/ns/net: no such file or directory",
+            },
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("bind-mount /proc/123/ns/net", res.stderr)
+        self.assertIn("[ERR]", res.stderr)
+        self.assertIn("Docker Compose 'up' failed (exit code 1)", res.stderr)
+
+        # Direct compose wrapper (down) also reports failure clearly
+        res = self.run_deploy(
+            "down",
+            env_extra={"MOCK_FAIL_GENERIC_ERROR": "1", "MOCK_EXIT_CODE": "2"},
+        )
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("[ERR]", res.stderr)
+        self.assertIn("Docker Compose 'down' failed (exit code 2)", res.stderr)
+
+        # Ctrl-C (exit 130) during logs is treated as normal exit without [ERR]
+        res = self.run_deploy(
+            "logs",
+            env_extra={
+                "MOCK_FAIL_SUBCOMMAND": "logs",
+                "MOCK_EXIT_CODE": "130",
+                "MOCK_FAIL_MESSAGE": "",
+            },
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertNotIn("[ERR]", res.stderr)
+
+        # Real error during logs still reports failure
+        res = self.run_deploy(
+            "logs",
+            env_extra={"MOCK_FAIL_SUBCOMMAND": "logs", "MOCK_EXIT_CODE": "1"},
+        )
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("Docker Compose 'logs' failed (exit code 1)", res.stderr)
+
+    def test_interactive_menu_reports_compose_failure_via_pty(self) -> None:
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_RELEASE_TAG="v0.3.0",
+            DEPLOY_IMAGE_TAG="0.3.0",
+        )
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        env = self.base_env()
+        env["MOCK_FAIL_GENERIC_ERROR"] = "1"
+        env["MOCK_FAIL_MESSAGE"] = (
+            "Error response from daemon: bind-mount /proc/1486823/ns/net: no such file or directory"
+        )
+
+        master_fd, slave_fd = pty.openpty()
+        proc = subprocess.Popen(
+            ["bash", str(DEPLOY_SCRIPT)],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            env=env,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+
+        output_chunks: list[bytes] = []
+        stage = 0
+        deadline = time.time() + 10.0
+        try:
+            while time.time() < deadline:
+                rlist, _, _ = select.select([master_fd], [], [], 0.2)
+                if rlist:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output_chunks.append(chunk)
+                    joined = b"".join(output_chunks).decode("utf-8", errors="replace")
+                    if stage == 0 and "Choose an action" in joined:
+                        os.write(master_fd, b"1\n")
+                        stage = 1
+                    elif stage == 1 and joined.count("Choose an action") >= 2:
+                        os.write(master_fd, b"0\n")
+                        stage = 2
+                if proc.poll() is not None:
+                    break
+            proc.wait(timeout=5)
+        finally:
+            os.close(master_fd)
+
+        text = b"".join(output_chunks).decode("utf-8", errors="replace")
+        self.assertEqual(proc.returncode, 0, msg=text)
+        self.assertIn("bind-mount /proc/1486823/ns/net", text)
+        self.assertIn("Docker Compose 'up' failed (exit code 1)", text)
+        self.assertIn(
+            "Action 'Start / recreate services (up -d)' did not complete (exit code 1); returning to menu.",
+            text,
+        )
+        self.assertIn("Bye!", text)
+
+    def test_interactive_version_apply_stops_on_pull_failure_and_cancel_stays_in_menu(
+        self,
+    ) -> None:
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_RELEASE_TAG="v0.2.7",
+            DEPLOY_IMAGE_TAG="0.2.7",
+        )
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        env = self.base_env()
+        env["MOCK_FAIL_SUBCOMMAND"] = "pull"
+
+        master_fd, slave_fd = pty.openpty()
+        proc = subprocess.Popen(
+            ["bash", str(DEPLOY_SCRIPT)],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            env=env,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+
+        output_chunks: list[bytes] = []
+        stage = 0
+        deadline = time.time() + 15.0
+        try:
+            while time.time() < deadline:
+                rlist, _, _ = select.select([master_fd], [], [], 0.2)
+                if rlist:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output_chunks.append(chunk)
+                    joined = b"".join(output_chunks).decode("utf-8", errors="replace")
+                    if stage == 0 and "Choose an action" in joined:
+                        # 1. Open version selector and press q to cancel -> must stay in menu without error
+                        os.write(master_fd, b"8\n")
+                        stage = 1
+                    elif stage == 1 and "Select version number" in joined:
+                        os.write(master_fd, b"q\n")
+                        stage = 2
+                    elif stage == 2 and joined.count("Choose an action") >= 2:
+                        # 2. Open version selector again, pick v0.3.0 ([2]), confirm apply -> pull fails & up skipped
+                        os.write(master_fd, b"8\n")
+                        stage = 3
+                    elif stage == 3 and joined.count("Select version number") >= 2:
+                        os.write(master_fd, b"2\n")
+                        stage = 4
+                    elif stage == 4 and "Pull new images and restart services now?" in joined:
+                        os.write(master_fd, b"y\n")
+                        stage = 5
+                    elif stage == 5 and joined.count("Choose an action") >= 3:
+                        os.write(master_fd, b"0\n")
+                        stage = 6
+                if proc.poll() is not None:
+                    break
+            proc.wait(timeout=5)
+        finally:
+            os.close(master_fd)
+
+        text = b"".join(output_chunks).decode("utf-8", errors="replace")
+        self.assertEqual(proc.returncode, 0, msg=text)
+        self.assertIn("Cancelled.", text)
+        self.assertIn("Docker Compose 'pull' failed (exit code 1)", text)
+        self.assertIn("Skipping service startup because image pull failed.", text)
+        self.assertIn(
+            "Action 'Change deployment version (version)' did not complete (exit code 1); returning to menu.",
+            text,
+        )
+        self.assertIn("Bye!", text)
+
+        # Crucially, 'up' was NOT invoked after 'pull' failed even inside interactive menu
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["args"][-1], "pull")
+
+    def run_menu_and_exit_via_pty(self, env_extra: dict[str, str] | None = None) -> str:
+        env = self.base_env()
+        env["NO_COLOR"] = "1"
+        if env_extra:
+            env.update(env_extra)
+
+        master_fd, slave_fd = pty.openpty()
+        proc = subprocess.Popen(
+            ["bash", str(DEPLOY_SCRIPT)],
+            stdin=slave_fd,
+            stdout=slave_fd,
+            stderr=slave_fd,
+            env=env,
+            close_fds=True,
+        )
+        os.close(slave_fd)
+
+        output_chunks: list[bytes] = []
+        sent_exit = False
+        deadline = time.time() + 10.0
+        try:
+            while time.time() < deadline:
+                rlist, _, _ = select.select([master_fd], [], [], 0.2)
+                if rlist:
+                    try:
+                        chunk = os.read(master_fd, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output_chunks.append(chunk)
+                    joined = b"".join(output_chunks).decode("utf-8", errors="replace")
+                    if not sent_exit and "Choose an action" in joined:
+                        os.write(master_fd, b"0\n")
+                        sent_exit = True
+                if proc.poll() is not None:
+                    break
+            proc.wait(timeout=5)
+        finally:
+            os.close(master_fd)
+
+        text = b"".join(output_chunks).decode("utf-8", errors="replace")
+        self.assertEqual(proc.returncode, 0, msg=text)
+        return text
+
+    def test_interactive_menu_displays_service_status_states(self) -> None:
+        seccomp = self.deploy_dir / "chromium-seccomp.json"
+        seccomp.write_text("{}\n", encoding="utf-8")
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_ARTICLE_RENDERER="true",
+            DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json",
+            DEPLOY_RELEASE_TAG="v0.3.1-alpha.7",
+            DEPLOY_IMAGE_TAG="0.3.1-alpha.7",
+        )
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        # 1. Stopped (no containers created yet)
+        text = self.run_menu_and_exit_via_pty()
+        self.assertIn("Status: Stopped (0/7 running)", text)
+        self.assertNotIn("Services:", text)
+
+        # 2. All 7 services running / healthy
+        all_up_file = self.write_mock_containers(
+            [
+                {
+                    "id": "c-pg",
+                    "labels": {"com.docker.compose.service": "postgres"},
+                    "status": "running",
+                    "health": "healthy",
+                },
+                {
+                    "id": "c-redis",
+                    "labels": {"com.docker.compose.service": "redis"},
+                    "status": "running",
+                    "health": "healthy",
+                },
+                {
+                    "id": "c-backend",
+                    "labels": {"com.docker.compose.service": "backend"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-web",
+                    "labels": {"com.docker.compose.service": "web"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-worker",
+                    "labels": {"com.docker.compose.service": "worker"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-admin",
+                    "labels": {"com.docker.compose.service": "admin"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-renderer",
+                    "labels": {"com.docker.compose.service": "article-renderer"},
+                    "status": "running",
+                },
+            ]
+        )
+        text = self.run_menu_and_exit_via_pty({"MOCK_DOCKER_CONTAINERS_FILE": str(all_up_file)})
+        self.assertIn("Status: Running (7/7 running)", text)
+        self.assertIn(
+            "Services: postgres(healthy) redis(healthy) backend(up) worker(up) web(up) admin(up) article-renderer(up)",
+            text,
+        )
+
+        # 3. Starting (all running, one healthcheck still starting)
+        starting_file = self.write_mock_containers(
+            [
+                {
+                    "id": "c-pg",
+                    "labels": {"com.docker.compose.service": "postgres"},
+                    "status": "running",
+                    "health": "healthy",
+                },
+                {
+                    "id": "c-redis",
+                    "labels": {"com.docker.compose.service": "redis"},
+                    "status": "running",
+                    "health": "healthy",
+                },
+                {
+                    "id": "c-backend",
+                    "labels": {"com.docker.compose.service": "backend"},
+                    "status": "running",
+                    "health": "starting",
+                },
+                {
+                    "id": "c-worker",
+                    "labels": {"com.docker.compose.service": "worker"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-web",
+                    "labels": {"com.docker.compose.service": "web"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-admin",
+                    "labels": {"com.docker.compose.service": "admin"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-renderer",
+                    "labels": {"com.docker.compose.service": "article-renderer"},
+                    "status": "running",
+                },
+            ]
+        )
+        text = self.run_menu_and_exit_via_pty({"MOCK_DOCKER_CONTAINERS_FILE": str(starting_file)})
+        self.assertIn("Status: Starting (7/7 running, 1 starting)", text)
+        self.assertIn("backend(starting)", text)
+
+        # 4. Degraded (article-renderer failed to start / created, backend unhealthy)
+        degraded_file = self.write_mock_containers(
+            [
+                {
+                    "id": "c-pg",
+                    "labels": {"com.docker.compose.service": "postgres"},
+                    "status": "running",
+                    "health": "healthy",
+                },
+                {
+                    "id": "c-redis",
+                    "labels": {"com.docker.compose.service": "redis"},
+                    "status": "running",
+                    "health": "healthy",
+                },
+                {
+                    "id": "c-backend",
+                    "labels": {"com.docker.compose.service": "backend"},
+                    "status": "running",
+                    "health": "unhealthy",
+                },
+                {
+                    "id": "c-web",
+                    "labels": {"com.docker.compose.service": "web"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-worker",
+                    "labels": {"com.docker.compose.service": "worker"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-admin",
+                    "labels": {"com.docker.compose.service": "admin"},
+                    "status": "running",
+                },
+                {
+                    "id": "c-renderer",
+                    "labels": {"com.docker.compose.service": "article-renderer"},
+                    "status": "created",
+                },
+            ]
+        )
+        text = self.run_menu_and_exit_via_pty({"MOCK_DOCKER_CONTAINERS_FILE": str(degraded_file)})
+        self.assertIn("Status: Degraded (6/7 running, 1 unhealthy)", text)
+        self.assertIn("backend(unhealthy)", text)
+        self.assertIn("article-renderer(created)", text)
+
+        # 5. Docker daemon unreachable -> graceful Unavailable status without crashing menu
+        text = self.run_menu_and_exit_via_pty({"MOCK_FAIL_STATUS_QUERY": "1"})
+        self.assertIn("Status: Unavailable (cannot query Docker daemon)", text)
+
+    def test_up_aborts_when_env_secret_write_fails(self) -> None:
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=\nDEBUG=false\n", encoding="utf-8")
+
+        # Put a failing `mv` shim ahead of PATH to simulate an unwritable/read-only target
+        fail_bin = self.root / "fail-mv-bin"
+        fail_bin.mkdir()
+        fail_mv = fail_bin / "mv"
+        fail_mv.write_text(
+            "#!/bin/sh\necho 'mv: read-only file system' >&2\nexit 1\n", encoding="utf-8"
+        )
+        fail_mv.chmod(fail_mv.stat().st_mode | stat.S_IXUSR)
+
+        res = self.run_deploy(
+            "-y",
+            "up",
+            env_extra={"PATH": f"{fail_bin}:{os.environ.get('PATH', '')}"},
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("Failed to write SECRET_KEY", res.stderr)
+        self.assertNotIn("Generated SECRET_KEY", res.stdout)
+        self.assertEqual(self.read_docker_calls(), [])
+        # Temporary .env.tmp.* files must be cleaned up on failure
+        leftover_temps = list(self.deploy_dir.glob(".env.tmp.*"))
+        self.assertEqual(leftover_temps, [])
 
 
 if __name__ == "__main__":

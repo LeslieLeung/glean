@@ -74,6 +74,7 @@ DETECTED_LOCAL_BUILD="false"
 COMPOSE_ARGS=()
 NORM_RELEASE_TAG=""
 NORM_IMAGE_TAG=""
+LAST_ERROR_REPORTED="false"
 
 # =============================================================================
 # Output Formatting
@@ -102,7 +103,7 @@ fi
 info()    { printf "%s[INFO]%s %s\n" "${C_BLUE}" "${C_RESET}" "$*"; }
 success() { printf "%s[OK]%s   %s\n" "${C_GREEN}" "${C_RESET}" "$*"; }
 warn()    { printf "%s[WARN]%s %s\n" "${C_YELLOW}" "${C_RESET}" "$*" >&2; }
-error()   { printf "%s[ERR]%s  %s\n" "${C_RED}" "${C_RESET}" "$*" >&2; }
+error()   { LAST_ERROR_REPORTED="true"; printf "%s[ERR]%s  %s\n" "${C_RED}" "${C_RESET}" "$*" >&2; }
 die()     { error "$*"; exit 1; }
 header()  { printf "\n%s%s%s\n" "${C_BOLD}${C_CYAN}" "$*" "${C_RESET}"; }
 
@@ -279,9 +280,9 @@ load_config() {
 save_config() {
     local dir tmp
     dir="$(dirname "$CONFIG_FILE")"
-    mkdir -p "$dir"
-    tmp="$(mktemp "$dir/.glean-deploy.conf.XXXXXX")"
-    {
+    mkdir -p "$dir" || return 1
+    tmp="$(mktemp "$dir/.glean-deploy.conf.XXXXXX")" || return 1
+    if ! {
         printf "# Glean Deployment Plan (managed by %s)\n" "$SCRIPT_NAME"
         printf "# Edit via: ./%s config\n" "$SCRIPT_NAME"
         printf "DEPLOY_VECTOR_BACKEND=%s\n" "$DEPLOY_VECTOR_BACKEND"
@@ -294,8 +295,14 @@ save_config() {
         printf "DEPLOY_ENV_FILE=%s\n" "$DEPLOY_ENV_FILE"
         printf "DEPLOY_PROJECT_NAME=%s\n" "$DEPLOY_PROJECT_NAME"
         printf "DEPLOY_EXTRA_COMPOSE_FILES=%s\n" "$DEPLOY_EXTRA_COMPOSE_FILES"
-    } > "$tmp"
-    mv "$tmp" "$CONFIG_FILE"
+    } > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if ! mv "$tmp" "$CONFIG_FILE"; then
+        rm -f "$tmp"
+        return 1
+    fi
 }
 
 read_env_var() {
@@ -399,13 +406,14 @@ upsert_env_var() {
     local new_val="$3"
     local dir tmp
     dir="$(dirname "$file")"
-    mkdir -p "$dir"
+    mkdir -p "$dir" || return 1
 
     if [ ! -f "$file" ]; then
-        tmp="$(mktemp "$dir/.env.tmp.XXXXXX")"
-        chmod 600 "$tmp"
-        printf "%s=%s\n" "$target_key" "$new_val" > "$tmp"
-        mv "$tmp" "$file"
+        tmp="$(mktemp "$dir/.env.tmp.XXXXXX")" || return 1
+        if ! chmod 600 "$tmp" || ! printf "%s=%s\n" "$target_key" "$new_val" > "$tmp" || ! mv "$tmp" "$file"; then
+            rm -f "$tmp"
+            return 1
+        fi
         return 0
     fi
 
@@ -423,67 +431,78 @@ upsert_env_var() {
                 fi
                 ;;
         esac
-    done < "$file"
+    done < "$file" || return 1
 
-    tmp="$(mktemp "$dir/.env.tmp.XXXXXX")"
-    chmod --reference="$file" "$tmp" 2>/dev/null || chmod 600 "$tmp"
-
-    local replaced="false"
-    while IFS= read -r line || [ -n "$line" ]; do
-        local clean="${line%$'\r'}"
-        if [ "$has_active" = "true" ]; then
-            case "$clean" in
-                ""|\#*)
-                    printf "%s\n" "$clean" >> "$tmp"
-                    ;;
-                *=*)
-                    key="$(trim_whitespace "${clean%%=*}")"
-                    if [ "$key" = "$target_key" ]; then
-                        if [ "$replaced" = "false" ]; then
-                            printf "%s=%s\n" "$target_key" "$new_val" >> "$tmp"
-                            replaced="true"
-                        fi
-                    else
-                        printf "%s\n" "$clean" >> "$tmp"
-                    fi
-                    ;;
-                *)
-                    printf "%s\n" "$clean" >> "$tmp"
-                    ;;
-            esac
-        else
-            local stripped="${clean#\#}"
-            stripped="$(trim_whitespace "$stripped")"
-            if [ "$replaced" = "false" ] && [ "${clean#\#}" != "$clean" ]; then
-                case "$stripped" in
-                    *=*)
-                        key="$(trim_whitespace "${stripped%%=*}")"
-                        if [ "$key" = "$target_key" ]; then
-                            printf "%s=%s\n" "$target_key" "$new_val" >> "$tmp"
-                            replaced="true"
-                            continue
-                        fi
-                        ;;
-                esac
-            fi
-            printf "%s\n" "$clean" >> "$tmp"
-        fi
-    done < "$file"
-
-    if [ "$replaced" = "false" ]; then
-        printf "%s=%s\n" "$target_key" "$new_val" >> "$tmp"
+    tmp="$(mktemp "$dir/.env.tmp.XXXXXX")" || return 1
+    if ! chmod --reference="$file" "$tmp" 2>/dev/null && ! chmod 600 "$tmp"; then
+        rm -f "$tmp"
+        return 1
     fi
 
-    mv "$tmp" "$file"
+    if ! (
+        replaced="false"
+        while IFS= read -r line || [ -n "$line" ]; do
+            clean="${line%$'\r'}"
+            if [ "$has_active" = "true" ]; then
+                case "$clean" in
+                    ""|\#*)
+                        printf "%s\n" "$clean" || exit 1
+                        ;;
+                    *=*)
+                        key="$(trim_whitespace "${clean%%=*}")"
+                        if [ "$key" = "$target_key" ]; then
+                            if [ "$replaced" = "false" ]; then
+                                printf "%s=%s\n" "$target_key" "$new_val" || exit 1
+                                replaced="true"
+                            fi
+                        else
+                            printf "%s\n" "$clean" || exit 1
+                        fi
+                        ;;
+                    *)
+                        printf "%s\n" "$clean" || exit 1
+                        ;;
+                esac
+            else
+                stripped="${clean#\#}"
+                stripped="$(trim_whitespace "$stripped")"
+                if [ "$replaced" = "false" ] && [ "${clean#\#}" != "$clean" ]; then
+                    case "$stripped" in
+                        *=*)
+                            key="$(trim_whitespace "${stripped%%=*}")"
+                            if [ "$key" = "$target_key" ]; then
+                                printf "%s=%s\n" "$target_key" "$new_val" || exit 1
+                                replaced="true"
+                                continue
+                            fi
+                            ;;
+                    esac
+                fi
+                printf "%s\n" "$clean" || exit 1
+            fi
+        done < "$file" || exit 1
+
+        if [ "$replaced" = "false" ]; then
+            printf "%s=%s\n" "$target_key" "$new_val" || exit 1
+        fi
+    ) > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+
+    if ! mv "$tmp" "$file"; then
+        rm -f "$tmp"
+        return 1
+    fi
 }
 
 sync_plan_to_env() {
     local env_path
     env_path="$(primary_env_file_path "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
-    upsert_env_var "$env_path" "IMAGE_TAG" "$DEPLOY_IMAGE_TAG"
-    upsert_env_var "$env_path" "VECTOR_BACKEND" "$DEPLOY_VECTOR_BACKEND"
+    upsert_env_var "$env_path" "IMAGE_TAG" "$DEPLOY_IMAGE_TAG" || return $?
+    upsert_env_var "$env_path" "VECTOR_BACKEND" "$DEPLOY_VECTOR_BACKEND" || return $?
     if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
-        upsert_env_var "$env_path" "GLEAN_CHROMIUM_SECCOMP_PROFILE" "$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")"
+        upsert_env_var "$env_path" "GLEAN_CHROMIUM_SECCOMP_PROFILE" "$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")" || return $?
     fi
 }
 
@@ -1109,10 +1128,14 @@ download_repo_file() {
     local url="${GLEAN_RAW_BASE}/${GLEAN_REPO}/main/${rel_path}"
     require_cmd curl
     info "Downloading ${rel_path} from ${url} ..."
+    mkdir -p "$(dirname "$dest")" || die "Failed to create directory for ${dest}"
     local tmp
-    tmp="$(mktemp "$(dirname "$dest")/.download.XXXXXX")"
+    tmp="$(mktemp "$(dirname "$dest")/.download.XXXXXX")" || die "Failed to create temporary file for ${dest}"
     if curl -fsSL "$url" -o "$tmp"; then
-        mv "$tmp" "$dest"
+        if ! mv "$tmp" "$dest"; then
+            rm -f "$tmp"
+            die "Failed to save ${dest}"
+        fi
         success "Saved ${dest}"
     else
         rm -f "$tmp"
@@ -1138,11 +1161,14 @@ ensure_seccomp_profile() {
     warn "Chromium seccomp profile not found at: ${seccomp_path}"
     if prompt_yes_no "Download Playwright Chromium seccomp profile from ${GLEAN_SECCOMP_URL}?" "y"; then
         require_cmd curl
-        mkdir -p "$(dirname "$seccomp_path")"
+        mkdir -p "$(dirname "$seccomp_path")" || die "Failed to create directory for ${seccomp_path}"
         local tmp
-        tmp="$(mktemp "$(dirname "$seccomp_path")/.seccomp.XXXXXX")"
+        tmp="$(mktemp "$(dirname "$seccomp_path")/.seccomp.XXXXXX")" || die "Failed to create temporary file for ${seccomp_path}"
         if curl -fsSL "$GLEAN_SECCOMP_URL" -o "$tmp"; then
-            mv "$tmp" "$seccomp_path"
+            if ! mv "$tmp" "$seccomp_path"; then
+                rm -f "$tmp"
+                die "Failed to save Chromium seccomp profile to ${seccomp_path}"
+            fi
             success "Downloaded seccomp profile to ${seccomp_path}"
         else
             rm -f "$tmp"
@@ -1261,7 +1287,7 @@ prepare_anonymous_docker_config() {
 
     local orig_dir="${DOCKER_CONFIG:-$HOME/.docker}"
     local tmp_dir
-    tmp_dir="$(mktemp -d)"
+    tmp_dir="$(mktemp -d)" || return 1
     chmod 700 "$tmp_dir"
 
     # Docker CLI calls credentials.DetectDefaultStore() whenever ContainsAuth() is false
@@ -1367,24 +1393,26 @@ run_compose_with_cred_fallback() {
     fi
 
     local tmp_run_dir out_fifo err_fifo out_log err_log out_pid err_pid rc
-    tmp_run_dir="$(mktemp -d)"
+    tmp_run_dir="$(mktemp -d)" || return 1
     chmod 700 "$tmp_run_dir"
     ACTIVE_RUN_TMP_DIR="$tmp_run_dir"
     out_fifo="$tmp_run_dir/out.fifo"
     err_fifo="$tmp_run_dir/err.fifo"
     out_log="$tmp_run_dir/out.log"
     err_log="$tmp_run_dir/err.log"
-    mkfifo "$out_fifo" "$err_fifo"
+    if ! mkfifo "$out_fifo" "$err_fifo"; then
+        rm -rf "$tmp_run_dir"
+        ACTIVE_RUN_TMP_DIR=""
+        return 1
+    fi
 
     tee "$out_log" < "$out_fifo" &
     out_pid=$!
     tee "$err_log" < "$err_fifo" >&2 &
     err_pid=$!
 
-    set +e
-    run_compose "$@" > "$out_fifo" 2> "$err_fifo"
-    rc=$?
-    set -e
+    rc=0
+    run_compose "$@" > "$out_fifo" 2> "$err_fifo" || rc=$?
 
     wait "$out_pid" 2>/dev/null || true
     wait "$err_pid" 2>/dev/null || true
@@ -1412,10 +1440,8 @@ run_compose_with_cred_fallback() {
             return "$rc"
         fi
         USE_ANONYMOUS_DOCKER_CONFIG="true"
-        set +e
-        run_compose "$@"
-        rc=$?
-        set -e
+        rc=0
+        run_compose "$@" || rc=$?
         if [ "$rc" -eq 0 ]; then
             success "Completed using anonymous Docker registry config."
         else
@@ -1424,6 +1450,37 @@ run_compose_with_cred_fallback() {
     fi
 
     return "$rc"
+}
+
+run_compose_checked() {
+    local use_cred_fallback="$1"
+    shift
+
+    local subcmd="compose"
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            -*) ;;
+            *) subcmd="$arg"; break ;;
+        esac
+    done
+
+    local rc=0
+    if [ "$use_cred_fallback" = "true" ]; then
+        run_compose_with_cred_fallback "$@" || rc=$?
+    else
+        run_compose "$@" || rc=$?
+    fi
+
+    if [ "$rc" -ne 0 ]; then
+        # Ctrl-C (SIGINT=130) while tailing logs is a normal user exit, not an error.
+        if [ "$subcmd" = "logs" ] && [ "$rc" -eq 130 ]; then
+            return 0
+        fi
+        error "Docker Compose '${subcmd}' failed (exit code ${rc}). Check the output above for details."
+        return "$rc"
+    fi
+    return 0
 }
 
 # =============================================================================
@@ -1711,14 +1768,15 @@ ensure_env_ready_for_up() {
     env_path="$(primary_env_file_path "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
     if [ ! -f "$env_path" ]; then
         warn "${env_path} does not exist yet."
+        mkdir -p "$(dirname "$env_path")" || { error "Failed to create directory for ${env_path}."; return 1; }
         if [ -f "$DEPLOY_DIR/.env.example" ]; then
-            cp "$DEPLOY_DIR/.env.example" "$env_path"
-            chmod 600 "$env_path"
+            cp "$DEPLOY_DIR/.env.example" "$env_path" || { error "Failed to create ${env_path}."; return 1; }
+            chmod 600 "$env_path" || { error "Failed to set permissions on ${env_path}."; return 1; }
         else
-            touch "$env_path"
-            chmod 600 "$env_path"
+            touch "$env_path" || { error "Failed to create ${env_path}."; return 1; }
+            chmod 600 "$env_path" || { error "Failed to set permissions on ${env_path}."; return 1; }
         fi
-        sync_plan_to_env
+        sync_plan_to_env || { error "Failed to write deployment settings to ${env_path}."; return 1; }
     fi
 
     local secret_val debug_val
@@ -1727,7 +1785,9 @@ ensure_env_ready_for_up() {
     if [ -z "$secret_val" ] && [ "$debug_val" != "true" ]; then
         warn "SECRET_KEY is empty in ${DEPLOY_ENV_FILE} (required when DEBUG=false)."
         if prompt_yes_no "Generate a secure SECRET_KEY automatically?" "y"; then
-            upsert_env_var "$env_path" "SECRET_KEY" "$(generate_secret 32)"
+            local new_secret
+            new_secret="$(generate_secret 32)" || { error "Failed to generate SECRET_KEY."; return 1; }
+            upsert_env_var "$env_path" "SECRET_KEY" "$new_secret" || { error "Failed to write SECRET_KEY to ${env_path}."; return 1; }
             success "Generated SECRET_KEY in ${env_label}"
         fi
     fi
@@ -2016,9 +2076,9 @@ cmd_init_or_config() {
         DEPLOY_EXTRA_COMPOSE_FILES="$(prompt_input "Extra compose files (comma-separated, blank for none)" "$DEPLOY_EXTRA_COMPOSE_FILES")"
     fi
 
-    save_config
-    sync_plan_to_env
-    ensure_compose_files
+    save_config || return $?
+    sync_plan_to_env || return $?
+    ensure_compose_files || return $?
 
     printf "\n"
     success "Saved deployment plan to ${CONFIG_FILE}"
@@ -2026,7 +2086,7 @@ cmd_init_or_config() {
 
     printf "\n"
     if prompt_yes_no "Start/update services now with this deployment plan?" "n"; then
-        cmd_up
+        cmd_up || return $?
     fi
 }
 
@@ -2058,10 +2118,10 @@ require_saved_config() {
 }
 
 cmd_up() {
-    require_saved_config
-    ensure_compose_files
-    ensure_seccomp_profile
-    ensure_env_ready_for_up
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    ensure_seccomp_profile || return $?
+    ensure_env_ready_for_up || return $?
 
     local user_args=()
     local has_detach_or_attach="false"
@@ -2101,77 +2161,77 @@ cmd_up() {
 
     info "Running: $(format_compose_command) ${final_args[*]}"
     if [ "$has_help" = "true" ] || [ "$is_foreground" = "true" ]; then
-        run_compose "${final_args[@]}"
+        run_compose_checked "false" "${final_args[@]}"
     else
-        run_compose_with_cred_fallback "${final_args[@]}"
+        run_compose_checked "true" "${final_args[@]}"
     fi
 }
 
 cmd_down() {
-    require_saved_config
-    ensure_compose_files
+    require_saved_config || return $?
+    ensure_compose_files || return $?
     info "Stopping Glean services..."
-    run_compose down "$@"
+    run_compose_checked "false" down "$@"
 }
 
 cmd_restart() {
-    require_saved_config
-    ensure_compose_files
-    run_compose restart "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "false" restart "$@"
 }
 
 cmd_start() {
-    require_saved_config
-    ensure_compose_files
-    run_compose start "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "false" start "$@"
 }
 
 cmd_stop() {
-    require_saved_config
-    ensure_compose_files
-    run_compose stop "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "false" stop "$@"
 }
 
 cmd_ps() {
-    require_saved_config
-    ensure_compose_files
-    run_compose ps "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "false" ps "$@"
 }
 
 cmd_logs() {
-    require_saved_config
-    ensure_compose_files
+    require_saved_config || return $?
+    ensure_compose_files || return $?
     if [ "$#" -eq 0 ]; then
-        run_compose logs -f --tail=100
+        run_compose_checked "false" logs -f --tail=100
     else
-        run_compose logs "$@"
+        run_compose_checked "false" logs "$@"
     fi
 }
 
 cmd_pull() {
-    require_saved_config
-    ensure_compose_files
-    run_compose_with_cred_fallback pull "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "true" pull "$@"
 }
 
 cmd_build() {
-    require_saved_config
-    ensure_compose_files
-    run_compose_with_cred_fallback build "$@"
+    require_saved_config || return $?
+    ensure_compose_files || return $?
+    run_compose_checked "true" build "$@"
 }
 
 cmd_exec() {
-    require_saved_config
-    ensure_compose_files
+    require_saved_config || return $?
+    ensure_compose_files || return $?
     [ "$#" -ge 1 ] || die "Usage: ./${SCRIPT_NAME} exec <service> [command...]"
-    run_compose exec "$@"
+    run_compose_checked "false" exec "$@"
 }
 
 cmd_compose() {
-    require_saved_config
-    ensure_compose_files
+    require_saved_config || return $?
+    ensure_compose_files || return $?
     [ "$#" -ge 1 ] || die "Usage: ./${SCRIPT_NAME} compose <docker-compose-subcommand> [args...]"
-    run_compose "$@"
+    run_compose_checked "false" "$@"
 }
 
 load_plan_or_fallback() {
@@ -2209,7 +2269,7 @@ cmd_releases() {
     done
 
     local tsv
-    tsv="$(fetch_releases_tsv "$limit" "$stable_only")" || exit 1
+    tsv="$(fetch_releases_tsv "$limit" "$stable_only")" || return 1
 
     header "GitHub Releases (${GLEAN_REPO})"
     printf "  %-22s %-12s %-12s %s\n" "TAG" "CHANNEL" "DATE" "URL"
@@ -2349,7 +2409,7 @@ cmd_check_update() {
     done
 
     load_plan_or_fallback
-    evaluate_updates || exit 1
+    evaluate_updates || return 1
 
     if [ "$exit_code_mode" = "true" ] && [ "$UPDATE_AVAILABLE" = "true" ]; then
         return 10
@@ -2390,8 +2450,8 @@ apply_version_change() {
 
     DEPLOY_RELEASE_TAG="$new_release_tag"
     DEPLOY_IMAGE_TAG="$new_image_tag"
-    save_config
-    sync_plan_to_env
+    save_config || return $?
+    sync_plan_to_env || return $?
     success "Updated version: ${old_release} (${old_image}) -> ${DEPLOY_RELEASE_TAG} (IMAGE_TAG=${DEPLOY_IMAGE_TAG})"
 
     local do_apply="false"
@@ -2406,8 +2466,13 @@ apply_version_change() {
     esac
 
     if [ "$do_apply" = "true" ]; then
-        cmd_pull
-        cmd_up
+        local rc=0
+        cmd_pull || rc=$?
+        if [ "$rc" -ne 0 ]; then
+            warn "Skipping service startup because image pull failed."
+            return "$rc"
+        fi
+        cmd_up || return $?
     else
         info "Run './${SCRIPT_NAME} pull && ./${SCRIPT_NAME} up' when ready to apply."
     fi
@@ -2461,10 +2526,11 @@ EOF
         fi
         local picker_args=(--limit "$limit")
         [ "$stable_only" = "true" ] && picker_args+=(--stable-only)
-        if ! select_version_interactive "${picker_args[@]}"; then
-            local rc=$?
-            [ "$rc" -eq 2 ] && return 0
-            exit 1
+        local picker_rc=0
+        select_version_interactive "${picker_args[@]}" || picker_rc=$?
+        if [ "$picker_rc" -ne 0 ]; then
+            [ "$picker_rc" -eq 2 ] && return 0
+            return "$picker_rc"
         fi
     else
         normalize_tags "$target_tag"
@@ -2474,16 +2540,21 @@ EOF
 }
 
 cmd_update() {
-    require_saved_config
-    evaluate_updates || exit 1
+    require_saved_config || return $?
+    evaluate_updates || return 1
 
     if [ "$DEPLOY_IMAGE_TAG" = "latest" ]; then
         printf "\n"
         local msg="Pull latest images and recreate containers?"
         [ "$UPDATE_AVAILABLE" = "true" ] && msg="Pull newer 'latest' images and restart services now?"
         if prompt_yes_no "$msg" "y"; then
-            cmd_pull
-            cmd_up
+            local rc=0
+            cmd_pull || rc=$?
+            if [ "$rc" -ne 0 ]; then
+                warn "Skipping service startup because image pull failed."
+                return "$rc"
+            fi
+            cmd_up || return $?
         else
             info "Update cancelled."
         fi
@@ -2498,7 +2569,7 @@ cmd_update() {
     printf "\n"
     if prompt_yes_no "Upgrade deployment from ${DEPLOY_RELEASE_TAG} to ${UPDATE_TARGET_TAG}?" "y"; then
         normalize_tags "$UPDATE_TARGET_TAG"
-        apply_version_change "$NORM_RELEASE_TAG" "$NORM_IMAGE_TAG" "yes" "false"
+        apply_version_change "$NORM_RELEASE_TAG" "$NORM_IMAGE_TAG" "yes" "false" || return $?
     else
         info "Update cancelled."
     fi
@@ -2508,6 +2579,233 @@ cmd_update() {
 # Interactive Main Menu
 # =============================================================================
 
+compose_files_present() {
+    [ -f "$(resolve_path "$(base_compose_filename)")" ] || return 1
+    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ]; then
+        [ -f "$(resolve_path "docker-compose.article-renderer.yml")" ] || return 1
+    fi
+    if [ -n "$DEPLOY_EXTRA_COMPOSE_FILES" ]; then
+        local extra_list=()
+        local extra
+        IFS=',' read -r -a extra_list <<< "$DEPLOY_EXTRA_COMPOSE_FILES"
+        if [ "${#extra_list[@]}" -gt 0 ]; then
+            for extra in "${extra_list[@]}"; do
+                extra="$(trim_whitespace "$extra")"
+                [ -n "$extra" ] || continue
+                [ -f "$(resolve_path "$extra")" ] || return 1
+            done
+        fi
+    fi
+    return 0
+}
+
+print_menu_service_status() {
+    if ! command -v "$GLEAN_DOCKER_CMD" >/dev/null 2>&1 || ! "$GLEAN_DOCKER_CMD" compose version >/dev/null 2>&1; then
+        printf "  Status: %sUnavailable%s (Docker Compose not found)\n" "${C_YELLOW}" "${C_RESET}"
+        return 0
+    fi
+
+    if ! compose_files_present; then
+        printf "  Status: %sUnavailable%s (compose file missing)\n" "${C_YELLOW}" "${C_RESET}"
+        return 0
+    fi
+
+    local prev_seccomp="$DEPLOY_CHROMIUM_SECCOMP_PROFILE"
+    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -z "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
+        DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json"
+    fi
+
+    local ps_out=""
+    local ps_rc=0
+    ps_out="$(USE_ANONYMOUS_DOCKER_CONFIG="false" run_compose ps -a -q 2>/dev/null)" || ps_rc=$?
+    if [ "$ps_rc" -ne 0 ]; then
+        DEPLOY_CHROMIUM_SECCOMP_PROFILE="$prev_seccomp"
+        printf "  Status: %sUnavailable%s (cannot query Docker daemon)\n" "${C_YELLOW}" "${C_RESET}"
+        return 0
+    fi
+
+    local expected_out=""
+    expected_out="$(USE_ANONYMOUS_DOCKER_CONFIG="false" run_compose config --services 2>/dev/null || true)"
+    DEPLOY_CHROMIUM_SECCOMP_PROFILE="$prev_seccomp"
+
+    local cids=()
+    local line
+    while IFS= read -r line; do
+        line="$(trim_whitespace "$line")"
+        [ -n "$line" ] && cids+=("$line")
+    done <<EOF
+$ps_out
+EOF
+
+    local obs_svcs=()
+    local obs_states=()
+    local obs_healths=()
+    if [ "${#cids[@]}" -gt 0 ]; then
+        local inspect_out=""
+        local inspect_rc=0
+        inspect_out="$("$GLEAN_DOCKER_CMD" inspect \
+            --format '{{with .Config.Labels}}{{index . "com.docker.compose.service"}}{{end}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+            "${cids[@]}" 2>/dev/null)" || inspect_rc=$?
+        if [ "$inspect_rc" -ne 0 ]; then
+            printf "  Status: %sUnavailable%s (cannot inspect containers)\n" "${C_YELLOW}" "${C_RESET}"
+            return 0
+        fi
+        local svc state health
+        while IFS='|' read -r svc state health; do
+            svc="$(trim_whitespace "$svc")"
+            state="$(trim_whitespace "$state")"
+            health="$(trim_whitespace "$health")"
+            [ -n "$svc" ] || continue
+            obs_svcs+=("$svc")
+            obs_states+=("$state")
+            obs_healths+=("$health")
+        done <<EOF
+$inspect_out
+EOF
+    fi
+
+    local display_svcs=()
+    local existing seen
+    while IFS= read -r line; do
+        line="$(trim_whitespace "$line")"
+        [ -n "$line" ] || continue
+        seen="false"
+        if [ "${#display_svcs[@]}" -gt 0 ]; then
+            for existing in "${display_svcs[@]}"; do
+                [ "$existing" = "$line" ] && { seen="true"; break; }
+            done
+        fi
+        [ "$seen" = "false" ] && display_svcs+=("$line")
+    done <<EOF
+$expected_out
+EOF
+
+    if [ "${#obs_svcs[@]}" -gt 0 ]; then
+        local osvc
+        for osvc in "${obs_svcs[@]}"; do
+            seen="false"
+            if [ "${#display_svcs[@]}" -gt 0 ]; then
+                for existing in "${display_svcs[@]}"; do
+                    [ "$existing" = "$osvc" ] && { seen="true"; break; }
+                done
+            fi
+            [ "$seen" = "false" ] && display_svcs+=("$osvc")
+        done
+    fi
+
+    local total="${#display_svcs[@]}"
+    if [ "$total" -eq 0 ]; then
+        printf "  Status: %sStopped%s (no containers found)\n" "${C_DIM}" "${C_RESET}"
+        return 0
+    fi
+
+    local running_all=0
+    local ok_count=0
+    local starting_count=0
+    local unhealthy_count=0
+    local details=""
+    local dsvc i best_prio cur_prio best_state best_health st hl label color
+
+    for dsvc in "${display_svcs[@]}"; do
+        best_prio=-1
+        best_state=""
+        best_health=""
+        i=0
+        while [ "$i" -lt "${#obs_svcs[@]}" ]; do
+            if [ "${obs_svcs[$i]}" = "$dsvc" ]; then
+                st="${obs_states[$i]}"
+                hl="${obs_healths[$i]}"
+                # Higher priority surfaces unhealthy/stopped replicas first
+                if [ "$st" = "running" ] && [ "$hl" = "unhealthy" ]; then
+                    cur_prio=3
+                elif [ "$st" != "running" ]; then
+                    cur_prio=2
+                elif [ "$hl" = "starting" ]; then
+                    cur_prio=1
+                else
+                    cur_prio=0
+                fi
+                if [ "$cur_prio" -gt "$best_prio" ]; then
+                    best_prio="$cur_prio"
+                    best_state="$st"
+                    best_health="$hl"
+                fi
+            fi
+            i=$((i + 1))
+        done
+
+        if [ "$best_prio" -lt 0 ]; then
+            label="not created"
+            color="${C_RED}"
+        elif [ "$best_state" = "running" ]; then
+            running_all=$((running_all + 1))
+            if [ "$best_health" = "unhealthy" ]; then
+                unhealthy_count=$((unhealthy_count + 1))
+                label="unhealthy"
+                color="${C_RED}"
+            elif [ "$best_health" = "starting" ]; then
+                starting_count=$((starting_count + 1))
+                label="starting"
+                color="${C_YELLOW}"
+            elif [ "$best_health" = "healthy" ]; then
+                ok_count=$((ok_count + 1))
+                label="healthy"
+                color="${C_GREEN}"
+            else
+                ok_count=$((ok_count + 1))
+                label="up"
+                color="${C_GREEN}"
+            fi
+        elif [ "$best_state" = "paused" ]; then
+            label="paused"
+            color="${C_YELLOW}"
+        else
+            label="${best_state:-stopped}"
+            color="${C_RED}"
+        fi
+
+        if [ -n "$details" ]; then
+            details+=" "
+        fi
+        details+="${color}${dsvc}(${label})${C_RESET}"
+    done
+
+    if [ "$running_all" -eq 0 ]; then
+        printf "  Status: %sStopped%s (0/%d running)\n" "${C_YELLOW}" "${C_RESET}" "$total"
+        if [ "${#obs_svcs[@]}" -gt 0 ]; then
+            printf "  Services: %s\n" "$details"
+        fi
+    elif [ "$ok_count" -eq "$total" ]; then
+        printf "  Status: %sRunning%s (%d/%d running)\n" "${C_GREEN}" "${C_RESET}" "$total" "$total"
+        printf "  Services: %s\n" "$details"
+    elif [ "$running_all" -eq "$total" ] && [ "$unhealthy_count" -eq 0 ] && [ "$starting_count" -gt 0 ]; then
+        printf "  Status: %sStarting%s (%d/%d running, %d starting)\n" "${C_YELLOW}" "${C_RESET}" "$running_all" "$total" "$starting_count"
+        printf "  Services: %s\n" "$details"
+    elif [ "$unhealthy_count" -gt 0 ]; then
+        printf "  Status: %sDegraded%s (%d/%d running, %d unhealthy)\n" "${C_RED}" "${C_RESET}" "$running_all" "$total" "$unhealthy_count"
+        printf "  Services: %s\n" "$details"
+    else
+        printf "  Status: %sDegraded%s (%d/%d running)\n" "${C_RED}" "${C_RESET}" "$running_all" "$total"
+        printf "  Services: %s\n" "$details"
+    fi
+}
+
+run_menu_action() {
+    local label="$1"
+    shift
+    LAST_ERROR_REPORTED="false"
+    local rc=0
+    "$@" || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        if [ "$LAST_ERROR_REPORTED" = "true" ]; then
+            warn "Action '${label}' did not complete (exit code ${rc}); returning to menu."
+        else
+            error "Action '${label}' failed (exit code ${rc}); returning to menu."
+        fi
+    fi
+    return "$rc"
+}
+
 cmd_interactive_menu() {
     if ! is_interactive; then
         print_usage
@@ -2515,8 +2813,11 @@ cmd_interactive_menu() {
     fi
 
     if ! config_exists; then
-        cmd_init_or_config "init"
-        config_exists || return 0
+        local init_rc=0
+        run_menu_action "Initial setup (init)" cmd_init_or_config "init" || init_rc=$?
+        if ! config_exists; then
+            return "$init_rc"
+        fi
     fi
 
     while true; do
@@ -2525,11 +2826,13 @@ cmd_interactive_menu() {
         [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && sidecar_label="on"
 
         header "Glean Deployment Manager"
-        printf "  Plan: %s%s%s | Sidecar: %s%s%s | Version: %s%s%s (%s)\n\n" \
+        printf "  Plan: %s%s%s | Sidecar: %s%s%s | Version: %s%s%s (%s)\n" \
             "${C_BOLD}" "$DEPLOY_VECTOR_BACKEND" "${C_RESET}" \
             "${C_BOLD}" "$sidecar_label" "${C_RESET}" \
             "${C_BOLD}" "$DEPLOY_RELEASE_TAG" "${C_RESET}" \
             "$DEPLOY_RELEASE_CHANNEL"
+        print_menu_service_status
+        printf "\n"
 
         printf "  [1]  Start / recreate services      (up -d)\n"
         printf "  [2]  Stop & remove services         (down)\n"
@@ -2547,17 +2850,17 @@ cmd_interactive_menu() {
         local choice
         choice="$(prompt_input "Choose an action (0-11)" "0")"
         case "$choice" in
-            1)  cmd_up || true ;;
-            2)  cmd_down || true ;;
-            3)  cmd_restart || true ;;
-            4)  cmd_ps || true ;;
-            5)  cmd_logs || true ;;
-            6)  cmd_pull || true ;;
-            7)  cmd_check_update || true ;;
-            8)  cmd_version || true ;;
-            9)  cmd_init_or_config "config" || true ;;
-            10) cmd_show_config || true ;;
-            11) cmd_detect_or_adopt "adopt" || true ;;
+            1)  run_menu_action "Start / recreate services (up -d)" cmd_up || true ;;
+            2)  run_menu_action "Stop & remove services (down)" cmd_down || true ;;
+            3)  run_menu_action "Restart services (restart)" cmd_restart || true ;;
+            4)  run_menu_action "Show service status (ps)" cmd_ps || true ;;
+            5)  run_menu_action "View service logs (logs -f)" cmd_logs || true ;;
+            6)  run_menu_action "Pull images (pull)" cmd_pull || true ;;
+            7)  run_menu_action "Check for updates (check-update)" cmd_check_update || true ;;
+            8)  run_menu_action "Change deployment version (version)" cmd_version || true ;;
+            9)  run_menu_action "Reconfigure deployment plan (config)" cmd_init_or_config "config" || true ;;
+            10) run_menu_action "Show saved configuration (show-config)" cmd_show_config || true ;;
+            11) run_menu_action "Re-detect existing deployment (adopt)" cmd_detect_or_adopt "adopt" || true ;;
             0|q|Q)
                 info "Bye!"
                 return 0
