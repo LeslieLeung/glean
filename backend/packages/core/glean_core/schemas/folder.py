@@ -69,7 +69,7 @@ class FolderTreeNode(BaseModel):
     name: str
     type: str
     position: int
-    children: list["FolderTreeNode"] = []
+    children: list[FolderTreeNode] = []
 
 
 class FolderTreeResponse(BaseModel):

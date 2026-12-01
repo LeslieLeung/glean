@@ -36,16 +36,14 @@ class SmartSnapshot:
         return f"{self.id}.{offset}" if offset < len(self.entries) else None
 
     @classmethod
-    async def create(
-        cls, redis: ArqRedis, scope: str, ranked: list[RankedEntry]
-    ) -> "SmartSnapshot":
+    async def create(cls, redis: ArqRedis, scope: str, ranked: list[RankedEntry]) -> SmartSnapshot:
         snapshot = cls(uuid4().hex, [(entry.id, entry.score, entry.reason) for entry in ranked])
         payload = _Snapshot(scope=scope, entries=snapshot.entries).model_dump_json()
         await redis.setex(f"glean:smart:{snapshot.id}", SNAPSHOT_TTL_SECONDS, payload)
         return snapshot
 
     @classmethod
-    async def load(cls, redis: ArqRedis, scope: str, cursor: str) -> "SmartSnapshot":
+    async def load(cls, redis: ArqRedis, scope: str, cursor: str) -> SmartSnapshot:
         raw_id, _, raw_offset = cursor.partition(".")
         try:
             snapshot_id = UUID(hex=raw_id).hex

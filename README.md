@@ -199,7 +199,7 @@ to migrate with one script, including backup, restore, resumable execution, and 
 ## Tech Stack
 
 **Backend:**
-- Python 3.11+ / FastAPI / SQLAlchemy 2.0
+- Python 3.14+ / FastAPI / SQLAlchemy 2.0
 - PostgreSQL / Redis / arq (task queue)
 
 **Frontend:**

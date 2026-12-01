@@ -46,7 +46,7 @@ class AdminLoginResponse(BaseModel):
     access_token: str
     refresh_token: str
     token_type: str = "bearer"
-    admin: "AdminUserResponse"
+    admin: AdminUserResponse
 
 
 class AdminUserResponse(BaseModel):

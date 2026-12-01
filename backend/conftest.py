@@ -97,7 +97,7 @@ class MockArqRedis:
     async def ttl(self, key: str) -> int:
         return self._ttl.get(key, -1)
 
-    def pipeline(self, transaction: bool = True) -> "MockRedisPipeline":
+    def pipeline(self, transaction: bool = True) -> MockRedisPipeline:
         return MockRedisPipeline(self)
 
     def reset(self) -> None:
@@ -125,15 +125,15 @@ class MockRedisPipeline:
         self._redis = redis
         self._commands: list[tuple[str, tuple[Any, ...]]] = []
 
-    def exists(self, key: str) -> "MockRedisPipeline":
+    def exists(self, key: str) -> MockRedisPipeline:
         self._commands.append(("exists", (key,)))
         return self
 
-    def get(self, key: str) -> "MockRedisPipeline":
+    def get(self, key: str) -> MockRedisPipeline:
         self._commands.append(("get", (key,)))
         return self
 
-    def delete(self, *keys: str) -> "MockRedisPipeline":
+    def delete(self, *keys: str) -> MockRedisPipeline:
         self._commands.append(("delete", keys))
         return self
 
@@ -164,7 +164,7 @@ if "_test" not in TEST_DATABASE_URL and "/test" not in TEST_DATABASE_URL:
 
 
 @pytest.fixture(scope="session")
-def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
+def event_loop() -> Generator[asyncio.AbstractEventLoop]:
     """Create event loop for session scope."""
     loop = asyncio.new_event_loop()
     yield loop
@@ -172,7 +172,7 @@ def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
 
 
 @pytest_asyncio.fixture(scope="session")
-async def test_engine() -> AsyncGenerator[AsyncEngine, None]:
+async def test_engine() -> AsyncGenerator[AsyncEngine]:
     """Create test database engine."""
     engine = create_async_engine(
         TEST_DATABASE_URL,
@@ -197,7 +197,7 @@ async def test_engine() -> AsyncGenerator[AsyncEngine, None]:
 
 
 @pytest_asyncio.fixture
-async def db_session(test_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, None]:
+async def db_session(test_engine: AsyncEngine) -> AsyncGenerator[AsyncSession]:
     """Create a fresh database session for each test."""
     # Create connection
     async with test_engine.connect() as connection:
@@ -220,7 +220,7 @@ async def db_session(test_engine: AsyncEngine) -> AsyncGenerator[AsyncSession, N
 
 
 @pytest_asyncio.fixture
-async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient]:
     """Create test HTTP client with database and redis overrides."""
     from glean_api.dependencies import get_redis_pool
 

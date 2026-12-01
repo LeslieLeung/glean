@@ -2,7 +2,7 @@
 name = "glean-core"
 version = "0.1.0"
 description = "Glean Core Business Logic"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 
 dependencies = [
     "httpx>=0.28.1",

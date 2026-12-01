@@ -2,7 +2,7 @@
 name = "glean-worker"
 version = "0.1.0"
 description = "Glean Background Worker"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 
 dependencies = [
     "arq>=0.28.0",

@@ -198,7 +198,7 @@ IMAGE_TAG=v0.3.0-alpha.1 docker compose up -d
 ## 技术栈
 
 **后端：**
-- Python 3.11+ / FastAPI / SQLAlchemy 2.0
+- Python 3.14+ / FastAPI / SQLAlchemy 2.0
 - PostgreSQL / Redis / arq（任务队列）
 
 **前端：**

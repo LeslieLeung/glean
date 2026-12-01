@@ -6,12 +6,12 @@ Use this guide to run Glean from source. For a self-hosted installation using pu
 
 ## Prerequisites
 
-- Python 3.11 and uv for the backend
+- Python 3.14 and uv for the backend
 - Node.js 24.15.0 or a later 24.x release, with npm
 - pnpm, using the version pinned in [frontend/package.json](frontend/package.json)
 - Docker with Docker Compose v2 and Make
 
-Python 3.11 and Node.js 24 match the versions used in CI. The frontend test dependencies require at least Node.js 24.15.0 on that release line.
+Python 3.14 and Node.js 24 match the versions used in CI. The frontend test dependencies require at least Node.js 24.15.0 on that release line.
 
 ## Local setup
 
@@ -20,7 +20,7 @@ Clone the repository and install the dependencies:
 ```bash
 git clone https://github.com/LeslieLeung/glean.git
 cd glean
-UV_PYTHON=3.11 make install
+UV_PYTHON=3.14 make install
 test -e .env || cp .env.example .env
 ```
 

@@ -6,12 +6,12 @@
 
 ## 环境要求
 
-- Python 3.11 和 uv，用于后端开发
+- Python 3.14 和 uv，用于后端开发
 - Node.js 24.15.0 或更新的 24.x 版本，含 npm
 - pnpm，版本以 [frontend/package.json](frontend/package.json) 为准
 - Docker（含 Docker Compose v2）和 Make
 
-Python 3.11 和 Node.js 24 与 CI 使用的版本一致。使用 Node.js 24 时，前端测试依赖要求至少为 24.15.0。
+Python 3.14 和 Node.js 24 与 CI 使用的版本一致。使用 Node.js 24 时，前端测试依赖要求至少为 24.15.0。
 
 ## 本地搭建
 
@@ -20,7 +20,7 @@ Python 3.11 和 Node.js 24 与 CI 使用的版本一致。使用 Node.js 24 时�
 ```bash
 git clone https://github.com/LeslieLeung/glean.git
 cd glean
-UV_PYTHON=3.11 make install
+UV_PYTHON=3.14 make install
 test -e .env || cp .env.example .env
 ```
 

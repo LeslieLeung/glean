@@ -29,7 +29,7 @@ class BookmarkCreate(BaseModel):
     tag_ids: list[str] = []
 
     @model_validator(mode="after")
-    def validate_source(self) -> "BookmarkCreate":
+    def validate_source(self) -> BookmarkCreate:
         """Validate that either entry_id or url is provided."""
         if not self.entry_id and not self.url:
             raise ValueError("Either entry_id or url must be provided")
@@ -147,7 +147,7 @@ class AnnotationCreate(BaseModel):
     color: Literal["yellow", "green", "blue", "pink"] = "yellow"
 
     @model_validator(mode="after")
-    def validate_position(self) -> "AnnotationCreate":
+    def validate_position(self) -> AnnotationCreate:
         if self.end - self.start != len(self.exact):
             raise ValueError("Position must match the selected Unicode code points")
         return self

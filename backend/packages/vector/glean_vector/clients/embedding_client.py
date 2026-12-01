@@ -107,7 +107,7 @@ class EmbeddingClient:
         """Close client and clean up resources."""
         await self._provider.close()
 
-    async def __aenter__(self) -> "EmbeddingClient":
+    async def __aenter__(self) -> EmbeddingClient:
         """Context manager entry."""
         return self
 

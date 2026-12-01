@@ -15,21 +15,21 @@ from glean_core import arq_json_serializer
 
 
 class _FakePipeline:
-    def __init__(self, redis: "_FakeArqRedis") -> None:
+    def __init__(self, redis: _FakeArqRedis) -> None:
         self._redis = redis
         self._commands: list[tuple[str, tuple[Any, ...]]] = []
 
-    async def __aenter__(self) -> "_FakePipeline":
+    async def __aenter__(self) -> _FakePipeline:
         return self
 
     async def __aexit__(self, *_args: object) -> None:
         return None
 
-    def exists(self, key: str) -> "_FakePipeline":
+    def exists(self, key: str) -> _FakePipeline:
         self._commands.append(("exists", (key,)))
         return self
 
-    def zscore(self, key: str, member: str) -> "_FakePipeline":
+    def zscore(self, key: str, member: str) -> _FakePipeline:
         self._commands.append(("zscore", (key, member)))
         return self
 

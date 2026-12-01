@@ -26,7 +26,8 @@ defaults:
     working-directory: backend
 
 env:
-  PYTHON_VERSION: '3.11'
+  # Same CPython minor as the backend image in backend/Dockerfile.
+  PYTHON_VERSION: '3.14'
 
 jobs:
   lint:

@@ -54,7 +54,7 @@ async def init_test_database(test_engine):
 
 
 @pytest_asyncio.fixture
-async def mcp_db_session(test_engine) -> AsyncGenerator[AsyncSession, None]:
+async def mcp_db_session(test_engine) -> AsyncGenerator[AsyncSession]:
     """
     Create database session for MCP tests that doesn't use transaction rollback.
 

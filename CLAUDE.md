@@ -123,7 +123,7 @@ pnpm --filter=@glean/web build          # Build specific package
 # Root: npm (for concurrently tool)
 npm install
 
-# Backend: uv (Python 3.11+)
+# Backend: uv (Python 3.14+)
 cd backend && uv sync --all-packages
 
 # Frontend: pnpm + Turborepo
@@ -136,7 +136,7 @@ cd frontend && pnpm install
 
 | Layer       | Backend                                | Frontend                 |
 | ----------- | -------------------------------------- | ------------------------ |
-| Language    | Python 3.11+ (strict pyright)          | TypeScript (strict)      |
+| Language    | Python 3.14+ (strict pyright)          | TypeScript (strict)      |
 | Framework   | FastAPI                                | React 19 + Vite          |
 | Database    | SQLAlchemy 2.0 (async) + PostgreSQL 16 | -                        |
 | State/Cache | Redis 7 + arq                          | Zustand + TanStack Query |

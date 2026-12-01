@@ -131,7 +131,7 @@ def create_app(
     mcp_http_app = mcp_server.streamable_http_app()
 
     @asynccontextmanager
-    async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
         from glean_core.schemas.config import EmbeddingConfig, VectorizationStatus
         from glean_core.services import TypedConfigService
         from glean_database.session import get_session_context, init_database
