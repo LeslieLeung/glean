@@ -285,7 +285,11 @@ with open({str(log_file)!r}, "a", encoding="utf-8") as fh:
     fh.write(json.dumps(record) + "\\n")
 
 if os.environ.get("MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE") == "1":
-    if isinstance(docker_cfg_json, dict) and ("credsStore" in docker_cfg_json or "credHelpers" in docker_cfg_json):
+    cfg = docker_cfg_json if isinstance(docker_cfg_json, dict) else {{}}
+    contains_auth = bool(cfg.get("credsStore")) or bool(cfg.get("credHelpers")) or bool(cfg.get("auths"))
+    effective_store = cfg.get("credsStore", "") if contains_auth else "osxkeychain"
+    has_helper = any(bool(v) for v in (cfg.get("credHelpers") or {{}}).values())
+    if effective_store or has_helper:
         sys.stderr.write(
             'failed to solve: error getting credentials - err: exit status 1, '
             'out: `keychain cannot be accessed because the current session does not allow user interaction. '
@@ -360,6 +364,7 @@ class DeployScriptTest(unittest.TestCase):
         *args: str,
         stdin: str | None = None,
         env_extra: dict[str, str] | None = None,
+        cwd: Path | None = None,
     ) -> subprocess.CompletedProcess[str]:
         env = self.base_env(**(env_extra or {}))
         return subprocess.run(
@@ -368,6 +373,7 @@ class DeployScriptTest(unittest.TestCase):
             text=True,
             capture_output=True,
             env=env,
+            cwd=str(cwd) if cwd is not None else None,
             check=False,
         )
 
@@ -1478,7 +1484,7 @@ class DeployScriptTest(unittest.TestCase):
         sanitized = calls[1]["docker_cfg_json"]
         self.assertNotIn("credsStore", sanitized)
         self.assertNotIn("credHelpers", sanitized)
-        self.assertNotIn("auths", sanitized)
+        self.assertEqual(sanitized["auths"], {"anonymous.invalid": {}})
         self.assertEqual(sanitized["currentContext"], "orbstack")
         self.assertEqual(sanitized["cliPluginsExtraDirs"], ["/opt/homebrew/lib/docker/cli-plugins"])
         self.assertTrue(calls[1]["has_contexts"])
@@ -1487,6 +1493,75 @@ class DeployScriptTest(unittest.TestCase):
         # Original Docker config untouched and temporary config cleaned up on exit
         self.assertEqual((cfg_dir / "config.json").read_text(encoding="utf-8"), orig_cfg_text)
         self.assertFalse(Path(calls[1]["DOCKER_CONFIG"]).exists())
+
+    def test_anonymous_docker_config_resolves_relative_docker_config_dir(self) -> None:
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+        cfg_dir = self.make_mock_docker_config()
+        rel_cfg = cfg_dir.name  # relative to self.root
+
+        res = self.run_deploy(
+            "--anonymous",
+            "pull",
+            cwd=self.root,
+            env_extra={
+                "DOCKER_CONFIG": rel_cfg,
+                "MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE": "1",
+            },
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0]["has_contexts"])
+        self.assertTrue(calls[0]["has_cli_plugins"])
+        self.assertEqual(calls[0]["docker_cfg_json"]["currentContext"], "orbstack")
+        self.assertEqual(calls[0]["docker_cfg_json"]["auths"], {"anonymous.invalid": {}})
+
+        # Also verify the python3 fallback path (without jq) sets auths placeholder & preserves context
+        no_jq_dir = self.root / "no-jq-anon"
+        no_jq_dir.mkdir()
+        for tool in (
+            "bash",
+            "python3",
+            "grep",
+            "awk",
+            "tr",
+            "mktemp",
+            "mkfifo",
+            "tee",
+            "ln",
+            "mv",
+            "rm",
+            "cp",
+            "chmod",
+            "dirname",
+            "basename",
+            "env",
+            "head",
+            "mkdir",
+        ):
+            found = shutil.which(tool)
+            if found:
+                os.symlink(found, no_jq_dir / tool)
+
+        self.docker_log.unlink(missing_ok=True)
+        res = self.run_deploy(
+            "--anonymous",
+            "pull",
+            cwd=self.root,
+            env_extra={
+                "PATH": str(no_jq_dir),
+                "DOCKER_CONFIG": rel_cfg,
+                "MOCK_FAIL_WITH_KEYCHAIN_IF_CREDS_STORE": "1",
+            },
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        calls = self.read_docker_calls()
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(calls[0]["has_contexts"])
+        self.assertTrue(calls[0]["has_cli_plugins"])
+        self.assertEqual(calls[0]["docker_cfg_json"]["auths"], {"anonymous.invalid": {}})
+        self.assertEqual(calls[0]["docker_cfg_json"]["currentContext"], "orbstack")
 
     def test_version_apply_reuses_anonymous_fallback_and_anonymous_flag(self) -> None:
         self.write_plan(

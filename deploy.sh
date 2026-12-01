@@ -1269,7 +1269,14 @@ prepare_anonymous_docker_config() {
     tmp_dir="$(mktemp -d)"
     chmod 700 "$tmp_dir"
 
+    # Docker CLI calls credentials.DetectDefaultStore() whenever ContainsAuth() is false
+    # (i.e. credsStore, credHelpers, and auths are all empty), which re-enables osxkeychain
+    # on macOS. Including a reserved RFC 2606 .invalid placeholder entry in auths keeps
+    # ContainsAuth() true while routing all real registries to the empty in-memory FileStore.
+    local fallback_json='{"auths":{"anonymous.invalid":{}}}'
+
     if [ -d "$orig_dir" ]; then
+        orig_dir="$(cd "$orig_dir" && pwd)"
         local item base
         for item in "$orig_dir"/* "$orig_dir"/.[!.]* "$orig_dir"/..?*; do
             [ -e "$item" ] || [ -L "$item" ] || continue
@@ -1280,10 +1287,10 @@ prepare_anonymous_docker_config() {
 
         if [ -f "$orig_dir/config.json" ]; then
             if command -v jq >/dev/null 2>&1 \
-                && jq 'if type == "object" then del(.credsStore, .credHelpers, .auths) else {} end' "$orig_dir/config.json" > "$tmp_dir/config.json" 2>/dev/null; then
+                && jq 'if type == "object" then del(.credsStore, .credHelpers, .auths) + {auths: {"anonymous.invalid": {}}} else {auths: {"anonymous.invalid": {}}} end' "$orig_dir/config.json" > "$tmp_dir/config.json" 2>/dev/null; then
                 :
             elif command -v python3 >/dev/null 2>&1; then
-                python3 - "$orig_dir/config.json" "$tmp_dir/config.json" <<'PY' 2>/dev/null || printf '{}\n' > "$tmp_dir/config.json"
+                python3 - "$orig_dir/config.json" "$tmp_dir/config.json" <<'PY' 2>/dev/null || printf '%s\n' "$fallback_json" > "$tmp_dir/config.json"
 import json, sys
 try:
     with open(sys.argv[1], encoding="utf-8") as fh:
@@ -1295,18 +1302,19 @@ try:
         data = {}
 except Exception:
     data = {}
+data["auths"] = {"anonymous.invalid": {}}
 with open(sys.argv[2], "w", encoding="utf-8") as fh:
     json.dump(data, fh, indent=2)
     fh.write("\n")
 PY
             else
-                printf '{}\n' > "$tmp_dir/config.json"
+                printf '%s\n' "$fallback_json" > "$tmp_dir/config.json"
             fi
         else
-            printf '{}\n' > "$tmp_dir/config.json"
+            printf '%s\n' "$fallback_json" > "$tmp_dir/config.json"
         fi
     else
-        printf '{}\n' > "$tmp_dir/config.json"
+        printf '%s\n' "$fallback_json" > "$tmp_dir/config.json"
     fi
 
     chmod 600 "$tmp_dir/config.json" 2>/dev/null || true
