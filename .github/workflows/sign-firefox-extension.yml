@@ -1,0 +1,68 @@
+name: Sign Firefox Extension
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Unused Firefox extension version (e.g. 0.3.1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sign-firefox-extension-${{ inputs.version }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install build dependencies
+        run: pnpm --dir frontend install --frozen-lockfile
+
+      - name: Build and validate extension
+        env:
+          FIREFOX_VERSION: ${{ inputs.version }}
+        run: |
+          python3 frontend/apps/extension/build.py --firefox-version "$FIREFOX_VERSION"
+          npx --yes web-ext@10.8.0 lint --source-dir frontend/apps/extension/dist/firefox --warnings-as-errors
+          git archive --format=zip --output="$RUNNER_TEMP/glean-extension-source.zip" HEAD \
+            frontend/apps/extension frontend/apps/web/build/icon.iconset \
+            package.json frontend/package.json frontend/pnpm-lock.yaml LICENSE
+
+      - name: Sign with Mozilla
+        env:
+          WEB_EXT_API_KEY: ${{ secrets.AMO_JWT_ISSUER }}
+          WEB_EXT_API_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: |
+          if [[ -z "$WEB_EXT_API_KEY" || -z "$WEB_EXT_API_SECRET" ]]; then
+            echo "::error::Set the AMO_JWT_ISSUER and AMO_JWT_SECRET repository secrets first."
+            exit 1
+          fi
+          npx --yes web-ext@10.8.0 sign --channel unlisted \
+            --source-dir frontend/apps/extension/dist/firefox \
+            --artifacts-dir "$RUNNER_TEMP/glean-signed" \
+            --upload-source-code "$RUNNER_TEMP/glean-extension-source.zip" \
+            --timeout 1200000
+
+      - name: Store signed XPI
+        uses: actions/upload-artifact@v7
+        with:
+          name: glean-firefox-${{ inputs.version }}-signed
+          path: ${{ runner.temp }}/glean-signed/*.xpi
+          if-no-files-found: error

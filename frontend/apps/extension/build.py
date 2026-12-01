@@ -1,6 +1,8 @@
 """Package the shared WebExtension for Chrome and Firefox."""
 
+import argparse
 import json
+import re
 from pathlib import Path
 from shutil import copy2, copytree, ignore_patterns, rmtree
 from subprocess import run
@@ -35,14 +37,34 @@ def build(browser: str, manifest: dict[str, object], source: Path) -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--firefox-version", help="Override the Firefox manifest version"
+    )
+    args = parser.parse_args()
+    if args.firefox_version and not re.fullmatch(
+        r"(?:0|[1-9][0-9]{0,8})(?:\.(?:0|[1-9][0-9]{0,8})){0,3}", args.firefox_version
+    ):
+        parser.error("--firefox-version must have one to four numeric components")
+
     DIST.mkdir(exist_ok=True)
     manifest = json.loads((APP / "src" / "manifest.json").read_text())
-    manifest["version"] = json.loads((APP.parents[2] / "package.json").read_text())["version"]
+    manifest["version"] = json.loads((APP.parents[2] / "package.json").read_text())[
+        "version"
+    ]
     with TemporaryDirectory() as directory:
         source = Path(directory) / "extension"
         copytree(APP / "src", source, ignore=ignore_patterns("*.ts"))
         run(
-            ["pnpm", "exec", "tsc", "-p", str(APP / "tsconfig.json"), "--outDir", str(source)],
+            [
+                "pnpm",
+                "exec",
+                "tsc",
+                "-p",
+                str(APP / "tsconfig.json"),
+                "--outDir",
+                str(source),
+            ],
             cwd=APP.parents[1],
             check=True,
         )
@@ -51,16 +73,21 @@ if __name__ == "__main__":
             "firefox",
             manifest
             | {
+                "version": args.firefox_version or manifest["version"],
                 "browser_specific_settings": {
                     "gecko": {
                         "id": "glean@leslieleung.github.io",
                         "strict_min_version": "140.0",
                         "data_collection_permissions": {
-                            "required": ["authenticationInfo", "browsingActivity", "websiteContent"]
+                            "required": [
+                                "authenticationInfo",
+                                "browsingActivity",
+                                "websiteContent",
+                            ]
                         },
                     },
                     "gecko_android": {"strict_min_version": "142.0"},
-                }
+                },
             },
             source,
         )

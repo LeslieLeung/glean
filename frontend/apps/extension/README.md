@@ -34,3 +34,18 @@ The key stays in local extension storage. The extension sends the URL and, when 
 运行包含扩展 API 的 Glean 版本。在 Glean 的「设置 → API 令牌」中创建并复制令牌，然后在扩展设置中填入 Glean 网页地址和 API Key，点击「连接并保存」并授予该站点的访问权限。建议远程实例使用 HTTPS。
 
 浏览网页时点击工具栏中的 Glean 图标，即可收藏当前页面或尝试查找并订阅该页的 RSS。也可以直接填入订阅源地址。密钥保存在本地浏览器中，可在 Glean 随时撤销。
+
+### 获取签名版 Firefox 扩展
+
+工作流合并到默认分支后，在 GitHub 仓库的 **Settings → Secrets and variables → Actions** 添加两个 Repository Secrets，值来自 [Mozilla Add-ons API 凭据页面](https://addons.mozilla.org/developers/addon/api/key/)。
+
+- `AMO_JWT_ISSUER` 存放 JWT issuer。
+- `AMO_JWT_SECRET` 存放 JWT secret。
+
+打开 **Actions → Sign Firefox Extension → Run workflow**，输入尚未为此扩展提交过的纯数字版本，例如 `0.3.1`。工作流会以 unlisted 渠道向 Mozilla 申请签名。签名完成后，从运行详情的 **Artifacts** 下载压缩包，解压得到签名的 `.xpi`。在 Firefox 的 `about:addons` 中通过「从文件安装附加组件」选择该文件。
+
+签名构建使用上面的构建命令，并加上 `--firefox-version <版本>`。可在该工作流运行对应的仓库提交上复现构建。
+
+## Signed Firefox package
+
+After the workflow lands on the default branch, add the Mozilla API credentials as repository secrets `AMO_JWT_ISSUER` and `AMO_JWT_SECRET`. Run **Actions → Sign Firefox Extension** with an unused numeric release version. The workflow submits to Mozilla's unlisted channel and stores the signed `.xpi` as a workflow artifact. Extract it and choose **Install Add-on From File** in Firefox's `about:addons`.
