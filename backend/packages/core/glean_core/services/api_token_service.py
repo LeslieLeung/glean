@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.sql import ColumnElement
 
 from glean_core.auth.password import verify_password_async
 from glean_core.schemas.api_token import (
@@ -28,6 +29,15 @@ def _hash_api_token(plain_token: str) -> str:
     """Hash a high-entropy API token with SHA-256."""
     digest = hashlib.sha256(plain_token.encode("utf-8")).hexdigest()
     return f"{_SHA256_PREFIX}{digest}"
+
+
+def reader_login_name(user: User) -> str:
+    """Use the account email, or the stable account ID for email-less OIDC users."""
+    return user.email or user.id
+
+
+def _hash_fever_key(key: str) -> str:
+    return hashlib.sha256(key.encode("ascii")).hexdigest()
 
 
 class APITokenService:
@@ -80,11 +90,17 @@ class APITokenService:
         if expires_in_days:
             expires_at = datetime.now(UTC) + timedelta(days=expires_in_days)
 
+        email = await self.session.scalar(select(User.email).where(User.id == user_id))
+        # Fever clients send MD5(username:password). Store only a hash of that credential.
+        fever_key = hashlib.md5(
+            f"{email or user_id}:{plain_token}".encode(), usedforsecurity=False
+        ).hexdigest()
         token = APIToken(
             user_id=user_id,
             name=name,
             token_hash=token_hash,
             token_prefix=token_prefix,
+            fever_key_hash=_hash_fever_key(fever_key),
             expires_at=expires_at,
             is_revoked=False,
         )
@@ -149,6 +165,28 @@ class APITokenService:
                 matched_token = token
 
         return matched_token
+
+    async def verify_fever_key(self, key: str) -> APIToken | None:
+        """Look up a Fever key by its stored digest."""
+        if len(key) != 32 or any(char not in "0123456789abcdefABCDEF" for char in key):
+            return None
+        return await self._get_active_token(APIToken.fever_key_hash == _hash_fever_key(key.lower()))
+
+    async def get_active_token(self, token_id: str) -> APIToken | None:
+        """Recheck expiration, revocation and account status for an authenticated token ID."""
+        return await self._get_active_token(APIToken.id == token_id)
+
+    async def _get_active_token(self, condition: ColumnElement[bool]) -> APIToken | None:
+        return await self.session.scalar(
+            select(APIToken)
+            .join(User, APIToken.user_id == User.id)
+            .where(
+                condition,
+                User.is_active.is_(True),
+                APIToken.is_revoked.is_(False),
+                (APIToken.expires_at.is_(None)) | (APIToken.expires_at > datetime.now(UTC)),
+            )
+        )
 
     async def update_last_used(self, token_id: str) -> None:
         """

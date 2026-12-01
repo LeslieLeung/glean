@@ -45,6 +45,7 @@ class APIToken(Base, TimestampMixin):
     name: Mapped[str] = mapped_column(String(100), nullable=False)
     token_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     token_prefix: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    fever_key_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
 
     # Usage tracking
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

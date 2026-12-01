@@ -205,6 +205,25 @@ IMAGE_TAG=v0.3.0-alpha.1 docker compose up -d
 | **Phase 6: 扩展功能** | 📋 计划中 | Chrome 扩展、PWA、网页快照               |
 
 
+## 移动阅读器同步
+
+Glean 支持 Fever v3 JSON 和 Google Reader（FreshRSS 路径）同步。已有部署先运行数据库迁移（源码部署可用 `make db-upgrade`），再更新 API 和 worker。
+
+在 Glean 网页的「设置 → API 令牌」为每个客户端创建一个令牌。客户端的用户名填 Glean 账户邮箱，密码填创建后显示的完整 `glean_…` 令牌。无邮箱的 OIDC 账户使用账户 ID，可从登录后的 `GET /api/auth/me` 响应读取。Fever 需要升级后新建的令牌。请用 HTTPS 访问服务，移除客户端时可在 Glean 撤销对应令牌。
+
+| 客户端账户类型 | 服务器地址 |
+| --- | --- |
+| Google Reader / FreshRSS（NetNewsWire 选 FreshRSS） | `https://rss.example.com/api/greader.php` |
+| Fever（例如 Reeder Classic、Read You、FeedMe） | `https://rss.example.com/api/fever/` |
+
+如果客户端会自动为 FreshRSS 地址添加 `/api/greader.php`，填写 Glean 站点地址即可。Fever 也接受 `/api/fever.php`。将示例域名替换为平时访问 Glean 网页的域名。默认 Web 反代已转发上述 `/api/` 路径。
+
+### 同步内容
+
+- 客户端可同步订阅、文件夹、文章，以及已读、未读、收藏状态。客户端收藏对应 Glean 书签，取消收藏会移除对应书签。可在客户端按订阅或文件夹批量标记为已读。
+- 通过 Glean 网页管理订阅增删和文件夹整理。两个协议会在下一次同步时读取更新后的订阅结构。
+- `Smart` 文件夹包含一个同名虚拟订阅。每次同步时，Glean 用当前的 Smart 评分服务从新到旧逐批评估近 7 天内入库且尚未推荐的未读文章，每次最多评估 200 篇，分数达到 70 的文章会加入虚拟订阅。已经同步的推荐会保留在该订阅历史中，原订阅和 Smart 中的同一篇文章共用已读和收藏状态。部分客户端会在「全部文章」同时显示两个条目。
+
 ## 文档
 
 - **[开发指南](DEVELOPMENT.zh-CN.md)** - 搭建开发环境
