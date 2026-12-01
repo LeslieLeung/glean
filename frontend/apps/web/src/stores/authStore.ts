@@ -16,6 +16,7 @@ interface AuthState {
   register: (email: string, password: string, name: string) => Promise<void>
   logout: () => Promise<void>
   loadUser: () => Promise<void>
+  updateName: (name: string) => Promise<void>
   updateSettings: (settings: UserSettings) => Promise<void>
   clearError: () => void
 }
@@ -116,6 +117,13 @@ export const useAuthStore = create<AuthState>((set) => ({
     }
   },
 
+  updateName: async (name) => {
+    const updatedUser = await authService.updateUser({ name })
+    set(({ user }) =>
+      user?.id === updatedUser.id ? { user: { ...user, name: updatedUser.name } } : {}
+    )
+  },
+
   updateSettings: async (settings) => {
     set({ error: null })
     const currentUser = useAuthStore.getState().user
@@ -124,10 +132,10 @@ export const useAuthStore = create<AuthState>((set) => ({
         ...currentUser?.settings,
         ...settings,
       }
-      const user = await authService.updateUser({ settings: mergedSettings })
-      if (useAuthStore.getState().user?.id === currentUser?.id) {
-        set({ user })
-      }
+      const updatedUser = await authService.updateUser({ settings: mergedSettings })
+      set(({ user }) =>
+        user?.id === updatedUser.id ? { user: { ...user, settings: updatedUser.settings } } : {}
+      )
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to update settings'
       set({ error: message })

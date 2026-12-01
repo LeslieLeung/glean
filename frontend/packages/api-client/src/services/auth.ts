@@ -1,5 +1,6 @@
 import type {
   LoginRequest,
+  ChangePasswordRequest,
   RegisterRequest,
   RefreshTokenRequest,
   AuthResponse,
@@ -85,6 +86,17 @@ export class AuthService {
    */
   async updateUser(data: UserUpdateRequest): Promise<User> {
     return this.client.patch<User>('/auth/me', data)
+  }
+
+  async changePassword(data: ChangePasswordRequest): Promise<void> {
+    const [currentPassword, newPassword] = await Promise.all([
+      hashPassword(data.current_password),
+      hashPassword(data.new_password),
+    ])
+    await this.client.post<void>('/auth/me/password', {
+      current_password: currentPassword,
+      new_password: newPassword,
+    })
   }
 
   /**

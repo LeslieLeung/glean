@@ -103,3 +103,7 @@ class User(Base, TimestampMixin):
     auth_providers = relationship(
         "UserAuthProvider", back_populates="user", cascade="all, delete-orphan"
     )
+
+    @property
+    def has_local_password(self) -> bool:
+        return bool(self.password_hash)

@@ -4,7 +4,7 @@ Authentication schemas.
 Request and response models for authentication endpoints.
 """
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, SecretStr, field_validator
 
 from glean_core.auth.password import MAX_BCRYPT_PASSWORD_BYTES
 
@@ -38,6 +38,19 @@ class LoginRequest(BaseModel):
     @classmethod
     def check_password_bytes(cls, v: str) -> str:
         return _validate_password_bytes(v)
+
+
+class ChangePasswordRequest(BaseModel):
+    """Change an existing local password."""
+
+    current_password: SecretStr = Field(min_length=1, max_length=72)
+    new_password: SecretStr = Field(min_length=8, max_length=72)
+
+    @field_validator("current_password", "new_password")
+    @classmethod
+    def check_password_bytes(cls, value: SecretStr) -> SecretStr:
+        _validate_password_bytes(value.get_secret_value())
+        return value
 
 
 class TokenResponse(BaseModel):
