@@ -156,12 +156,14 @@ export function ArticleReader({
   const annotationMutation = useCreateEntryAnnotation()
   const archiveBusy = bookmarkMutation.isPending || annotationMutation.isPending
   const savedBookmarkId = bookmarkId ?? entry.bookmark_id ?? undefined
-  const source = entry.content || entry.summary
   const articleHtml = useMemo(() => {
-    if (!source) return ''
-    const stripped = stripFeedMetadataHtml(processHtmlContent(source))
-    return articleHtmlHasContent(stripped) ? stripped : ''
-  }, [source])
+    for (const source of [entry.content, entry.summary]) {
+      if (!source) continue
+      const stripped = stripFeedMetadataHtml(processHtmlContent(source))
+      if (articleHtmlHasContent(stripped)) return stripped
+    }
+    return ''
+  }, [entry.content, entry.summary])
   const contentRef = useContentRenderer(articleHtml || undefined)
   const articleMarkup = useMemo(() => ({ __html: articleHtml }), [articleHtml])
   const safeEntryUrl = toSafeExternalUrl(entry.url)
@@ -397,6 +399,11 @@ export function ArticleReader({
               </div>
             )}
 
+            {entry.fulltext_pending && (
+              <p role="status" className="text-muted-foreground mb-4 text-sm">
+                {t('article.fetchingFulltext')}
+              </p>
+            )}
             {articleHtml ? (
               <article
                 ref={contentRef}
@@ -405,7 +412,9 @@ export function ArticleReader({
               />
             ) : (
               <div className="flex flex-col items-center justify-center py-16 text-center">
-                <p className="text-muted-foreground italic">{t('article.noContent')}</p>
+                {!entry.fulltext_pending && (
+                  <p className="text-muted-foreground italic">{t('article.noContent')}</p>
+                )}
                 <Button
                   variant="outline"
                   size="sm"

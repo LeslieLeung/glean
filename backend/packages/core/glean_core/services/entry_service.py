@@ -5,14 +5,17 @@ Handles entry retrieval and user-specific entry state management.
 """
 
 from collections.abc import Awaitable, Callable
+import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from arq.connections import ArqRedis
+from redis.exceptions import RedisError
 from sqlalchemy import Select, and_, case, desc, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from glean_core import get_logger
+from glean_core.article_jobs import queue_public_article
 from glean_core.published_at import FUTURE_PUBLISHED_AT_TOLERANCE, effective_published_at
 from glean_core.schemas import EntryListResponse, EntryResponse, UpdateEntryStateRequest
 from glean_core.schemas.entry import RecommendationReason
@@ -542,7 +545,9 @@ class EntryService:
             offset,
         )
 
-    async def get_entry(self, entry_id: str, user_id: str) -> EntryResponse:
+    async def get_entry(
+        self, entry_id: str, user_id: str, *, fetch_fulltext: bool = False
+    ) -> EntryResponse:
         """
         Get a specific entry.
 
@@ -608,6 +613,28 @@ class EntryService:
         if not sub_result.scalar_one_or_none():
             raise ValueError("Not subscribed to this feed")
 
+        fulltext_pending = None
+        if fetch_fulltext:
+            fulltext_pending = False
+            if (
+                not entry.fulltext_source
+                and entry.url
+                and content == entry.content
+                and self.redis_pool is not None
+                and os.getenv("GLEAN_FIRECRAWL_URL")
+            ):
+                try:
+                    fulltext_pending = await queue_public_article(self.redis_pool, entry_id)
+                except RedisError:
+                    logger.warning(
+                        "Could not queue public article fetch", extra={"entry_id": entry_id}
+                    )
+                else:
+                    if not fulltext_pending:
+                        # A worker may have committed since the original SELECT.
+                        await self.session.refresh(entry, attribute_names=["content"])
+                        content = entry.content
+
         return EntryResponse(
             id=str(entry.id),
             feed_id=str(entry.feed_id),
@@ -616,6 +643,7 @@ class EntryService:
             author=entry.author,
             content=content,
             summary=entry.summary,
+            fulltext_pending=fulltext_pending,
             classification=classification_for_display(
                 entry.classification_result, classification_config
             ),

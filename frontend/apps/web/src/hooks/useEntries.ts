@@ -99,6 +99,8 @@ export function useEntry(entryId: string) {
     queryKey: entryKeys.detail(entryId),
     queryFn: () => entryService.getEntry(entryId),
     enabled: !!entryId,
+    staleTime: 0,
+    refetchInterval: (query) => (query.state.data?.fulltext_pending ? 1500 : false),
   })
 }
 

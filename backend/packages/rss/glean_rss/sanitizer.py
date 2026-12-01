@@ -107,6 +107,12 @@ _ALLOWED_TAGS: frozenset[str] = frozenset(
         "del",
         "ins",
         "time",
+        "kbd",
+        "samp",
+        "var",
+        "ruby",
+        "rt",
+        "rp",
     }
 )
 
@@ -114,9 +120,26 @@ _GLOBAL_ALLOWED_ATTRS: frozenset[str] = frozenset({"class", "id", "title", "dir"
 _TAG_ALLOWED_ATTRS: dict[str, frozenset[str]] = {
     "a": frozenset({"href", "rel", "target"}),
     "img": frozenset(
-        {"src", "alt", "width", "height", "srcset", "sizes", "loading", "decoding", "data-src"}
+        {
+            "src",
+            "alt",
+            "width",
+            "height",
+            "srcset",
+            "sizes",
+            "loading",
+            "decoding",
+            "data-src",
+            "data-original",
+            "data-lazy-src",
+            "data-srcset",
+        }
     ),
-    "source": frozenset({"srcset", "sizes", "media", "type"}),
+    "source": frozenset({"srcset", "sizes", "media", "type", "data-srcset"}),
+    "pre": frozenset({"data-lang", "data-language"}),
+    "code": frozenset({"data-lang", "data-language"}),
+    "div": frozenset({"data-lang", "data-language"}),
+    "ol": frozenset({"start"}),
     "th": frozenset({"colspan", "rowspan", "scope"}),
     "td": frozenset({"colspan", "rowspan"}),
     "time": frozenset({"datetime"}),
@@ -216,7 +239,7 @@ def sanitize_html(html_content: str | None) -> str | None:
         if tag.parent is None:
             continue
         name = tag.name.lower()
-        if name in _DROP_SUBTREE_TAGS:
+        if name in _DROP_SUBTREE_TAGS or tag.has_attr("hidden"):
             tag.decompose()
 
     # Walk remaining tags: unwrap disallowed benign tags, scrub attributes on allowed tags.
@@ -247,12 +270,12 @@ def sanitize_html(html_content: str | None) -> str | None:
                 if not safe_href:
                     continue
                 new_attrs["href"] = safe_href
-            elif attr_lower in {"src", "data-src"}:
+            elif attr_lower in {"src", "data-src", "data-original", "data-lazy-src"}:
                 safe_src = sanitize_url(value, allow_data_image=True, allow_relative=True)
                 if not safe_src:
                     continue
                 new_attrs[attr_lower] = safe_src
-            elif attr_lower == "srcset":
+            elif attr_lower in {"srcset", "data-srcset"}:
                 safe_srcset = _sanitize_srcset(value, allow_relative=True)
                 if not safe_srcset:
                     continue
@@ -266,6 +289,12 @@ def sanitize_html(html_content: str | None) -> str | None:
                 cleaned_dim = value.strip()
                 if re.fullmatch(r"[0-9]{1,5}(?:%|px)?", cleaned_dim):
                     new_attrs[attr_lower] = cleaned_dim
+            elif attr_lower in {"data-lang", "data-language"}:
+                if re.fullmatch(r"[A-Za-z0-9_+-]{1,32}", value.strip()):
+                    new_attrs[attr_lower] = value.strip()
+            elif attr_lower == "start":
+                if re.fullmatch(r"-?[0-9]{1,6}", value.strip()):
+                    new_attrs[attr_lower] = value.strip()
             elif attr_lower == "loading":
                 if value.strip().lower() in {"lazy", "eager"}:
                     new_attrs["loading"] = value.strip().lower()

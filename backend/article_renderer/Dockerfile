@@ -1,4 +1,4 @@
-FROM python:3.14-slim-bookworm
+FROM python:3.14-slim-trixie
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
@@ -9,7 +9,7 @@ RUN pip install --no-cache-dir 'playwright==1.64.1' 'fastapi==0.122.0' 'uvicorn=
     && useradd --system --create-home renderer
 
 COPY packages/rss/ ./rss/
-RUN pip install --no-cache-dir ./rss
+RUN pip install --no-cache-dir httpx==0.28.1 anyio==4.12.0 ./rss
 
 COPY article_renderer/app.py .
 USER renderer

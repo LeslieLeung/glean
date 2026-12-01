@@ -40,6 +40,7 @@ class EntryResponse(BaseModel):
     author: str | None
     content: str | None
     summary: str | None
+    fulltext_pending: bool | None = None
     published_at: datetime | None
     created_at: datetime
     # User-specific fields (from UserEntry)

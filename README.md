@@ -126,6 +126,12 @@ in the admin panel. Choose a System One model provider (Jev, Clef on Cloudflare 
 Laya, or a custom System One-compatible server), configure its credentials, test the connection,
 and enable detection. Results appear on reader list cards.
 
+### Automatic article completion
+
+The default Docker deployment uses Firecrawl Local to fill in public articles. Glean shows the RSS content while the original is loading, then caches the cleaned article and updates the reader. Opening an older entry also checks for a fuller copy. The bundled service fetches pages over HTTP with cloud fallback disabled. On failure, Glean uses its existing extractor and tries the optional Chromium renderer when configured.
+
+For non-Compose installations, set `GLEAN_FIRECRAWL_URL` on the API and worker and `GLEAN_FIRECRAWL_TOKEN` on the worker if the service requires one. Set `GLEAN_FIRECRAWL_URL=` to disable Firecrawl fetching in Compose.
+
 ### Per-subscription article fetch rules
 
 Open **Subscriptions → Edit → Article fetch rules**. Enable **Always fetch full article text** to fetch the article page even when RSS includes a body. A CSS selector extracts the first matching element. Leave it blank to use Readability. Rules apply to newly imported articles, and Glean uses the default article content if custom extraction fails.

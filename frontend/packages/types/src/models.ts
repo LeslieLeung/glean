@@ -102,6 +102,7 @@ export interface Entry {
 
 /** Entry with user state */
 export interface EntryWithState extends Entry {
+  fulltext_pending?: boolean | null
   is_read: boolean
   is_liked: boolean | null // true = liked, false = disliked, null = no feedback
   read_later: boolean

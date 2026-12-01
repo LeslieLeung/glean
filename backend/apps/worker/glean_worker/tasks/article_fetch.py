@@ -1,5 +1,6 @@
-"""Fetch private versions of new articles for a subscription."""
+"""Complete public articles and fetch private versions for subscriptions."""
 
+import asyncio
 import os
 from typing import Any
 
@@ -7,14 +8,53 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 
 from glean_core import get_logger
-from glean_database.models import Entry, Subscription, SubscriptionEntryContent
+from glean_database.models import Entry, Feed, Subscription, SubscriptionEntryContent
 from glean_database.session import get_session_context
 from glean_rss import fetch_and_extract_fulltext
+from glean_rss.firecrawl import fetch_firecrawl_article, improves_article
 
 logger = get_logger(__name__)
 
 # At most 5 x (17s headless + 30s HTTP), below the worker's job timeout.
 ARTICLE_FETCH_BATCH_SIZE = 5
+
+
+async def fetch_public_article(ctx: dict[str, Any], entry_id: str) -> None:
+    """Complete a shared article using only the public URL and feed language."""
+    service_url = os.getenv("GLEAN_FIRECRAWL_URL")
+    if not service_url:
+        return
+    async with get_session_context() as session:
+        row = (
+            await session.execute(
+                select(Entry.url, Feed.language)
+                .join(Feed, Entry.feed_id == Feed.id)
+                .where(Entry.id == entry_id, Entry.fulltext_source.is_(None))
+            )
+        ).one_or_none()
+    if row is None or not row.url:
+        return
+
+    candidate = await fetch_firecrawl_article(
+        row.url, service_url, token=os.getenv("GLEAN_FIRECRAWL_TOKEN"), language=row.language
+    )
+    extracted_by_firecrawl = candidate is not None
+    if candidate is None:
+        logger.debug("Firecrawl Local returned no article", extra={"entry_id": entry_id})
+        candidate = await fetch_and_extract_fulltext(
+            row.url, renderer_url=os.getenv("GLEAN_ARTICLE_RENDERER_URL")
+        )
+    if not candidate:
+        return
+
+    async with get_session_context() as session:
+        entry = await session.get(Entry, entry_id, with_for_update=True)
+        if entry is None or entry.url != row.url or entry.fulltext_source is not None:
+            return
+        if await asyncio.to_thread(improves_article, candidate, entry.content or entry.summary):
+            entry.content = candidate
+        if extracted_by_firecrawl:
+            entry.fulltext_source = "firecrawl"
 
 
 async def fetch_subscription_articles(
