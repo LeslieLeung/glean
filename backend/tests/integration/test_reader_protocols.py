@@ -257,3 +257,27 @@ async def test_google_reader_pagination_and_bulk_state(
 
     await tokens.revoke_token(token.id, test_user.id)
     assert (await client.get(f"{READER}/subscription/list", headers=headers)).status_code == 401
+
+
+async def test_smart_scan_advances_past_nonqualifying_entries(
+    client: AsyncClient, db_session: AsyncSession, test_user: User, collection, monkeypatch
+):
+    monkeypatch.setattr("glean_api.reader_sync.SMART_CANDIDATE_LIMIT", 2)
+    _, _, (oldest, _, newest), _, _ = collection
+    db_session.add(UserEntry(user_id=test_user.id, entry_id=oldest.id, is_liked=True))
+    await db_session.commit()
+
+    token = await APITokenService(db_session).create_token(test_user.id, "mobile")
+    assert test_user.email
+    key = fever_key(test_user.email, token.token)
+    first = await client.post(f"{FEVER}?items&feed_id=1", data={"api_key": key})
+    assert first.json()["items"] == []
+
+    headers = await google_headers(client, test_user.email, token.token)
+    second = await client.get(f"{READER}/stream/contents/feed/1", headers=headers)
+    assert [item["title"] for item in second.json()["items"]] == [oldest.title]
+
+    db_session.add(UserEntry(user_id=test_user.id, entry_id=newest.id, is_liked=True))
+    await db_session.commit()
+    third = await client.post(f"{FEVER}?items&feed_id=1", data={"api_key": key})
+    assert {item["title"] for item in third.json()["items"]} == {oldest.title, newest.title}

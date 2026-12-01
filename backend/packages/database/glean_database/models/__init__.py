@@ -14,7 +14,7 @@ from .entry_embedding import EntryEmbedding
 from .feed import Feed, FeedStatus
 from .folder import Folder, FolderType
 from .junction import BookmarkFolder, BookmarkTag, UserEntryTag
-from .reader_recommendation import ReaderRecommendation
+from .reader_recommendation import ReaderRecommendation, ReaderSmartScan
 from .subscription import Subscription
 from .tag import Tag
 from .user import User
@@ -57,4 +57,5 @@ __all__ = [
     # MCP models
     "APIToken",
     "ReaderRecommendation",
+    "ReaderSmartScan",
 ]

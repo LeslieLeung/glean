@@ -24,6 +24,7 @@ from glean_database.models import (
     Feed,
     Folder,
     ReaderRecommendation,
+    ReaderSmartScan,
     Subscription,
     UserEntry,
 )
@@ -174,8 +175,14 @@ class ReaderSync:
         self, get_embeddings: Callable[[], Awaitable[EmbeddingReader | None]]
     ) -> None:
         """Publish newly qualifying recommendations with their own incremental IDs."""
+        await self.session.execute(
+            insert(ReaderSmartScan)
+            .values(user_id=self.user_id)
+            .on_conflict_do_nothing(index_elements=[ReaderSmartScan.user_id])
+        )
+        scan = await self.session.get_one(ReaderSmartScan, self.user_id, with_for_update=True)
         candidates = (
-            select(Entry.id)
+            select(Entry.id, Entry.reader_id)
             .join(Subscription, Subscription.feed_id == Entry.feed_id)
             .outerjoin(UserEntry, self._state_join)
             .outerjoin(
@@ -192,12 +199,17 @@ class ReaderSync:
             .order_by(Entry.reader_id.desc())
             .limit(SMART_CANDIDATE_LIMIT)
         )
-        entry_ids = list(await self.session.scalars(candidates))
-        if not entry_ids:
-            return
-        scores = await EntryService(self.session).score_reader_entries(
-            self.user_id, entry_ids, get_embeddings
-        )
+        if scan.before_id is not None:
+            candidates = candidates.where(Entry.reader_id < scan.before_id)
+        rows = (await self.session.execute(candidates)).all()
+        # Advance even if nothing qualifies. Restart after a full pass so preference
+        # changes can promote earlier candidates and new items enter the next pass.
+        scan.before_id = rows[-1][1] if len(rows) == SMART_CANDIDATE_LIMIT else None
+        scores = []
+        if rows:
+            scores = await EntryService(self.session).score_reader_entries(
+                self.user_id, [entry_id for entry_id, _ in rows], get_embeddings
+            )
         recommended = [
             {"user_id": self.user_id, "entry_id": item.id}
             for item in sorted(scores, key=lambda item: item.score)
@@ -211,7 +223,7 @@ class ReaderSync:
                     index_elements=[ReaderRecommendation.user_id, ReaderRecommendation.entry_id]
                 )
             )
-            await self.session.commit()
+        await self.session.commit()
 
     @property
     def _state_join(self) -> ColumnElement[bool]:

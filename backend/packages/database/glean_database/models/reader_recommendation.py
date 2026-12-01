@@ -23,3 +23,14 @@ class ReaderRecommendation(Base):
         BigInteger, server_default=reader_item_ids.next_value(), unique=True
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ReaderSmartScan(Base):
+    """Persist the position of each user's bounded recommendation scan."""
+
+    __tablename__ = "reader_smart_scans"
+
+    user_id: Mapped[str] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    before_id: Mapped[int | None] = mapped_column(BigInteger)
