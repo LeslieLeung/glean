@@ -6,12 +6,13 @@ Provides business logic for administrative operations.
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
-from sqlalchemy import func, select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from glean_core import escape_like_pattern
 from glean_core.published_at import effective_published_at
 from glean_database.models.admin import AdminRole, AdminUser
 from glean_database.models.api_token import APIToken
@@ -19,12 +20,25 @@ from glean_database.models.entry import Entry
 from glean_database.models.feed import Feed, FeedStatus
 from glean_database.models.subscription import Subscription
 from glean_database.models.user import User
-from glean_database.models.user_preference_stats import UserPreferenceStats
 from glean_database.models.vector_cleanup_pending import VectorCleanupPending
 
-from ..auth.password import hash_password, verify_password
-from .preference_dirty_service import get_feed_preference_user_ids, mark_preferences_dirty
+from ..auth.password import hash_password_async, verify_password_async
 from .system_config_service import SystemConfigService
+
+_ALLOWED_FEED_SORTS = {
+    "created_at": Feed.created_at,
+    "updated_at": Feed.updated_at,
+    "title": Feed.title,
+    "status": Feed.status,
+    "last_fetched_at": Feed.last_fetched_at,
+    "error_count": Feed.error_count,
+}
+
+_ALLOWED_ENTRY_SORTS = {
+    "created_at": Entry.created_at,
+    "published_at": Entry.published_at,
+    "title": Entry.title,
+}
 
 
 @dataclass(frozen=True)
@@ -33,7 +47,6 @@ class FeedDeletionEffects:
 
     feed_id: str
     entry_ids: tuple[str, ...]
-    user_ids: tuple[str, ...]
 
 
 class AdminService:
@@ -65,7 +78,7 @@ class AdminService:
         )
         admin = result.scalar_one_or_none()
 
-        if not admin or not verify_password(password, admin.password_hash):
+        if not admin or not await verify_password_async(password, admin.password_hash):
             return None
 
         # Update last login time
@@ -90,12 +103,28 @@ class AdminService:
             Created admin user.
         """
         admin = AdminUser(
-            username=username, password_hash=hash_password(password), role=role, is_active=True
+            username=username,
+            password_hash=await hash_password_async(password),
+            role=role,
+            is_active=True,
         )
         self.session.add(admin)
         await self.session.commit()
         await self.session.refresh(admin)
         return admin
+
+    async def change_admin_password(
+        self, admin_id: str, current_password: str, new_password: str
+    ) -> bool:
+        """Verify current password and update admin password hash."""
+        admin = await self.get_admin_by_id(admin_id)
+        if not admin or not admin.is_active:
+            return False
+        if not await verify_password_async(current_password, admin.password_hash):
+            return False
+        admin.password_hash = await hash_password_async(new_password)
+        await self.session.commit()
+        return True
 
     async def get_admin_by_id(self, admin_id: str) -> AdminUser | None:
         """
@@ -129,7 +158,8 @@ class AdminService:
         count_query = select(func.count()).select_from(User)
 
         if search:
-            search_filter = User.email.ilike(f"%{search}%")
+            escaped = escape_like_pattern(search)
+            search_filter = User.email.ilike(f"%{escaped}%", escape="\\")
             query = query.where(search_filter)
             count_query = count_query.where(search_filter)
 
@@ -264,7 +294,10 @@ class AdminService:
             count_query = count_query.where(Feed.status == status)
 
         if search:
-            search_filter = Feed.title.ilike(f"%{search}%") | Feed.url.ilike(f"%{search}%")
+            escaped = escape_like_pattern(search)
+            search_filter = Feed.title.ilike(f"%{escaped}%", escape="\\") | Feed.url.ilike(
+                f"%{escaped}%", escape="\\"
+            )
             query = query.where(search_filter)
             count_query = count_query.where(search_filter)
 
@@ -272,8 +305,8 @@ class AdminService:
         result = await self.session.execute(count_query)
         total = result.scalar_one()
 
-        # Apply sorting
-        sort_column = getattr(Feed, sort, Feed.created_at)
+        # Apply sorting (allowlisted columns only)
+        sort_column = _ALLOWED_FEED_SORTS.get(sort, Feed.created_at)
         if order == "desc":
             query = query.order_by(sort_column.desc())
         else:
@@ -426,7 +459,6 @@ class AdminService:
             return None
 
         effects = await self._stage_feed_deletion(feed)
-        await mark_preferences_dirty(self.session, effects.user_ids)
         await self.session.commit()
         return effects
 
@@ -459,31 +491,13 @@ class AdminService:
                 deletion_effects.append(await self._stage_feed_deletion(feed))
                 count += 1
 
-        await mark_preferences_dirty(
-            self.session,
-            (user_id for effects in deletion_effects for user_id in effects.user_ids),
-        )
         await self.session.commit()
         return count, deletion_effects
 
     async def _stage_feed_deletion(self, feed: Feed) -> FeedDeletionEffects:
-        """Stage external-vector cleanup and preference invalidation before deletion."""
+        """Stage external-vector cleanup before deletion."""
         entry_result = await self.session.execute(select(Entry.id).where(Entry.feed_id == feed.id))
         entry_ids = tuple(str(row[0]) for row in entry_result.all())
-
-        user_ids = tuple(await get_feed_preference_user_ids(self.session, feed.id))
-
-        if user_ids:
-            stats_result = await self.session.execute(
-                select(UserPreferenceStats).where(UserPreferenceStats.user_id.in_(user_ids))
-            )
-            for stats in stats_result.scalars().all():
-                if feed.id in stats.source_affinity:
-                    stats.source_affinity = {
-                        source_id: affinity
-                        for source_id, affinity in stats.source_affinity.items()
-                        if source_id != feed.id
-                    }
 
         self.session.add_all(
             VectorCleanupPending(entry_id=entry_id, feed_id=feed.id) for entry_id in entry_ids
@@ -492,7 +506,6 @@ class AdminService:
         return FeedDeletionEffects(
             feed_id=feed.id,
             entry_ids=entry_ids,
-            user_ids=user_ids,
         )
 
     # M2: Entry management methods
@@ -529,15 +542,17 @@ class AdminService:
             count_query = count_query.where(Entry.feed_id == feed_id)
 
         if search:
-            query = query.where(Entry.title.ilike(f"%{search}%"))
-            count_query = count_query.where(Entry.title.ilike(f"%{search}%"))
+            escaped = escape_like_pattern(search)
+            title_filter = Entry.title.ilike(f"%{escaped}%", escape="\\")
+            query = query.where(title_filter)
+            count_query = count_query.where(title_filter)
 
         # Get total count
         result = await self.session.execute(count_query)
         total = result.scalar_one()
 
         # Apply sorting. Abnormal feed dates are already stored in published_at.
-        sort_column = getattr(Entry, sort, Entry.created_at)
+        sort_column = _ALLOWED_ENTRY_SORTS.get(sort, Entry.created_at)
         if order == "desc":
             query = query.order_by(sort_column.desc())
         else:
@@ -705,3 +720,25 @@ class AdminService:
             "done": done,
             "failed": failed,
         }
+
+    async def get_recent_embedding_failures(self) -> list[dict[str, str | None]]:
+        """Return a small sample of the most recent terminal failures."""
+        result = await self.session.execute(
+            select(Entry.id, Entry.title, Entry.embedding_error)
+            .where(Entry.embedding_status == "failed")
+            .order_by(Entry.updated_at.desc(), Entry.id)
+            .limit(5)
+        )
+        return [
+            {"id": entry_id, "title": title, "error": error} for entry_id, title, error in result
+        ]
+
+    async def requeue_failed_embeddings(self) -> int:
+        """Return failed articles to the durable pending queue."""
+        result = await self.session.execute(
+            update(Entry)
+            .where(Entry.embedding_status == "failed")
+            .values(embedding_status="pending", embedding_error=None)
+        )
+        await self.session.commit()
+        return cast(CursorResult[Any], result).rowcount

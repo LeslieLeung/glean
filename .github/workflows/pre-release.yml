@@ -1,5 +1,8 @@
 name: Pre-Release (Alpha/Beta)
 
+permissions:
+  contents: read
+
 on:
   push:
     tags:
@@ -181,7 +184,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 12.21.0
+          version: 12.25.1
 
       - name: Get pnpm store directory
         shell: bash
@@ -204,16 +207,24 @@ jobs:
       - name: Update package.json version
         shell: bash
         working-directory: frontend/apps/web
+        env:
+          RELEASE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          npm pkg set version=${{ steps.version.outputs.version }}
+          npm pkg set "version=${RELEASE_VERSION}"
 
       - name: Install dependencies
         working-directory: frontend
-        run: pnpm install
+        run: pnpm install --frozen-lockfile
 
       - name: Build Electron app
         working-directory: frontend/apps/web
-        run: pnpm build:electron --${{ matrix.platform }} --publish never
+        # windows-latest defaults to PowerShell, which does not expand
+        # ${TARGET_PLATFORM}. Bash is required so --publish never reaches
+        # electron-builder and a tag push does not try to publish.
+        shell: bash
+        env:
+          TARGET_PLATFORM: ${{ matrix.platform }}
+        run: pnpm build:electron --"${TARGET_PLATFORM}" --publish never
 
       - name: Upload Electron artifacts
         uses: actions/upload-artifact@v7

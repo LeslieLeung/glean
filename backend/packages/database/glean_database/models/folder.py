@@ -6,7 +6,15 @@ This module defines the Folder model for organizing subscriptions and bookmarks.
 
 from enum import Enum
 
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    ForeignKey,
+    Identity,
+    Integer,
+    String,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, generate_uuid
@@ -39,6 +47,7 @@ class Folder(Base, TimestampMixin):
 
     # Primary key
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    reader_id: Mapped[int] = mapped_column(BigInteger, Identity(start=2), unique=True)
 
     # Foreign keys
     user_id: Mapped[str] = mapped_column(

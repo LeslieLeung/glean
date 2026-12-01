@@ -6,6 +6,7 @@ Handles feed discovery, subscription management, and OPML import/export.
 
 import hashlib
 import math
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,11 +23,10 @@ from glean_database.models import (
     Folder,
     Subscription,
     UserEntry,
-    UserPreferenceStats,
     VectorCleanupPending,
 )
 
-from .preference_dirty_service import get_feed_preference_user_ids, mark_preferences_dirty
+from .entry_dedup import count_distinct_articles, url_user_entry_id
 
 # Sentinel for unset values
 UNSET: object = object()
@@ -82,11 +82,11 @@ class FeedService:
             # 1. Not in user_entries (never seen)
             # 2. In user_entries but is_read = False
             unread_stmt = (
-                select(func.count(Entry.id))
+                select(count_distinct_articles())
                 .where(Entry.feed_id == sub.feed_id)
                 .outerjoin(
                     UserEntry,
-                    (UserEntry.entry_id == Entry.id) & (UserEntry.user_id == user_id),
+                    UserEntry.id == url_user_entry_id(user_id),
                 )
                 .where((UserEntry.id.is_(None)) | (UserEntry.is_read.is_(False)))
             )
@@ -220,11 +220,13 @@ class FeedService:
 
         # Apply search filter if provided
         if search:
-            search_term = f"%{search.lower()}%"
+            from glean_core import escape_like_pattern
+
+            search_term = f"%{escape_like_pattern(search.lower())}%"
             base_stmt = base_stmt.where(
-                (func.lower(Subscription.custom_title).like(search_term))
-                | (func.lower(Feed.title).like(search_term))
-                | (func.lower(Feed.url).like(search_term))
+                (func.lower(Subscription.custom_title).like(search_term, escape="\\"))
+                | (func.lower(Feed.title).like(search_term, escape="\\"))
+                | (func.lower(Feed.url).like(search_term, escape="\\"))
             )
 
         # Get total count
@@ -253,11 +255,11 @@ class FeedService:
             # 1. Not in user_entries (never seen)
             # 2. In user_entries but is_read = False
             unread_stmt = (
-                select(func.count(Entry.id))
+                select(count_distinct_articles())
                 .where(Entry.feed_id == sub.feed_id)
                 .outerjoin(
                     UserEntry,
-                    (UserEntry.entry_id == Entry.id) & (UserEntry.user_id == user_id),
+                    UserEntry.id == url_user_entry_id(user_id),
                 )
                 .where((UserEntry.id.is_(None)) | (UserEntry.is_read.is_(False)))
             )
@@ -409,9 +411,8 @@ class FeedService:
 
         This method:
         1. Deletes the user's UserEntry records for entries in this feed
-        2. Removes feed affinity from UserPreferenceStats
-        3. Deletes the subscription
-        4. If no other users subscribe to the feed, deletes the feed and its entries
+        2. Deletes the subscription
+        3. If no other users subscribe to the feed, deletes the feed and its entries
 
         Args:
             subscription_id: Subscription identifier.
@@ -436,7 +437,9 @@ class FeedService:
 
         feed_id = subscription.feed_id
 
-        # 1. Delete user's UserEntry records for entries in this feed
+        await self._preserve_shared_url_states(user_id, feed_id)
+
+        # Delete the user's entry state for this feed.
         # This also cascades to UserEntryTag via relationship
         delete_user_entries_stmt = delete(UserEntry).where(
             UserEntry.user_id == user_id,
@@ -444,43 +447,64 @@ class FeedService:
         )
         await self.session.execute(delete_user_entries_stmt)
 
-        # 2. Remove feed affinity from UserPreferenceStats
-        await self._remove_feed_affinity(user_id, feed_id)
-
-        # 3. Delete the subscription
+        # Delete the subscription.
         await self.session.delete(subscription)
 
-        # 4. Check if feed has any other subscribers
-        orphaned_feed_id, entry_ids = await self._cleanup_orphan_feed(
-            feed_id, deleting_user_id=user_id
-        )
+        # Check if the feed has other subscribers.
+        orphaned_feed_id, entry_ids = await self._cleanup_orphan_feed(feed_id)
 
-        await mark_preferences_dirty(self.session, [user_id])
         await self.session.commit()
         return orphaned_feed_id, entry_ids
 
-    async def _remove_feed_affinity(self, user_id: str, feed_id: str) -> None:
-        """
-        Remove a feed from user's source_affinity in UserPreferenceStats.
-
-        Args:
-            user_id: User identifier.
-            feed_id: Feed identifier to remove.
-        """
+    async def _preserve_shared_url_states(self, user_id: str, feed_id: str) -> None:
+        """Retain authoritative URL state on an entry in a surviving subscription."""
         result = await self.session.execute(
-            select(UserPreferenceStats).where(UserPreferenceStats.user_id == user_id)
+            select(UserEntry, Entry.url)
+            .join(Entry, Entry.id == UserEntry.entry_id)
+            .where(
+                UserEntry.user_id == user_id,
+                Entry.feed_id == feed_id,
+                Entry.url != "",
+                UserEntry.id == url_user_entry_id(user_id),
+            )
         )
-        stats = result.scalar_one_or_none()
+        for state, url in result.all():
+            target_id = await self.session.scalar(
+                select(Entry.id)
+                .join(Subscription, Subscription.feed_id == Entry.feed_id)
+                .where(
+                    Subscription.user_id == user_id,
+                    Entry.feed_id != feed_id,
+                    Entry.url == url,
+                )
+                .order_by(Subscription.created_at, Entry.created_at, Entry.id)
+                .limit(1)
+            )
+            if target_id is None:
+                continue
+            target = await self.session.scalar(
+                select(UserEntry).where(
+                    UserEntry.user_id == user_id, UserEntry.entry_id == target_id
+                )
+            )
+            if target is None:
+                target = UserEntry(user_id=user_id, entry_id=target_id)
+                self.session.add(target)
+            target.is_read = state.is_read
+            target.is_liked = state.is_liked
+            target.read_later = state.read_later
+            target.read_later_until = state.read_later_until
+            target.read_at = state.read_at
+            target.liked_at = state.liked_at
+            # Supersede every legacy row for this URL. A wall-clock stamp can
+            # land behind the database clock that just updated the source row.
+            target.updated_at = max(
+                datetime.now(UTC),
+                state.updated_at + timedelta(microseconds=1),
+            )
+        await self.session.flush()
 
-        if stats and stats.source_affinity and feed_id in stats.source_affinity:
-            # Create a copy and remove the feed
-            new_affinity = dict(stats.source_affinity)
-            del new_affinity[feed_id]
-            stats.source_affinity = new_affinity
-
-    async def _cleanup_orphan_feed(
-        self, feed_id: str, *, deleting_user_id: str | None = None
-    ) -> tuple[str | None, list[str]]:
+    async def _cleanup_orphan_feed(self, feed_id: str) -> tuple[str | None, list[str]]:
         """
         Delete a feed if it has no subscribers.
 
@@ -510,11 +534,6 @@ class FeedService:
             feed_result = await self.session.execute(feed_stmt)
             feed = feed_result.scalar_one_or_none()
             if feed:
-                affected_users = await get_feed_preference_user_ids(self.session, feed_id)
-                await mark_preferences_dirty(
-                    self.session,
-                    (user_id for user_id in affected_users if user_id != deleting_user_id),
-                )
                 self.session.add_all(
                     VectorCleanupPending(entry_id=entry_id, feed_id=feed_id)
                     for entry_id in entry_ids
@@ -611,17 +630,16 @@ class FeedService:
             if subscription:
                 feed_id = subscription.feed_id
 
-                # 1. Delete user's UserEntry records for entries in this feed
+                await self._preserve_shared_url_states(user_id, feed_id)
+
+                # Delete the user's entry state for this feed.
                 delete_user_entries_stmt = delete(UserEntry).where(
                     UserEntry.user_id == user_id,
                     UserEntry.entry_id.in_(select(Entry.id).where(Entry.feed_id == feed_id)),
                 )
                 await self.session.execute(delete_user_entries_stmt)
 
-                # 2. Remove feed affinity from UserPreferenceStats
-                await self._remove_feed_affinity(user_id, feed_id)
-
-                # 3. Delete the subscription
+                # Delete the subscription.
                 await self.session.delete(subscription)
                 deleted_count += 1
 
@@ -631,16 +649,12 @@ class FeedService:
             else:
                 failed_count += 1
 
-        # 4. Check and cleanup orphan feeds
+        # Clean up orphaned feeds.
         orphaned_feeds: dict[str, list[str]] = {}
         for feed_id in feeds_to_check:
-            orphaned_feed_id, entry_ids = await self._cleanup_orphan_feed(
-                feed_id, deleting_user_id=user_id
-            )
+            orphaned_feed_id, entry_ids = await self._cleanup_orphan_feed(feed_id)
             if orphaned_feed_id:
                 orphaned_feeds[orphaned_feed_id] = entry_ids
 
-        if deleted_count > 0:
-            await mark_preferences_dirty(self.session, [user_id])
         await self.session.commit()
         return deleted_count, failed_count, orphaned_feeds

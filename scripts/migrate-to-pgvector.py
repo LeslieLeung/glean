@@ -632,7 +632,12 @@ class Migration:
             values[variable] = next(iter(options)) if len(options) == 1 else ""
         for service, variable in (("web", "WEB_PORT"), ("admin", "ADMIN_PORT")):
             ports = target["services"][service].get("ports", [])
-            if len(ports) == 1 and isinstance(ports[0], dict) and ports[0].get("target") == 80:
+            if (
+                len(ports) == 1
+                and isinstance(ports[0], dict)
+                and ports[0].get("target") in (80, 8080)
+                and ports[0].get("published")
+            ):
                 values[variable] = str(ports[0]["published"])
 
         deployment = Path(self.state["deployment_directory"])

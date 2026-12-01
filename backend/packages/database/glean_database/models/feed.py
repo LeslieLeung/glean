@@ -7,7 +7,7 @@ This module defines the Feed model for storing RSS feed information.
 from datetime import datetime
 from enum import Enum
 
-from sqlalchemy import DateTime, Integer, String
+from sqlalchemy import BigInteger, DateTime, Identity, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, generate_uuid
@@ -50,6 +50,7 @@ class Feed(Base, TimestampMixin):
 
     # Primary key
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=generate_uuid)
+    reader_id: Mapped[int] = mapped_column(BigInteger, Identity(start=2), unique=True)
 
     # Feed metadata
     url: Mapped[str] = mapped_column(String(2000), unique=True, nullable=False, index=True)

@@ -155,11 +155,11 @@ test-db-down:
 
 test: test-db-up
 	@echo "🧪 Running tests..."
-	@cd backend && TEST_DATABASE_URL="postgresql+asyncpg://glean:devpassword@localhost:5433/glean_test" uv run pytest $(ARGS)
+	@cd backend && TEST_DATABASE_URL="postgresql+asyncpg://glean:devpassword@localhost:5433/glean_test" uv run --all-packages pytest $(ARGS)
 
 test-cov: test-db-up
 	@echo "🧪 Running tests with coverage..."
-	@cd backend && TEST_DATABASE_URL="postgresql+asyncpg://glean:devpassword@localhost:5433/glean_test" uv run pytest --cov --cov-report=html
+	@cd backend && TEST_DATABASE_URL="postgresql+asyncpg://glean:devpassword@localhost:5433/glean_test" uv run --all-packages pytest --cov --cov-report=html
 
 lint:
 	@echo "🔍 Running linters..."

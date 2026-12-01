@@ -1,6 +1,11 @@
 import type { EntryWithState, EntryListResponse, UpdateEntryStateRequest } from '@glean/types'
 import { ApiClient } from '../client'
 
+export interface ContentCategoryOption {
+  id: string
+  label: string
+}
+
 /**
  * Entries API service.
  *
@@ -12,7 +17,7 @@ export class EntryService {
   /**
    * Get entries with filtering and pagination.
    *
-   * @param params.view - View mode: "timeline" (default) or "smart" (sorted by preference score)
+   * @param params.view - View mode: "timeline" (default) or "smart" (sorted by recommendation score)
    */
   async getEntries(params?: {
     feed_id?: string
@@ -23,8 +28,17 @@ export class EntryService {
     page?: number
     per_page?: number
     view?: 'timeline' | 'smart'
+    include_score?: boolean
+    global_smart?: boolean
+    use_cursor?: boolean
+    cursor?: string
+    content_category_ids?: string
   }): Promise<EntryListResponse> {
     return this.client.get<EntryListResponse>('/entries', { params })
+  }
+
+  async getContentCategories(): Promise<ContentCategoryOption[]> {
+    return this.client.get<ContentCategoryOption[]>('/entries/content-categories')
   }
 
   /**

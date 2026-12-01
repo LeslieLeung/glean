@@ -23,6 +23,7 @@ from glean_core.schemas.bookmark import (
     BookmarkResponse,
     BookmarkTagRequest,
     BookmarkUpdate,
+    EntryAnnotationResponse,
 )
 from glean_core.services import BookmarkService
 from glean_core.services.bookmark_knowledge_service import (
@@ -119,6 +120,26 @@ async def create_bookmark(
         return bookmark
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e)) from e
+
+
+@router.post(
+    "/entries/{entry_id}/annotations",
+    response_model=EntryAnnotationResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_entry_annotation(
+    entry_id: UUID,
+    data: AnnotationCreate,
+    current_user: Annotated[UserResponse, Depends(get_current_user)],
+    service: Annotated[BookmarkService, Depends(get_bookmark_service)],
+    request_id: UUID | None = None,
+) -> EntryAnnotationResponse:
+    try:
+        return await service.create_entry_annotation(
+            current_user.id, str(entry_id), data, request_id
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
 
 
 @router.get("/{bookmark_id}", response_model=BookmarkResponse)

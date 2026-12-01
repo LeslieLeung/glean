@@ -9,9 +9,10 @@ import { useBookmarkStore } from '../stores/bookmarkStore'
 import { useFolderStore } from '../stores/folderStore'
 import { useTagStore } from '../stores/tagStore'
 import { useTranslation } from '@glean/i18n'
+import { ReadingDate } from '../components/ReadingDate'
 import { ArticleReader } from '../components/ArticleReader'
 import { BookmarkSearchMatches } from '../components/BookmarkSearchMatches'
-import { stripHtmlTags } from '../lib/html'
+import { stripHtmlTags, toSafeExternalUrl } from '../lib/html'
 import type { Bookmark, FolderTreeNode, TagWithCounts, EntryWithState } from '@glean/types'
 import {
   Bookmark as BookmarkIcon,
@@ -30,7 +31,6 @@ import {
   LayoutGrid,
   List,
 } from 'lucide-react'
-import { format } from 'date-fns'
 import {
   Button,
   Checkbox,
@@ -285,7 +285,10 @@ export default function BookmarksPage() {
   }, [hasActiveReader])
 
   return (
-    <div className="flex h-full">
+    <div
+      className="flex h-full max-md:overflow-hidden"
+      data-reader-active={hasActiveReader ? '' : undefined}
+    >
       {/* Bookmark List - Hidden when reader is active */}
       <div className={`${hasActiveReader ? 'hidden' : 'flex'} min-w-0 flex-1 flex-col`}>
         {/* Header */}
@@ -828,7 +831,7 @@ function BookmarkCard({
       {/* Footer */}
       <div className="text-muted-foreground flex items-center justify-between text-xs">
         <div className="flex items-center gap-2">
-          <span>{format(new Date(bookmark.created_at), 'MMM d, yyyy')}</span>
+          <ReadingDate value={bookmark.created_at} />
           {bookmark.entry_id && (
             <span
               className="text-primary/70 flex items-center gap-1"
@@ -849,9 +852,9 @@ function BookmarkCard({
           >
             <Edit3 className="h-4 w-4" />
           </button>
-          {bookmark.url && (
+          {toSafeExternalUrl(bookmark.url) && (
             <a
-              href={bookmark.url}
+              href={toSafeExternalUrl(bookmark.url)}
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
@@ -1104,7 +1107,7 @@ function BookmarkListItem({
 
       {/* Date and source indicator */}
       <div className="text-muted-foreground hidden shrink-0 items-center gap-2 text-xs sm:flex">
-        <span>{format(new Date(bookmark.created_at), 'MMM d, yyyy')}</span>
+        <ReadingDate value={bookmark.created_at} />
         {bookmark.entry_id && (
           <span className="text-primary/70" title={t('common.savedFromFeed')}>
             <FileText className="h-3 w-3" />
@@ -1130,9 +1133,9 @@ function BookmarkListItem({
         >
           <Edit3 className="h-4 w-4" />
         </button>
-        {bookmark.url && (
+        {toSafeExternalUrl(bookmark.url) && (
           <a
-            href={bookmark.url}
+            href={toSafeExternalUrl(bookmark.url)}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}

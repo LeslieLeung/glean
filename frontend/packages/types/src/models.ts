@@ -10,6 +10,10 @@ export interface UserSettings {
   read_later_days?: number // Days until read later items expire (0 = never)
   show_read_later_remaining?: boolean // Show remaining time in read later list
   keyboard_navigation?: boolean // Use arrow keys / j/k to navigate between entries
+  show_relative_dates?: boolean
+  show_jev_ai_label?: boolean
+  show_jev_content_type?: boolean
+  show_jev_confidence?: boolean
 }
 
 /** User account information */
@@ -73,6 +77,14 @@ export interface Subscription {
 }
 
 /** Feed entry (article) */
+export interface EntryClassification {
+  label: 'human' | 'ai'
+  score: number
+  model_id: string
+  provider?: string | null
+  content: { label: string; name: string; confidence: number } | null
+}
+
 export interface Entry {
   id: string
   feed_id: string
@@ -84,6 +96,8 @@ export interface Entry {
   summary: string | null
   published_at: string | null
   created_at: string
+  classification?: EntryClassification | null
+  classification_status?: 'pending' | 'done' | 'skipped' | 'failed' | null
 }
 
 /** Entry with user state */
@@ -99,7 +113,15 @@ export interface EntryWithState extends Entry {
   feed_title: string | null
   feed_icon_url: string | null
   // M3: Preference score
-  preference_score: number | null // 0-100 preference score
+  preference_score: number | null // 0-100 recommendation score
+  recommendation_reason?:
+    | 'publication'
+    | 'liked'
+    | 'disliked'
+    | 'similar_liked'
+    | 'similar_disliked'
+    | 'advertisement'
+    | null
   debug_info: ScoreDebugInfo | null // Debug information (if debug mode enabled)
 }
 
@@ -253,17 +275,6 @@ export interface PreferenceStats {
   total_likes: number
   total_dislikes: number
   total_bookmarks: number
-  preference_strength: 'weak' | 'moderate' | 'strong'
-  top_sources: Array<{
-    feed_id: string
-    feed_title: string
-    affinity_score: number
-  }>
-  top_authors: Array<{
-    name: string
-    affinity_score: number
-  }>
-  model_updated_at: string | null
 }
 
 // MCP: API Token types

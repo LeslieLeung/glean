@@ -1,16 +1,22 @@
-import { useState, useRef, useEffect, useCallback } from 'react'
+import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery'
+import { useState, useRef, useEffect, useLayoutEffect, useCallback, useId } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import {
+  useContentCategories,
   useInfiniteEntries,
   useEntry,
   useUpdateEntryState,
   useMarkAllRead,
 } from '../hooks/useEntries'
-import { useVectorizationStatus } from '../hooks/useVectorizationStatus'
 import { ArticleReader, ArticleReaderSkeleton } from '../components/ArticleReader'
+import { ReadingDate } from '../components/ReadingDate'
+import { ClassificationBadge } from '../components/ClassificationBadge'
+import { SmartEntryByline, SmartEntryMetadata } from '../components/SmartEntryDetails'
+import { SmartFeedEntry, SmartFeedEntrySkeleton } from '../components/SmartFeedEntry'
 import { useAuthStore } from '../stores/authStore'
-import { useUIStore } from '../stores/uiStore'
+import { useUIStore, type SmartLayout } from '../stores/uiStore'
 import { useTranslation } from '@glean/i18n'
+import type { ContentCategoryOption } from '@glean/api-client'
 import type { EntryWithState } from '@glean/types'
 import {
   Heart,
@@ -22,17 +28,24 @@ import {
   ThumbsDown,
   Timer,
   Sparkles,
-  Info,
+  RefreshCw,
   ChevronDown,
+  ArrowLeft,
+  LayoutList,
+  List,
+  Filter,
+  Info,
 } from 'lucide-react'
-import { format, formatDistanceToNow, isPast } from 'date-fns'
-import { stripFeedMetadataHtml, stripHtmlTags } from '../lib/html'
-import { indexBeforeSurvivingNeighbor } from '../utils/entryListOrder'
+import { formatDistanceToNow, isPast } from 'date-fns'
+import { stripFeedMetadataHtml, stripHtmlTags, toSafeImageUrl } from '../lib/html'
+import { findSurvivingReturnAnchor, indexBeforeSurvivingNeighbor } from '../utils/entryListOrder'
 import {
   buttonVariants,
+  cn,
   Alert,
   AlertTitle,
   AlertDescription,
+  Button,
   Skeleton,
   AlertDialog,
   AlertDialogPopup,
@@ -44,31 +57,33 @@ import {
   DropdownMenu,
   DropdownMenuTrigger,
   DropdownMenuContent,
+  DropdownMenuCheckboxItem,
   DropdownMenuItem,
+  DropdownMenuSeparator,
+  ToggleGroup,
+  ToggleGroupItem,
 } from '@glean/ui'
 
 type FilterType = 'all' | 'unread' | 'smart' | 'read-later'
 
 const FILTER_ORDER: FilterType[] = ['all', 'unread', 'smart', 'read-later']
+const KEYBOARD_PREFETCH_THRESHOLD = 3
 
-/**
- * Hook to detect mobile viewport
- */
-function useIsMobile(breakpoint = 768) {
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < breakpoint : false
-  )
+interface FeedReturnState {
+  openedEntryId: string
+  entryId: string
+  order: string[]
+  scrollTop: number
+  entryOffsets: Record<string, number>
+  containerHeight: number
+  hasMeasuredLayout: boolean
+}
 
-  useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth < breakpoint)
-    }
-
-    window.addEventListener('resize', handleResize)
-    return () => window.removeEventListener('resize', handleResize)
-  }, [breakpoint])
-
-  return isMobile
+function findEntryButton(container: HTMLElement, entryId: string): HTMLButtonElement | null {
+  for (const button of container.querySelectorAll<HTMLButtonElement>('button[data-entry-id]')) {
+    if (button.dataset.entryId === entryId) return button
+  }
+  return null
 }
 
 function timelineDate(publishedAt: string | null | undefined, createdAt?: string | null): Date {
@@ -84,7 +99,7 @@ function timelineDate(publishedAt: string | null | undefined, createdAt?: string
  */
 export default function ReaderPage() {
   const { t } = useTranslation('reader')
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const selectedFeedId = searchParams.get('feed') || undefined
   const selectedFolderId = searchParams.get('folder') || undefined
   const entryIdFromUrl = searchParams.get('entry') || null
@@ -92,12 +107,17 @@ export default function ReaderPage() {
   const tabParam = searchParams.get('tab') as FilterType | null
   const isSmartView = viewParam === 'smart'
   const { user } = useAuthStore()
-  const { showPreferenceScore } = useUIStore()
+  const { showPreferenceScore, smartLayout, setSmartLayout } = useUIStore()
 
-  // Check vectorization status for Smart view
-  const { data: vectorizationStatus } = useVectorizationStatus()
-  const isVectorizationEnabled =
-    vectorizationStatus?.enabled && vectorizationStatus?.status === 'idle'
+  const isGlobalSmart = isSmartView && !selectedFeedId && !selectedFolderId
+  const isSmartFeed = isGlobalSmart && smartLayout === 'feed'
+  const { data: contentCategories, refetch: refreshContentCategories } =
+    useContentCategories(isGlobalSmart)
+  const categoryFilterUnavailable = contentCategories?.length === 0
+  const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[] | null>(null)
+  const categoryIds = contentCategories?.map(({ id }) => id) ?? []
+  const checkedCategoryIds = categoryIds.filter((id) => selectedCategoryIds?.includes(id) ?? true)
+  const isCategoryFiltered = isGlobalSmart && checkedCategoryIds.length < categoryIds.length
 
   // Initialize filterType from URL parameter or default to 'unread'
   const [filterType, setFilterType] = useState<FilterType>(() => {
@@ -108,12 +128,17 @@ export default function ReaderPage() {
   })
   const [slideDirection, setSlideDirection] = useState<'left' | 'right' | null>(null)
   const [selectedEntryId, setSelectedEntryId] = useState<string | null>(entryIdFromUrl)
+  const isSmartFeedReading = isSmartFeed && !!selectedEntryId
+  const feedReturnRef = useRef<FeedReturnState | null>(null)
+  const pendingKeyboardNextFromIdRef = useRef<string | null>(null)
+  const pendingKeyboardFetchSeenRef = useRef(false)
 
   // Store the original position data of the selected entry when it was first clicked
   // This ensures the entry stays in its original position even after like/dislike/bookmark actions
   const selectedEntryOriginalDataRef = useRef<{
     id: string
     preferenceScore: number | null
+    recommendationReason: EntryWithState['recommendation_reason']
     publishedAt: string | null
     index: number
     order: string[]
@@ -135,7 +160,7 @@ export default function ReaderPage() {
   const [isExitingEntryList, setIsExitingEntryList] = useState(false)
   const [isEnteringEntryList, setIsEnteringEntryList] = useState(false)
   const exitingEntryRef = useRef<EntryWithState | null>(null)
-  const isMobile = useIsMobile()
+  const isMobile = useMediaQuery(MOBILE_LAYOUT_QUERY)
   const entryListRef = useRef<HTMLDivElement>(null)
   const [loadMoreElement, setLoadMoreElement] = useState<HTMLDivElement | null>(null)
 
@@ -145,6 +170,7 @@ export default function ReaderPage() {
   const usesSmartSorting = isSmartView || filterType === 'smart'
 
   const getFilterParams = () => {
+    if (isGlobalSmart) return { is_read: false }
     switch (filterType) {
       case 'unread':
         return { is_read: false }
@@ -166,17 +192,20 @@ export default function ReaderPage() {
     fetchNextPage,
     hasNextPage,
     isFetchingNextPage,
+    restart,
   } = useInfiniteEntries({
     feed_id: selectedFeedId,
     folder_id: selectedFolderId,
     ...getFilterParams(),
-    // The 'view' parameter differentiates 'smart' from 'unread' filters:
-    // - 'smart': sorted by preference_score (descending)
-    // - 'timeline': sorted by published_at (descending)
-    // Both 'smart' and 'unread' filters use is_read: false, but differ in sort order
     view: usesSmartSorting ? 'smart' : 'timeline',
+    ...(isGlobalSmart ? { global_smart: true } : {}),
+    ...(isCategoryFiltered ? { content_category_ids: checkedCategoryIds.join(',') } : {}),
+    ...(showPreferenceScore && !usesSmartSorting && filterType !== 'read-later'
+      ? { include_score: true }
+      : {}),
   })
 
+  const smartExpired = usesSmartSorting && error && 'status' in error && error.status === 410
   const rawEntries = entriesData?.pages.flatMap((page) => page.items) || []
 
   // Fetch selected entry separately to keep it visible even when filtered out of list
@@ -226,6 +255,8 @@ export default function ReaderPage() {
         ? {
             ...selectedEntry,
             preference_score: originalData.preferenceScore ?? selectedEntry.preference_score,
+            recommendation_reason:
+              originalData.recommendationReason ?? selectedEntry.recommendation_reason,
           }
         : selectedEntry
 
@@ -307,7 +338,7 @@ export default function ReaderPage() {
   useEffect(() => {
     const container = entryListRef.current
 
-    if (!loadMoreElement || !container || isLoading) return
+    if (!loadMoreElement || !container || isLoading || isSmartFeedReading) return
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -331,7 +362,14 @@ export default function ReaderPage() {
     }
     // The keyed list replaces this node on tab/feed changes, even when cached
     // query state stays the same. Reconnect whenever the actual target changes.
-  }, [loadMoreElement, hasNextPage, isFetchingNextPage, fetchNextPage, isLoading])
+  }, [
+    loadMoreElement,
+    hasNextPage,
+    isFetchingNextPage,
+    fetchNextPage,
+    isLoading,
+    isSmartFeedReading,
+  ])
 
   // Reset filter when switching to smart view (default to unread)
   useEffect(() => {
@@ -360,9 +398,12 @@ export default function ReaderPage() {
       // Clear selected entry when switching views
       // This prevents showing an entry from a different feed/folder in the new view
       // Only clear if the change is not due to URL entry parameter
+      pendingKeyboardNextFromIdRef.current = null
+      pendingKeyboardFetchSeenRef.current = false
       if (!entryIdFromUrl) {
         setSelectedEntryId(null)
         selectedEntryOriginalDataRef.current = null
+        feedReturnRef.current = null
       }
 
       // Determine slide direction based on view change
@@ -388,16 +429,19 @@ export default function ReaderPage() {
 
   // Handle entry selection - automatically mark as read
   const handleSelectEntry = useCallback(
-    async (entry: EntryWithState) => {
+    (entry: EntryWithState) => {
       // On mobile, trigger entry list exit animation while opening reader
-      if (isMobile) {
+      if (isMobile && !isSmartFeed) {
         setIsExitingEntryList(true)
-        setSelectedEntryId(entry.id)
-        // Notify Layout to hide its header (ArticleReader will show its own)
-        window.dispatchEvent(new CustomEvent('showArticleReader'))
-      } else {
-        setSelectedEntryId(entry.id)
       }
+      if (isSmartFeedReading && feedReturnRef.current) {
+        feedReturnRef.current = {
+          ...feedReturnRef.current,
+          entryId: entry.id,
+          order: entries.map((item) => item.id),
+        }
+      }
+      setSelectedEntryId(entry.id)
 
       // Save the original position data when first selecting an entry
       // This ensures the entry stays in place even after like/dislike/bookmark actions
@@ -406,6 +450,7 @@ export default function ReaderPage() {
         selectedEntryOriginalDataRef.current = {
           id: entry.id,
           preferenceScore: entry.preference_score,
+          recommendationReason: entry.recommendation_reason,
           publishedAt: entry.published_at,
           index: index >= 0 ? index : 0,
           order: entries.map((item) => item.id),
@@ -415,19 +460,142 @@ export default function ReaderPage() {
 
       // Auto-mark as read when selecting an unread entry
       if (!entry.is_read) {
-        await updateMutation.mutateAsync({
+        updateMutation.mutate({
           entryId: entry.id,
           data: { is_read: true },
         })
       }
     },
-    [entries, isMobile, updateMutation, usesSmartSorting]
+    [entries, isMobile, isSmartFeed, isSmartFeedReading, updateMutation, usesSmartSorting]
+  )
+
+  const clearSelectedEntry = (removeEntryParam = false) => {
+    if (removeEntryParam && entryIdFromUrl) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('entry')
+      setSearchParams(next, { replace: true })
+    }
+    pendingKeyboardNextFromIdRef.current = null
+    pendingKeyboardFetchSeenRef.current = false
+    setSelectedEntryId(null)
+    selectedEntryOriginalDataRef.current = null
+  }
+
+  const handleCloseEntry = () => {
+    if (!isSmartFeed && isMobile && selectedEntry) {
+      setIsFullscreen(false)
+      exitingEntryRef.current = selectedEntry
+      setIsExitingArticle(true)
+      setIsEnteringEntryList(true)
+    }
+    clearSelectedEntry(isSmartFeed)
+  }
+
+  const handleSmartLayoutChange = (layout: SmartLayout) => {
+    if (layout === smartLayout) return
+    clearSelectedEntry(true)
+    setIsFullscreen(false)
+    setSmartLayout(layout)
+    if (entryListRef.current) entryListRef.current.scrollTop = 0
+  }
+
+  const handleContentCategoriesChange = (ids: string[] | null) => {
+    clearSelectedEntry(true)
+    feedReturnRef.current = null
+    setIsFullscreen(false)
+    setSelectedCategoryIds(ids?.length === categoryIds.length ? null : ids)
+    if (entryListRef.current) entryListRef.current.scrollTop = 0
+  }
+
+  useLayoutEffect(() => {
+    if (isSmartFeedReading || !feedReturnRef.current) return
+    const saved = feedReturnRef.current
+    feedReturnRef.current = null
+    const container = entryListRef.current
+    if (!isSmartFeed || !container) return
+
+    const currentIds = entries.map((entry) => entry.id)
+    const anchor = findSurvivingReturnAnchor(saved.order, saved.entryId, currentIds)
+    if (!anchor) {
+      container.scrollTop = 0
+      return
+    }
+
+    const anchorButton = findEntryButton(container, anchor.id)
+    if (!anchorButton) {
+      container.scrollTop = 0
+      return
+    }
+
+    if (anchor.relation === 'fallback') {
+      container.scrollTop = 0
+      anchorButton.focus({ preventScroll: true })
+      return
+    }
+
+    const containerRect = container.getBoundingClientRect()
+    const anchorRect = anchorButton.getBoundingClientRect()
+    const currentHasLayout = containerRect.height > 0 && anchorRect.height > 0
+
+    if (saved.hasMeasuredLayout && currentHasLayout) {
+      const rawDesiredTop =
+        anchor.relation === 'after'
+          ? saved.entryOffsets[saved.entryId]
+          : saved.entryOffsets[anchor.id]
+      const navigatedAway = saved.entryId !== saved.openedEntryId
+      const hasVisibleDesiredTop =
+        rawDesiredTop !== undefined &&
+        (!navigatedAway || (rawDesiredTop >= 0 && rawDesiredTop < saved.containerHeight))
+
+      if (hasVisibleDesiredTop) {
+        const desiredTop =
+          anchor.relation === 'self' && !navigatedAway ? rawDesiredTop : Math.max(0, rawDesiredTop)
+        const currentTop = anchorRect.top - containerRect.top
+        container.scrollTop = Math.max(0, container.scrollTop + (currentTop - desiredTop))
+      } else {
+        anchorButton.scrollIntoView?.({ block: 'nearest' })
+      }
+    } else {
+      // Fullscreen changes the available list width and height, which can clamp its scroll.
+      container.scrollTop = saved.scrollTop
+    }
+
+    anchorButton.focus({ preventScroll: true })
+  }, [entries, isSmartFeed, isSmartFeedReading])
+
+  const prefetchNextPageForKeyboard = useCallback(
+    (targetIndex: number) => {
+      if (
+        hasNextPage &&
+        !isFetchingNextPage &&
+        !error &&
+        targetIndex >= entries.length - KEYBOARD_PREFETCH_THRESHOLD
+      ) {
+        void fetchNextPage()
+      }
+    },
+    [entries.length, error, fetchNextPage, hasNextPage, isFetchingNextPage]
+  )
+
+  const selectEntryFromKeyboard = useCallback(
+    (nextEntry: EntryWithState, nextIndex: number, isNext: boolean) => {
+      handleSelectEntry(nextEntry)
+      const entryEl =
+        !isSmartFeed && entryListRef.current?.querySelector(`[data-entry-id="${nextEntry.id}"]`)
+      if (entryEl) {
+        entryEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+      }
+      if (isNext) {
+        prefetchNextPageForKeyboard(nextIndex)
+      }
+    },
+    [handleSelectEntry, isSmartFeed, prefetchNextPageForKeyboard]
   )
 
   // Keyboard navigation: arrow keys and j/k to switch between entries
   const handleKeyboardNavigation = useCallback(
     (e: KeyboardEvent) => {
-      if (!keyboardNavigationEnabled) return
+      if (!keyboardNavigationEnabled || (isSmartFeed && !selectedEntryId)) return
 
       // Ignore when focus is in an input, textarea, contenteditable, or any
       // interactive control that owns its own keyboard navigation (buttons,
@@ -464,24 +632,72 @@ export default function ReaderPage() {
       if (currentIndex === -1) {
         nextIndex = 0
       } else if (isNext) {
-        if (currentIndex >= entries.length - 1) return
+        if (currentIndex >= entries.length - 1) {
+          if (hasNextPage && !error) {
+            pendingKeyboardNextFromIdRef.current = selectedEntryId
+            pendingKeyboardFetchSeenRef.current = isFetchingNextPage
+            if (!isFetchingNextPage) {
+              void fetchNextPage()
+            }
+          }
+          return
+        }
         nextIndex = currentIndex + 1
       } else {
+        pendingKeyboardNextFromIdRef.current = null
+        pendingKeyboardFetchSeenRef.current = false
         if (currentIndex <= 0) return
         nextIndex = currentIndex - 1
       }
 
       const nextEntry = entries[nextIndex]
       if (nextEntry) {
-        handleSelectEntry(nextEntry)
-        const entryEl = entryListRef.current?.querySelector(`[data-entry-id="${nextEntry.id}"]`)
-        if (entryEl) {
-          entryEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-        }
+        pendingKeyboardNextFromIdRef.current = null
+        pendingKeyboardFetchSeenRef.current = false
+        selectEntryFromKeyboard(nextEntry, nextIndex, isNext)
       }
     },
-    [entries, selectedEntryId, keyboardNavigationEnabled, handleSelectEntry]
+    [
+      entries,
+      error,
+      fetchNextPage,
+      hasNextPage,
+      isFetchingNextPage,
+      isSmartFeed,
+      keyboardNavigationEnabled,
+      selectedEntryId,
+      selectEntryFromKeyboard,
+    ]
   )
+
+  useEffect(() => {
+    const pendingFromId = pendingKeyboardNextFromIdRef.current
+    if (!pendingFromId) return
+
+    if (pendingFromId !== selectedEntryId) {
+      pendingKeyboardNextFromIdRef.current = null
+      pendingKeyboardFetchSeenRef.current = false
+      return
+    }
+
+    const currentIndex = entries.findIndex((entry) => entry.id === pendingFromId)
+    if (currentIndex >= 0 && currentIndex < entries.length - 1) {
+      pendingKeyboardNextFromIdRef.current = null
+      pendingKeyboardFetchSeenRef.current = false
+      selectEntryFromKeyboard(entries[currentIndex + 1], currentIndex + 1, true)
+      return
+    }
+
+    if (isFetchingNextPage) {
+      pendingKeyboardFetchSeenRef.current = true
+      return
+    }
+
+    if (pendingKeyboardFetchSeenRef.current || !hasNextPage || error) {
+      pendingKeyboardNextFromIdRef.current = null
+      pendingKeyboardFetchSeenRef.current = false
+    }
+  }, [entries, error, hasNextPage, isFetchingNextPage, selectedEntryId, selectEntryFromKeyboard])
 
   useEffect(() => {
     document.addEventListener('keydown', handleKeyboardNavigation)
@@ -494,17 +710,31 @@ export default function ReaderPage() {
 
   // On mobile, show list OR reader, not both
   // Keep entry list visible during exit/enter animation
-  const showEntryList = !isMobile || !selectedEntryId || isExitingEntryList || isEnteringEntryList
-  const showReader = !isMobile || !!selectedEntryId
+  const showEntryList =
+    isSmartFeed ||
+    ((isMobile || !isFullscreen) &&
+      (!isMobile || !selectedEntryId || isExitingEntryList || isEnteringEntryList))
+  const showReader = isSmartFeed
+    ? isSmartFeedReading
+    : !isMobile || !!selectedEntryId || isExitingArticle
 
   return (
-    <div className={`flex h-full ${isMobile ? 'relative' : ''}`}>
+    <div
+      className="relative flex h-full max-md:overflow-hidden"
+      data-reader-active={selectedEntryId ? '' : undefined}
+      data-smart-feed-reading={isSmartFeedReading ? '' : undefined}
+    >
       {/* Entry list */}
-      {!isFullscreen && showEntryList && (
+      {showEntryList && (
         <>
           <div
-            className={`border-border bg-card/50 relative flex min-w-0 flex-col border-r ${
-              isMobile
+            inert={isSmartFeedReading}
+            aria-hidden={isSmartFeedReading || undefined}
+            className={cn(
+              'relative flex min-w-0 flex-col',
+              isSmartFeed ? 'bg-background flex-1' : 'border-border bg-card/50 border-r',
+              isSmartFeedReading && 'invisible',
+              isMobile && !isSmartFeed
                 ? `absolute inset-0 z-10 w-full ${
                     isExitingEntryList
                       ? 'entry-list-transition-exit'
@@ -513,15 +743,15 @@ export default function ReaderPage() {
                         : ''
                   }`
                 : ''
-            }`}
+            )}
             style={
-              !isMobile
+              !isMobile && !isSmartFeed
                 ? { width: `${entriesWidth}px`, minWidth: '280px', maxWidth: '500px' }
                 : undefined
             }
             onAnimationEnd={(e) => {
               // Only handle the entry list animation end, not nested animations
-              if (isMobile && e.currentTarget === e.target) {
+              if (isMobile && !isSmartFeed && e.currentTarget === e.target) {
                 if (isExitingEntryList) {
                   setIsExitingEntryList(false)
                 }
@@ -532,131 +762,89 @@ export default function ReaderPage() {
             }}
           >
             {/* Filters */}
-            <div className="border-border bg-card border-b px-3 py-2">
-              {/*
-                UI Behavior:
-                - Global Smart View (no feed/folder selected): Shows dedicated smart view header + limited filters (unread, all)
-                - Feed/Folder View: Shows all 4 filter tabs including "smart" filter
-
-                Mobile: Uses dropdown menu for filter selection with Mark All Read button
-                Desktop: Shows all filter tabs inline
-              */}
-              {isMobile ? (
-                /* Mobile: Dropdown menu + Mark All Read button */
+            <div className={cn('border-border bg-card border-b', !isSmartFeed && 'px-3 py-2')}>
+              {isGlobalSmart ? (
+                <SmartHeader
+                  layout={smartLayout}
+                  onLayoutChange={handleSmartLayoutChange}
+                  onRefresh={() => {
+                    void restart()
+                    void refreshContentCategories()
+                  }}
+                  categories={contentCategories ?? []}
+                  categoryFilterUnavailable={categoryFilterUnavailable}
+                  checkedCategoryIds={checkedCategoryIds}
+                  onCategoriesChange={handleContentCategoriesChange}
+                />
+              ) : isMobile ? (
                 <div className="flex items-center gap-2">
-                  {isSmartView && !selectedFeedId && !selectedFolderId && (
-                    /* Smart view indicator for mobile */
-                    <div className="bg-primary/5 flex items-center gap-1.5 rounded-lg px-2 py-0.5">
-                      <Sparkles className="text-primary h-3.5 w-3.5" />
-                      <span className="text-primary text-xs font-medium">{t('smart.title')}</span>
-                    </div>
-                  )}
-                  <FilterDropdownMenu
-                    filterType={filterType}
-                    onFilterChange={handleFilterChange}
-                    isSmartView={isSmartView && !selectedFeedId && !selectedFolderId}
-                  />
+                  <FilterDropdownMenu filterType={filterType} onFilterChange={handleFilterChange} />
                   <MarkAllReadButton feedId={selectedFeedId} folderId={selectedFolderId} />
                 </div>
               ) : (
-                /* Desktop: Original filter tabs */
-                <>
-                  {isSmartView && !selectedFeedId && !selectedFolderId ? (
-                    /* Smart view header + filters */
-                    <div className="space-y-2">
-                      {/* Smart Header */}
-                      <div className="bg-primary/5 animate-fade-in flex min-w-0 items-center gap-2 rounded-lg px-3 py-1">
-                        <Sparkles className="text-primary h-4 w-4 animate-pulse" />
-                        <span className="text-primary text-sm font-medium">{t('smart.title')}</span>
-                        <span className="text-muted-foreground text-xs">
-                          {t('smart.description')}
-                        </span>
-                      </div>
-                      {/* Filter tabs for Smart view */}
-                      <div className="bg-muted/50 @container flex min-w-0 items-center gap-1 rounded-lg p-1">
-                        <FilterTab
-                          active={filterType === 'unread'}
-                          onClick={() => handleFilterChange('unread')}
-                          icon={<div className="h-2 w-2 rounded-full bg-current" />}
-                          label={t('filters.unread')}
-                        />
-                        <FilterTab
-                          active={filterType === 'all'}
-                          onClick={() => handleFilterChange('all')}
-                          icon={<Inbox className="h-3.5 w-3.5" />}
-                          label={t('filters.all')}
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    /* Regular view filters */
-                    <div className="flex items-center gap-2">
-                      {/* Filter tabs */}
-                      <div className="bg-muted/50 @container flex min-w-0 flex-1 items-center gap-1 rounded-lg p-1">
-                        <FilterTab
-                          active={filterType === 'all'}
-                          onClick={() => handleFilterChange('all')}
-                          icon={<Inbox className="h-3.5 w-3.5" />}
-                          label={t('filters.all')}
-                        />
-                        <FilterTab
-                          active={filterType === 'unread'}
-                          onClick={() => handleFilterChange('unread')}
-                          icon={<div className="h-2 w-2 rounded-full bg-current" />}
-                          label={t('filters.unread')}
-                        />
-                        <FilterTab
-                          active={filterType === 'smart'}
-                          onClick={() => handleFilterChange('smart')}
-                          icon={<Sparkles className="h-3.5 w-3.5" />}
-                          label={t('filters.smart')}
-                        />
-                        <FilterTab
-                          active={filterType === 'read-later'}
-                          onClick={() => handleFilterChange('read-later')}
-                          icon={<Clock className="h-3.5 w-3.5" />}
-                          label={t('filters.readLater')}
-                        />
-                      </div>
+                <div className="flex items-center gap-2">
+                  {/* Filter tabs */}
+                  <div className="bg-muted/50 @container flex min-w-0 flex-1 items-center gap-1 rounded-lg p-1">
+                    <FilterTab
+                      active={filterType === 'all'}
+                      onClick={() => handleFilterChange('all')}
+                      icon={<Inbox className="h-3.5 w-3.5" />}
+                      label={t('filters.all')}
+                    />
+                    <FilterTab
+                      active={filterType === 'unread'}
+                      onClick={() => handleFilterChange('unread')}
+                      icon={<div className="h-2 w-2 rounded-full bg-current" />}
+                      label={t('filters.unread')}
+                    />
+                    <FilterTab
+                      active={filterType === 'smart'}
+                      onClick={() => handleFilterChange('smart')}
+                      icon={<Sparkles className="h-3.5 w-3.5" />}
+                      label={t('filters.smart')}
+                    />
+                    <FilterTab
+                      active={filterType === 'read-later'}
+                      onClick={() => handleFilterChange('read-later')}
+                      icon={<Clock className="h-3.5 w-3.5" />}
+                      label={t('filters.readLater')}
+                    />
+                  </div>
 
-                      {/* Mark all read button */}
-                      <MarkAllReadButton feedId={selectedFeedId} folderId={selectedFolderId} />
-                    </div>
-                  )}
-                </>
+                  {/* Mark all read button */}
+                  <MarkAllReadButton feedId={selectedFeedId} folderId={selectedFolderId} />
+                </div>
               )}
             </div>
-
-            {/* Smart view banner when vectorization is disabled */}
-            {isSmartView && !isVectorizationEnabled && (
-              <div className="border-border bg-muted/30 border-b px-3 py-2">
-                <div className="flex items-start gap-2 text-sm">
-                  <Info className="text-muted-foreground mt-0.5 h-4 w-4 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-foreground font-medium">{t('smart.limitedMode')}</p>
-                    <p className="text-muted-foreground">{t('smart.enableVectorizationHint')}</p>
-                  </div>
-                </div>
-              </div>
-            )}
 
             {/* Entry list */}
             <div ref={entryListRef} className="flex-1 overflow-y-auto">
               <div
                 key={`${selectedFeedId || 'all'}-${selectedFolderId || 'none'}-${filterType}-${viewParam || 'timeline'}`}
-                className={`feed-content-transition ${
+                className={cn(
+                  'feed-content-transition',
+                  isSmartFeed && 'border-border mx-auto min-h-full max-w-2xl sm:border-x',
                   slideDirection === 'right'
                     ? 'animate-slide-from-right'
                     : slideDirection === 'left'
                       ? 'animate-slide-from-left'
                       : ''
-                }`}
+                )}
               >
                 {isLoading && (
-                  <div className="divide-border/40 divide-y px-1 py-0.5">
-                    {Array.from({ length: 5 }).map((_, index) => (
-                      <EntryListItemSkeleton key={index} />
-                    ))}
+                  <div
+                    className={cn(
+                      'divide-y',
+                      isSmartFeed ? 'divide-border' : 'divide-border/40 px-1 py-0.5'
+                    )}
+                  >
+                    {Array.from({ length: 5 }).map((_, index) =>
+                      isSmartFeed ? (
+                        <SmartFeedEntrySkeleton key={index} />
+                      ) : (
+                        <EntryListItemSkeleton key={index} />
+                      )
+                    )}
                   </div>
                 )}
 
@@ -665,7 +853,14 @@ export default function ReaderPage() {
                     <Alert variant="error">
                       <AlertCircle />
                       <AlertTitle>{t('entries.loadError')}</AlertTitle>
-                      <AlertDescription>{(error as Error).message}</AlertDescription>
+                      <AlertDescription>
+                        {smartExpired ? t('smart.expired') : error.message}
+                      </AlertDescription>
+                      {usesSmartSorting && (
+                        <Button variant="outline" size="sm" onClick={() => void restart()}>
+                          {t('smart.refresh')}
+                        </Button>
+                      )}
                     </Alert>
                   </div>
                 )}
@@ -677,32 +872,81 @@ export default function ReaderPage() {
                     </div>
                     <p className="text-muted-foreground">{t('entries.noEntries')}</p>
                     <p className="text-muted-foreground/60 mt-1 text-xs">
-                      {t('empty.tryChangingFilter')}
+                      {t(
+                        isCategoryFiltered
+                          ? 'smart.noMatchingCategories'
+                          : isGlobalSmart
+                            ? 'smart.empty'
+                            : 'empty.tryChangingFilter'
+                      )}
                     </p>
                   </div>
                 )}
 
-                <div className="divide-border/40 divide-y px-1 py-0.5">
-                  {entries.map((entry, index) => (
-                    <EntryListItem
-                      key={entry.id}
-                      entry={entry}
-                      isSelected={selectedEntryId === entry.id}
-                      onClick={() => handleSelectEntry(entry)}
-                      style={{ animationDelay: `${index * 0.03}s` }}
-                      showFeedInfo={!selectedFeedId}
-                      showReadLaterRemaining={
-                        filterType === 'read-later' &&
-                        (user?.settings?.show_read_later_remaining ?? true)
-                      }
-                      showPreferenceScore={usesSmartSorting && showPreferenceScore}
-                      dataEntryId={entry.id}
-                    />
-                  ))}
+                <div
+                  className={cn(
+                    'divide-y',
+                    isSmartFeed ? 'divide-border' : 'divide-border/40 px-1 py-0.5'
+                  )}
+                >
+                  {entries.map((entry, index) =>
+                    isSmartFeed ? (
+                      <SmartFeedEntry
+                        key={entry.id}
+                        entry={entry}
+                        onClick={(event) => {
+                          const container = entryListRef.current
+                          const containerRect = container?.getBoundingClientRect()
+                          const buttonRect = event.currentTarget.getBoundingClientRect()
+                          const hasMeasuredLayout =
+                            !!containerRect && containerRect.height > 0 && buttonRect.height > 0
+                          const entryOffsets: Record<string, number> = {}
+                          if (container && containerRect && hasMeasuredLayout) {
+                            for (const card of container.querySelectorAll<HTMLButtonElement>(
+                              'button[data-entry-id]'
+                            )) {
+                              const id = card.dataset.entryId
+                              if (id) {
+                                entryOffsets[id] =
+                                  card.getBoundingClientRect().top - containerRect.top
+                              }
+                            }
+                          }
+                          feedReturnRef.current = {
+                            openedEntryId: entry.id,
+                            entryId: entry.id,
+                            order: entries.map((item) => item.id),
+                            scrollTop: container?.scrollTop ?? 0,
+                            entryOffsets,
+                            containerHeight: containerRect?.height ?? 0,
+                            hasMeasuredLayout,
+                          }
+                          handleSelectEntry(entry)
+                        }}
+                        score={showPreferenceScore && <EntryPreferenceScore entry={entry} inline />}
+                      />
+                    ) : (
+                      <EntryListItem
+                        key={entry.id}
+                        entry={entry}
+                        isSelected={selectedEntryId === entry.id}
+                        onClick={() => handleSelectEntry(entry)}
+                        style={{ animationDelay: `${index * 0.03}s` }}
+                        showFeedInfo={!selectedFeedId}
+                        showReadLaterRemaining={
+                          filterType === 'read-later' &&
+                          (user?.settings?.show_read_later_remaining ?? true)
+                        }
+                        showPreferenceScore={showPreferenceScore}
+                        smart={isGlobalSmart}
+                        dataEntryId={entry.id}
+                      />
+                    )
+                  )}
                 </div>
 
                 {/* Intersection observer target for infinite scroll */}
-                {hasNextPage && !isFetchingNextPage && entries.length > 0 && (
+                {hasNextPage && !error && !isFetchingNextPage && entries.length > 0 && (
                   <div ref={setLoadMoreElement} className="h-4" />
                 )}
 
@@ -727,7 +971,7 @@ export default function ReaderPage() {
               </div>
             </div>
             {/* Resize handle - desktop only, positioned inside container */}
-            {!isMobile && (
+            {!isMobile && !isSmartFeed && (
               <ResizeHandle
                 onResize={(delta) =>
                   setEntriesWidth((w) => Math.max(280, Math.min(500, w + delta)))
@@ -739,47 +983,56 @@ export default function ReaderPage() {
       )}
 
       {/* Reading pane */}
-      {(showReader || isExitingArticle) && (
+      {showReader && (
         <div
-          key={selectedEntryId || 'exiting'}
+          key={selectedEntryId || exitingEntryRef.current?.id || 'empty'}
           className={`flex min-w-0 flex-1 flex-col ${
-            isMobile
-              ? `absolute inset-0 z-20 ${isExitingArticle ? 'reader-transition-exit' : 'reader-transition'}`
-              : isExitingArticle
-                ? 'reader-transition-exit'
-                : 'reader-transition'
+            isSmartFeed
+              ? 'reader-transition absolute inset-0 z-20'
+              : isMobile
+                ? `absolute inset-0 z-20 ${isExitingArticle ? 'reader-transition-exit' : 'reader-transition'}`
+                : isExitingArticle
+                  ? 'reader-transition-exit'
+                  : 'reader-transition'
           }`}
-          onAnimationEnd={() => {
-            if (isExitingArticle) {
+          onAnimationEnd={(event) => {
+            if (isExitingArticle && event.target === event.currentTarget) {
               setIsExitingArticle(false)
               exitingEntryRef.current = null
             }
           }}
         >
+          {isSmartFeed && !selectedEntry && (
+            <div className="border-border bg-card border-b px-4 py-2">
+              <Button variant="ghost" size="sm" onClick={handleCloseEntry}>
+                <ArrowLeft data-icon="inline-start" />
+                {t('smart.backToFeed')}
+              </Button>
+            </div>
+          )}
           {isLoadingEntry && selectedEntryId ? (
             <ArticleReaderSkeleton />
-          ) : selectedEntry || exitingEntryRef.current ? (
+          ) : selectedEntry || (!isSmartFeed && exitingEntryRef.current) ? (
             <ArticleReader
               entry={(selectedEntry || exitingEntryRef.current)!}
-              onClose={() => {
-                if (isMobile && selectedEntry) {
-                  // Notify Layout to show its header immediately (starts fade-in animation
-                  // concurrently with reader slide-out animation)
-                  window.dispatchEvent(new CustomEvent('hideArticleReader'))
-                  exitingEntryRef.current = selectedEntry
-                  setIsExitingArticle(true)
-                  setIsEnteringEntryList(true)
-                  setSelectedEntryId(null)
-                  selectedEntryOriginalDataRef.current = null
-                } else {
-                  setSelectedEntryId(null)
-                  selectedEntryOriginalDataRef.current = null
-                }
-              }}
+              onClose={handleCloseEntry}
+              backLabel={isSmartFeed ? t('smart.backToFeed') : undefined}
+              showFullscreenButton={isSmartFeed ? false : undefined}
               isFullscreen={isFullscreen}
               onToggleFullscreen={() => setIsFullscreen(!isFullscreen)}
             />
-          ) : !isMobile ? (
+          ) : isSmartFeed ? (
+            <div className="bg-background flex flex-1 items-center justify-center px-4 text-center">
+              <p className="text-muted-foreground">{t('article.noContent')}</p>
+            </div>
+          ) : isMobile ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-4 px-4 text-center">
+              <p className="text-muted-foreground">{t('article.noContent')}</p>
+              <Button variant="ghost" onClick={() => setSelectedEntryId(null)}>
+                {t('actions.close')}
+              </Button>
+            </div>
+          ) : (
             <div className="bg-background flex min-w-0 flex-1 flex-col items-center justify-center">
               <div className="text-center">
                 <div className="bg-muted mb-4 inline-flex h-20 w-20 items-center justify-center rounded-2xl">
@@ -793,7 +1046,7 @@ export default function ReaderPage() {
                 </p>
               </div>
             </div>
-          ) : null}
+          )}
         </div>
       )}
     </div>
@@ -876,6 +1129,54 @@ function formatRemainingTime(readLaterUntil: string | null): string | null {
   return formatDistanceToNow(untilDate, { addSuffix: false })
 }
 
+function EntryPreferenceScore({
+  entry,
+  inline = false,
+}: {
+  entry: EntryWithState
+  inline?: boolean
+}) {
+  const { t } = useTranslation('reader')
+  const score = entry.preference_score
+  if (score == null) return null
+
+  const label = score.toFixed(0)
+  const title = [
+    t('smart.score', { score: label }),
+    entry.recommendation_reason && t(`smart.reasons.${entry.recommendation_reason}`),
+  ]
+    .filter(Boolean)
+    .join(' · ')
+
+  if (inline) {
+    return (
+      <span
+        className="inline-flex shrink-0 items-center gap-1 font-medium tabular-nums"
+        title={title}
+      >
+        <Sparkles className="size-3" aria-hidden="true" />
+        {label}
+      </span>
+    )
+  }
+
+  return (
+    <span
+      className={cn(
+        'flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-medium tabular-nums',
+        score >= 70
+          ? 'bg-green-500/10 text-green-500'
+          : score >= 50
+            ? 'bg-amber-500/10 text-amber-500'
+            : 'bg-muted text-muted-foreground'
+      )}
+      title={title}
+    >
+      {label}
+    </span>
+  )
+}
+
 function EntryListItem({
   entry,
   isSelected,
@@ -884,6 +1185,7 @@ function EntryListItem({
   showFeedInfo = false,
   showReadLaterRemaining = false,
   showPreferenceScore = false,
+  smart = false,
   dataEntryId,
 }: {
   entry: EntryWithState
@@ -893,10 +1195,33 @@ function EntryListItem({
   showFeedInfo?: boolean
   showReadLaterRemaining?: boolean
   showPreferenceScore?: boolean
+  smart?: boolean
   dataEntryId?: string
 }) {
   const remainingTime = showReadLaterRemaining ? formatRemainingTime(entry.read_later_until) : null
   const summary = stripHtmlTags(stripFeedMetadataHtml(entry.summary || ''))
+  const showReadLater = entry.read_later && !showReadLaterRemaining
+  const status = (entry.is_liked != null || showReadLater || remainingTime) && (
+    <>
+      {entry.is_liked === true && <Heart className="size-3.5 fill-current text-red-500" />}
+      {entry.is_liked === false && (
+        <ThumbsDown className="text-muted-foreground size-3.5 fill-current" />
+      )}
+      {showReadLater && <Clock className="text-primary size-3.5" />}
+      {remainingTime && (
+        <span
+          className={`flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-medium ${
+            remainingTime === 'Expired'
+              ? 'bg-destructive/10 text-destructive'
+              : 'bg-primary/10 text-primary'
+          }`}
+        >
+          <Timer className="size-2.5" />
+          {remainingTime}
+        </span>
+      )}
+    </>
+  )
   return (
     <div
       onClick={onClick}
@@ -909,25 +1234,37 @@ function EntryListItem({
       style={style}
     >
       <div
-        className={`rounded-lg px-2.5 py-2 transition-all duration-200 ${
-          isSelected ? 'bg-primary/8 ring-primary/20 ring-1' : 'hover:bg-accent/40'
-        }`}
+        className={cn(
+          'rounded-lg px-2.5 py-2 transition-all duration-200',
+          smart && 'py-2.5',
+          isSelected ? 'bg-primary/8' : 'hover:bg-accent/40',
+          isSelected && !smart && 'ring-primary/20 ring-1'
+        )}
       >
         <div className="flex gap-2.5">
           {/* Unread indicator */}
           <div className="mt-1.5 flex w-2.5 shrink-0 justify-center">
             {!entry.is_read && (
-              <div className="bg-primary shadow-primary/40 h-1.5 w-1.5 rounded-full shadow-[0_0_6px_1px]" />
+              <div
+                className={cn(
+                  'bg-primary size-1.5 rounded-full',
+                  !smart && 'shadow-primary/40 shadow-[0_0_6px_1px]'
+                )}
+              />
             )}
           </div>
 
           <div className="min-w-0 flex-1">
             {/* Feed info for aggregated views */}
-            {showFeedInfo && (entry.feed_title || entry.feed_icon_url) && (
+            {smart ? (
+              <div className="mb-1.5">
+                <SmartEntryByline entry={entry} compact />
+              </div>
+            ) : showFeedInfo && (entry.feed_title || entry.feed_icon_url) ? (
               <div className="mb-1 flex items-center gap-1.5">
-                {entry.feed_icon_url ? (
+                {toSafeImageUrl(entry.feed_icon_url) ? (
                   <img
-                    src={entry.feed_icon_url}
+                    src={toSafeImageUrl(entry.feed_icon_url)}
                     alt=""
                     className="h-3.5 w-3.5 shrink-0 rounded-sm object-cover"
                   />
@@ -938,7 +1275,7 @@ function EntryListItem({
                   {entry.feed_title || 'Unknown feed'}
                 </span>
               </div>
-            )}
+            ) : null}
 
             <h3
               className={`mb-1 line-clamp-2 text-[15px] leading-snug transition-colors duration-200 ${
@@ -953,67 +1290,169 @@ function EntryListItem({
             {/* Fixed height summary area for consistent card size */}
             <div className="mb-1.5 h-10">
               {summary && (
-                <p className="text-muted-foreground/70 line-clamp-2 text-sm leading-relaxed">
+                <p
+                  className={cn(
+                    'line-clamp-2 text-sm',
+                    smart
+                      ? 'text-muted-foreground leading-5 wrap-anywhere'
+                      : 'text-muted-foreground/70 leading-relaxed'
+                  )}
+                >
                   {summary}
                 </p>
               )}
             </div>
 
-            <div className="text-muted-foreground/80 flex items-center gap-2 text-xs">
-              {entry.author && <span className="max-w-[120px] truncate">{entry.author}</span>}
-              {entry.author && entry.published_at && (
-                <span className="text-muted-foreground/40">·</span>
-              )}
-              {entry.published_at && (
-                <span className="tabular-nums">
-                  {format(new Date(entry.published_at), 'MMM d')}
-                </span>
-              )}
+            {smart ? (
+              <SmartEntryMetadata
+                entry={entry}
+                score={showPreferenceScore && <EntryPreferenceScore entry={entry} inline />}
+                status={status}
+              />
+            ) : (
+              <div className="text-muted-foreground/80 flex flex-wrap items-center gap-2 text-xs">
+                {entry.author && <span className="max-w-[120px] truncate">{entry.author}</span>}
+                {entry.author && entry.published_at && (
+                  <span className="text-muted-foreground/40">·</span>
+                )}
+                {entry.published_at && (
+                  <ReadingDate
+                    value={entry.published_at}
+                    absoluteFormat="MMM d"
+                    className="tabular-nums"
+                  />
+                )}
 
-              <div className="ml-auto flex items-center gap-1.5">
-                {/* M3: Preference score badge */}
-                {showPreferenceScore &&
-                  entry.preference_score !== null &&
-                  entry.preference_score !== undefined && (
-                    <span
-                      className={`flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-medium tabular-nums ${
-                        entry.preference_score >= 70
-                          ? 'bg-green-500/10 text-green-500'
-                          : entry.preference_score >= 50
-                            ? 'bg-amber-500/10 text-amber-500'
-                            : 'bg-muted text-muted-foreground'
-                      }`}
-                      title={`Preference score: ${entry.preference_score.toFixed(0)}%`}
-                    >
-                      {entry.preference_score.toFixed(0)}%
-                    </span>
-                  )}
-                {entry.is_liked === true && (
-                  <Heart className="h-3.5 w-3.5 fill-current text-red-500" />
-                )}
-                {entry.is_liked === false && (
-                  <ThumbsDown className="text-muted-foreground h-3.5 w-3.5 fill-current" />
-                )}
-                {entry.read_later && !showReadLaterRemaining && (
-                  <Clock className="text-primary h-3.5 w-3.5" />
-                )}
-                {remainingTime && (
-                  <span
-                    className={`flex items-center gap-0.5 rounded px-1 py-0.5 text-[9px] font-medium ${
-                      remainingTime === 'Expired'
-                        ? 'bg-destructive/10 text-destructive'
-                        : 'bg-primary/10 text-primary'
-                    }`}
-                  >
-                    <Timer className="h-2.5 w-2.5" />
-                    {remainingTime}
-                  </span>
-                )}
+                <div className="ml-auto flex max-w-full min-w-0 items-center gap-1.5">
+                  {/* Recommendation score */}
+                  {showPreferenceScore && <EntryPreferenceScore entry={entry} />}
+                  {status}
+                  <ClassificationBadge result={entry.classification} />
+                </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
       </div>
+    </div>
+  )
+}
+
+function SmartHeader({
+  layout,
+  onLayoutChange,
+  onRefresh,
+  categories,
+  categoryFilterUnavailable,
+  checkedCategoryIds,
+  onCategoriesChange,
+}: {
+  layout: SmartLayout
+  onLayoutChange: (layout: SmartLayout) => void
+  onRefresh: () => void
+  categories: ContentCategoryOption[]
+  categoryFilterUnavailable: boolean
+  checkedCategoryIds: string[]
+  onCategoriesChange: (ids: string[] | null) => void
+}) {
+  const { t } = useTranslation('reader')
+  const categoryHintId = useId()
+  const allChecked = checkedCategoryIds.length === categories.length
+
+  return (
+    <div
+      className={cn(
+        '@container flex min-w-0 items-center gap-2',
+        layout === 'feed'
+          ? 'border-border mx-auto max-w-2xl px-4 py-3 sm:border-x sm:px-6'
+          : 'px-2 py-1'
+      )}
+    >
+      <Sparkles className="text-primary size-4 shrink-0" />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <span className="text-foreground truncate text-sm font-semibold">{t('smart.title')}</span>
+        <span className="text-muted-foreground truncate text-xs">{t('smart.description')}</span>
+      </div>
+      <ToggleGroup
+        aria-label={t('smart.layout')}
+        variant="outline"
+        size="sm"
+        value={[layout]}
+        onValueChange={([value]) => {
+          if (value === 'feed' || value === 'list') onLayoutChange(value)
+        }}
+      >
+        <ToggleGroupItem value="feed" aria-label={t('smart.feedView')} title={t('smart.feedView')}>
+          <LayoutList />
+          <span className="hidden text-xs @[24rem]:inline">{t('smart.feedView')}</span>
+        </ToggleGroupItem>
+        <ToggleGroupItem value="list" aria-label={t('smart.listView')} title={t('smart.listView')}>
+          <List />
+          <span className="hidden text-xs @[24rem]:inline">{t('smart.listView')}</span>
+        </ToggleGroupItem>
+      </ToggleGroup>
+      {(categories.length > 0 || categoryFilterUnavailable) && (
+        <DropdownMenu>
+          <DropdownMenuTrigger
+            render={<Button variant={allChecked ? 'ghost' : 'secondary'} size="icon-sm" />}
+            aria-label={t('smart.contentCategories')}
+            title={t('smart.contentCategories')}
+          >
+            <Filter />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent
+            align="end"
+            aria-label={t('smart.contentCategories')}
+            aria-describedby={categoryFilterUnavailable ? categoryHintId : undefined}
+          >
+            {categoryFilterUnavailable ? (
+              <p
+                id={categoryHintId}
+                className="text-muted-foreground flex w-64 max-w-[calc(100vw-2rem)] items-start gap-2 px-2.5 py-2 text-sm"
+              >
+                <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                {t('smart.enableContentClassification')}
+              </p>
+            ) : (
+              <>
+                <DropdownMenuCheckboxItem
+                  checked={allChecked}
+                  closeOnClick={false}
+                  onCheckedChange={(checked) => onCategoriesChange(checked ? null : [])}
+                >
+                  {t('smart.allCategories')}
+                </DropdownMenuCheckboxItem>
+                <DropdownMenuSeparator />
+                {categories.map(({ id, label }) => (
+                  <DropdownMenuCheckboxItem
+                    key={id}
+                    checked={checkedCategoryIds.includes(id)}
+                    closeOnClick={false}
+                    onCheckedChange={(checked) =>
+                      onCategoriesChange(
+                        checked
+                          ? [...checkedCategoryIds, id]
+                          : checkedCategoryIds.filter((item) => item !== id)
+                      )
+                    }
+                  >
+                    {label}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+      <Button
+        variant="ghost"
+        size="icon-sm"
+        aria-label={t('smart.refresh')}
+        title={t('smart.refresh')}
+        onClick={() => void onRefresh()}
+      >
+        <RefreshCw />
+      </Button>
     </div>
   )
 }
@@ -1051,11 +1490,9 @@ function FilterTab({
 function FilterDropdownMenu({
   filterType,
   onFilterChange,
-  isSmartView,
 }: {
   filterType: FilterType
   onFilterChange: (type: FilterType) => void
-  isSmartView: boolean
 }) {
   const { t } = useTranslation('reader')
 
@@ -1085,11 +1522,6 @@ function FilterDropdownMenu({
     }
   }
 
-  // For Smart View without feed/folder, only show 'unread' and 'all'
-  const availableFilters: FilterType[] = isSmartView
-    ? ['unread', 'all']
-    : ['all', 'unread', 'smart', 'read-later']
-
   return (
     <DropdownMenu>
       <DropdownMenuTrigger className="text-foreground hover:bg-accent flex h-8 items-center gap-2 rounded-lg px-3 text-sm font-medium transition-colors">
@@ -1100,7 +1532,7 @@ function FilterDropdownMenu({
         <ChevronDown className="h-4 w-4 opacity-50" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start">
-        {availableFilters.map((type) => (
+        {FILTER_ORDER.map((type) => (
           <DropdownMenuItem
             key={type}
             onClick={() => onFilterChange(type)}

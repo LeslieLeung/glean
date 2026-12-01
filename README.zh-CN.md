@@ -121,6 +121,10 @@ curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/.env.example
 
 所有配置选项请参见 [.env.example](.env.example)。
 
+文章 AI 检测和自定义内容分类可在管理面板的 **文章分类** 中配置。
+选择 System One 模型服务（Jev、Cloudflare Workers AI 的 Clef、Laya 或自定义 System One 兼容服务），
+填写连接信息并测试连接后启用检测，结果会显示在阅读列表卡片上。
+
 ## Docker 镜像
 
 预构建镜像托管在 GitHub Container Registry：
@@ -182,35 +186,12 @@ IMAGE_TAG=v0.3.0-alpha.1 docker compose up -d
 - PostgreSQL / Redis / arq（任务队列）
 
 **前端：**
-- React 18 / TypeScript / Vite
+- React 19 / TypeScript / Vite
 - Tailwind CSS / Zustand / TanStack Query
 
 ## 开发指南
 
-完整的开发环境配置请参阅 **[DEVELOPMENT.md](./DEVELOPMENT.md)**。
-
-快速开始：
-
-```bash
-# 克隆并配置
-git clone https://github.com/LeslieLeung/glean.git
-cd glean
-npm install
-
-# 启动基础设施
-make up
-
-# 初始化数据库（仅首次需要）
-make db-upgrade
-
-# 启动所有服务
-make dev-all
-
-# 访问：
-# - Web: http://localhost:3000
-# - 管理后台: http://localhost:3001
-# - API 文档: http://localhost:8000/api/docs
-```
+如需从源码运行 Glean，请参阅[本地搭建步骤](DEVELOPMENT.zh-CN.md#本地搭建)。
 
 ## 开发路线图
 
@@ -224,14 +205,35 @@ make dev-all
 | **Phase 6: 扩展功能** | 📋 计划中 | Chrome 扩展、PWA、网页快照               |
 
 
+## 移动阅读器同步
+
+Glean 支持 Fever v3 JSON 和 Google Reader（FreshRSS 路径）同步。已有部署先运行数据库迁移（源码部署可用 `make db-upgrade`），再更新 API 和 worker。
+
+在 Glean 网页的「设置 → API 令牌」为每个客户端创建一个令牌。客户端的用户名填 Glean 账户邮箱，密码填创建后显示的完整 `glean_…` 令牌。无邮箱的 OIDC 账户使用账户 ID，可从登录后的 `GET /api/auth/me` 响应读取。Fever 需要升级后新建的令牌。请用 HTTPS 访问服务，移除客户端时可在 Glean 撤销对应令牌。
+
+| 客户端账户类型 | 服务器地址 |
+| --- | --- |
+| Google Reader / FreshRSS（NetNewsWire 选 FreshRSS） | `https://rss.example.com/api/greader.php` |
+| Fever（例如 Reeder Classic、Read You、FeedMe） | `https://rss.example.com/api/fever/` |
+
+如果客户端会自动为 FreshRSS 地址添加 `/api/greader.php`，填写 Glean 站点地址即可。Fever 也接受 `/api/fever.php`。将示例域名替换为平时访问 Glean 网页的域名。默认 Web 反代已转发上述 `/api/` 路径。
+
+### 同步内容
+
+- 客户端可同步订阅、文件夹、文章，以及已读、未读、收藏状态。客户端收藏对应 Glean 书签，取消收藏会移除对应书签。可在客户端按订阅或文件夹批量标记为已读。
+- 通过 Glean 网页管理订阅增删和文件夹整理。两个协议会在下一次同步时读取更新后的订阅结构。
+- `Smart` 文件夹包含一个同名虚拟订阅。每次同步时，Glean 用当前的 Smart 评分服务从新到旧逐批评估近 7 天内入库且尚未推荐的未读文章，每次最多评估 200 篇，分数达到 70 的文章会加入虚拟订阅。已经同步的推荐会保留在该订阅历史中，原订阅和 Smart 中的同一篇文章共用已读和收藏状态。部分客户端会在「全部文章」同时显示两个条目。
+
 ## 文档
 
-- **[开发指南](./DEVELOPMENT.md)** - 搭建开发环境
+- **[开发指南](DEVELOPMENT.zh-CN.md)** - 搭建开发环境
 - **[部署指南](./DEPLOY.zh-CN.md)** - 生产环境部署详情
+- **[pgvector 迁移指南](MIGRATE_PGVECTOR.zh-CN.md)** - 将现有 Milvus 部署迁移到 pgvector
+- **[订阅管理](docs/manage-feeds.md)** - 管理订阅、查看拉取状态和导入导出 OPML
 
 ## 参与贡献
 
-欢迎贡献！请先阅读 [开发指南](./DEVELOPMENT.md)。
+欢迎贡献！请先阅读[开发指南](DEVELOPMENT.zh-CN.md)。
 
 1. Fork 本仓库
 2. 创建功能分支

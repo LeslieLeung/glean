@@ -1,10 +1,7 @@
 import { useEffect, useRef } from 'react'
-import hljs from 'highlight.js'
 import lightGallery, { type LightGallery } from 'lightgallery'
-
-// Configure highlight.js to ignore unescaped HTML warnings.
-// RSS feed content often contains pre-formatted code blocks with HTML entities.
-hljs.configure({ ignoreUnescapedHTML: true })
+import { highlightArticleCode } from '../lib/articleCode'
+import { escapeHtml, toSafeImageUrl } from '../lib/html'
 
 /**
  * Hook to enhance content rendering with syntax highlighting and image gallery.
@@ -22,25 +19,23 @@ export function useContentRenderer(content?: string) {
   useEffect(() => {
     if (!contentRef.current) return
 
-    // Apply syntax highlighting to all code blocks
-    const codeBlocks = contentRef.current.querySelectorAll('pre code')
-    codeBlocks.forEach((block) => {
-      // Remove the highlighted marker to allow re-highlighting (e.g., in React Strict Mode)
-      delete (block as HTMLElement).dataset.highlighted
-      hljs.highlightElement(block as HTMLElement)
-    })
+    highlightArticleCode(contentRef.current)
 
     // Initialize lightGallery for images
     const images = contentRef.current.querySelectorAll('img')
     if (images.length > 0) {
       // Wrap images in anchors if they aren't already
       images.forEach((img) => {
+        const safeSrc = toSafeImageUrl(img.getAttribute('src') || img.src)
+        if (!safeSrc) return
         if (img.parentElement?.tagName !== 'A') {
           const anchor = document.createElement('a')
-          anchor.href = img.src
-          anchor.setAttribute('data-src', img.src)
+          anchor.className = 'glean-lg-item'
+          anchor.href = safeSrc
+          anchor.rel = 'noopener noreferrer'
+          anchor.setAttribute('data-src', safeSrc)
           if (img.alt) {
-            anchor.setAttribute('data-sub-html', `<h4>${img.alt}</h4>`)
+            anchor.setAttribute('data-sub-html', `<h4>${escapeHtml(img.alt)}</h4>`)
           }
           img.parentNode?.insertBefore(anchor, img)
           anchor.appendChild(img)
@@ -49,7 +44,8 @@ export function useContentRenderer(content?: string) {
 
       // Initialize lightGallery
       galleryRef.current = lightGallery(contentRef.current, {
-        selector: 'a[data-src]',
+        selector: 'a.glean-lg-item',
+        getCaptionFromTitleOrAlt: false,
         speed: 500,
         download: true,
         counter: true,

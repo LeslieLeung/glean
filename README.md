@@ -121,6 +121,11 @@ curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/.env.example
 
 For all configuration options, see [.env.example](.env.example).
 
+Configure article AI detection and custom content categories under **Article Classification**
+in the admin panel. Choose a System One model provider (Jev, Clef on Cloudflare Workers AI,
+Laya, or a custom System One-compatible server), configure its credentials, test the connection,
+and enable detection. Results appear on reader list cards.
+
 ## Docker Images
 
 Pre-built images are available on GitHub Container Registry:
@@ -182,58 +187,12 @@ to migrate with one script, including backup, restore, resumable execution, and 
 - PostgreSQL / Redis / arq (task queue)
 
 **Frontend:**
-- React 18 / TypeScript / Vite
+- React 19 / TypeScript / Vite
 - Tailwind CSS / Zustand / TanStack Query
 
 ## Development
 
-See **[DEVELOPMENT.md](./DEVELOPMENT.md)** for complete development setup instructions.
-
-Quick start:
-
-```bash
-# Clone and setup
-git clone https://github.com/LeslieLeung/glean.git
-cd glean
-npm install
-
-# Start infrastructure
-make up
-
-# Initialize database (first time only)
-make db-upgrade
-
-# Install pre-commit hooks (optional but recommended)
-make pre-commit-install
-
-# Start all services
-make dev-all
-
-# Access:
-# - Web: http://localhost:3000
-# - Admin: http://localhost:3001
-# - API Docs: http://localhost:8000/api/docs
-```
-
-### Pre-commit Hooks
-
-The project uses pre-commit hooks to ensure code quality:
-
-```bash
-# Install hooks (one-time setup)
-make pre-commit-install
-
-# Run hooks manually on all files
-make pre-commit-run
-
-# Uninstall hooks (if needed)
-make pre-commit-uninstall
-```
-
-Hooks automatically run on commit and check:
-- Backend: ruff format, ruff linter, pyright type checking
-- Frontend: ESLint, Prettier formatting
-- General: trailing whitespace, file endings, YAML/JSON/TOML validation
+To run Glean from source, follow the [local setup instructions](DEVELOPMENT.md#local-setup).
 
 ## Roadmap
 
@@ -247,10 +206,22 @@ Hooks automatically run on commit and check:
 | **Phase 6: Extensions**   | 📋 Planned | Chrome extension, PWA, web snapshots                           |
 
 
+## Mobile reader sync
+
+After applying the database migrations, create an API token in **Settings → API Tokens** for each reader. Use your Glean email as the username and the full token as the password. Fever requires a token created after upgrading.
+
+| Account type | Server URL |
+| --- | --- |
+| Google Reader / FreshRSS (including NetNewsWire) | `https://rss.example.com/api/greader.php` |
+| Fever (including Reeder Classic, Read You, and FeedMe) | `https://rss.example.com/api/fever/` |
+
+Readers can sync folders, subscriptions, articles, read status, and stars. Stars map to Glean bookmarks. Manage subscriptions and folders in Glean. The **Smart** folder contains a virtual feed of high-scoring recommendations whose read and starred status are shared with the original articles. See the [Chinese setup guide](./README.zh-CN.md#移动阅读器同步) for details.
+
 ## Documentation
 
 - **[Development Guide](./DEVELOPMENT.md)** - Set up your development environment
 - **[Deployment Guide](./DEPLOY.md)** - Production deployment details
+- **[pgvector Migration Guide](MIGRATE_PGVECTOR.md)** - Move an existing Milvus deployment to pgvector
 
 ## Contributing
 

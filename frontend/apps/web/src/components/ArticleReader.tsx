@@ -1,12 +1,8 @@
-import { useBookmarkStore } from '../stores/bookmarkStore'
-import { useFolderStore } from '../stores/folderStore'
-import { useTagStore } from '../stores/tagStore'
-import { showBookmarkNotice } from '../stores/bookmarkNoticeStore'
-import { useState, useRef, useEffect, useCallback } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { MOBILE_LAYOUT_QUERY, useMediaQuery } from '@/hooks/useMediaQuery'
+import { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { useContentRenderer } from '../hooks/useContentRenderer'
-import { useUpdateEntryState, entryKeys } from '../hooks/useEntries'
-import { bookmarkService } from '@glean/api-client'
+import { useUpdateEntryState } from '../hooks/useEntries'
+import { useCreateEntryAnnotation, useToggleEntryBookmark } from '../hooks/useToggleEntryBookmark'
 import { useTranslation } from '@glean/i18n'
 import type { EntryWithState } from '@glean/types'
 import {
@@ -18,12 +14,18 @@ import {
   Maximize2,
   Minimize2,
   X,
+  ArrowLeft,
   ChevronLeft,
   Menu as MenuIcon,
 } from 'lucide-react'
-import { format } from 'date-fns'
-import { articleHtmlHasContent, processHtmlContent, stripFeedMetadataHtml } from '../lib/html'
+import {
+  articleHtmlHasContent,
+  processHtmlContent,
+  stripFeedMetadataHtml,
+  toSafeExternalUrl,
+} from '../lib/html'
 import { Button, Skeleton } from '@glean/ui'
+import { ReadingDate } from './ReadingDate'
 import { ArticleOutline } from './ArticleOutline'
 import { BookmarkKnowledge } from './BookmarkKnowledge'
 import { PreferenceButtons } from './EntryActions/PreferenceButtons'
@@ -54,6 +56,8 @@ interface ArticleReaderProps {
   bookmarkId?: string
   entry: EntryWithState
   onClose?: () => void
+  /** Label for a back button at the start of the reader header. */
+  backLabel?: string
   isFullscreen?: boolean
   onToggleFullscreen?: () => void
   /**
@@ -69,26 +73,6 @@ interface ArticleReaderProps {
   /** Hide read/unread status actions (for bookmarks page) */
   hideReadStatus?: boolean
   onBookmarkChange?: () => void
-}
-
-/**
- * Hook to detect mobile viewport
- */
-function useIsMobile(breakpoint = 640) {
-  const [isMobile, setIsMobile] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < breakpoint : false
-  )
-
-  useEffect(() => {
-    const handleResize = () => {
-      setIsMobile(window.innerWidth < breakpoint)
-    }
-
-    window.addEventListener('resize', handleResize)
-    return () => window.removeEventListener('resize', handleResize)
-  }, [breakpoint])
-
-  return isMobile
 }
 
 /**
@@ -153,6 +137,7 @@ export function ArticleReader({
   entry,
   bookmarkId,
   onClose,
+  backLabel,
   isFullscreen = false,
   onToggleFullscreen,
   showCloseButton,
@@ -161,23 +146,27 @@ export function ArticleReader({
   onBookmarkChange,
 }: ArticleReaderProps) {
   const { t } = useTranslation('reader')
-  const queryClient = useQueryClient()
 
   const handleOpenMenu = () => {
     // Dispatch custom event to open mobile sidebar in Layout
     window.dispatchEvent(new CustomEvent('openMobileSidebar'))
   }
-  const updateMutation = useUpdateEntryState()
-  const articleHtml = (() => {
-    const source = entry.content || entry.summary
+  const updateMutation = useUpdateEntryState(entry.id)
+  const bookmarkMutation = useToggleEntryBookmark(entry, onBookmarkChange)
+  const annotationMutation = useCreateEntryAnnotation()
+  const archiveBusy = bookmarkMutation.isPending || annotationMutation.isPending
+  const savedBookmarkId = bookmarkId ?? entry.bookmark_id ?? undefined
+  const source = entry.content || entry.summary
+  const articleHtml = useMemo(() => {
     if (!source) return ''
     const stripped = stripFeedMetadataHtml(processHtmlContent(source))
     return articleHtmlHasContent(stripped) ? stripped : ''
-  })()
+  }, [source])
   const contentRef = useContentRenderer(articleHtml || undefined)
-  const [isBookmarking, setIsBookmarking] = useState(false)
+  const articleMarkup = useMemo(() => ({ __html: articleHtml }), [articleHtml])
+  const safeEntryUrl = toSafeExternalUrl(entry.url)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
-  const isMobile = useIsMobile()
+  const isMobile = useMediaQuery(MOBILE_LAYOUT_QUERY)
   const barsVisible = useScrollHide(scrollContainerRef)
 
   // Apply smart defaults based on mobile detection
@@ -210,42 +199,27 @@ export function ArticleReader({
     })
   }
 
-  const [bookmarkError, setBookmarkError] = useState(false)
-  const handleToggleBookmark = async () => {
-    setBookmarkError(false)
-    setIsBookmarking(true)
-    try {
-      if (entry.is_bookmarked && entry.bookmark_id) {
-        // Remove bookmark
-        await bookmarkService.deleteBookmark(entry.bookmark_id)
-        showBookmarkNotice('removed', entry.bookmark_id)
-      } else {
-        // Create bookmark
-        const saved = await bookmarkService.createBookmark({
-          entry_id: entry.id,
-        })
-        showBookmarkNotice(saved.already_exists ? 'duplicate' : 'saved', saved.id)
+  const knowledge = (savedBookmarkId || articleHtml) && (
+    <BookmarkKnowledge
+      key={`${entry.id}:${savedBookmarkId ?? ''}`}
+      bookmarkId={savedBookmarkId}
+      contentRef={contentRef}
+      scrollContainerRef={scrollContainerRef}
+      contentKey={articleHtml}
+      canHighlight={!!articleHtml && (!bookmarkId || !!entry.content)}
+      mobile={isMobile}
+      archivePending={bookmarkMutation.isPending}
+      createForEntry={
+        bookmarkId
+          ? undefined
+          : async (data) => (await annotationMutation.mutateAsync({ entry, data })).annotation
       }
-      onBookmarkChange?.()
-      await Promise.all([
-        useBookmarkStore.getState().fetchBookmarks(),
-        useFolderStore.getState().fetchFolders('bookmark'),
-        useTagStore.getState().fetchTags(),
-      ])
-      // Invalidate queries to refetch with updated is_bookmarked status
-      await queryClient.invalidateQueries({ queryKey: entryKeys.lists() })
-      await queryClient.invalidateQueries({ queryKey: entryKeys.detail(entry.id) })
-    } catch (err) {
-      setBookmarkError(true)
-      console.error('Failed to toggle bookmark:', err)
-    } finally {
-      setIsBookmarking(false)
-    }
-  }
+    />
+  )
 
   return (
     <div className="bg-background relative flex min-w-0 flex-1 flex-col overflow-hidden">
-      {bookmarkError && (
+      {bookmarkMutation.isError && (
         <p role="alert" className="text-destructive p-2">
           {t('bookmarks:library.failed')}
         </p>
@@ -254,7 +228,7 @@ export function ArticleReader({
       {isMobile && (
         <div
           className={`border-border bg-card/95 absolute inset-x-0 top-0 z-10 border-b backdrop-blur-sm transition-transform duration-300 ${
-            barsVisible ? 'translate-y-0' : '-translate-y-full'
+            barsVisible || backLabel ? 'translate-y-0' : '-translate-y-full'
           }`}
         >
           <div className="flex h-14 items-center gap-2 px-4">
@@ -262,10 +236,10 @@ export function ArticleReader({
               <button
                 type="button"
                 onClick={onClose}
-                aria-label={t('article.back')}
+                aria-label={backLabel ?? t('article.back')}
                 className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors"
               >
-                <ChevronLeft className="h-5 w-5" />
+                {backLabel ? <ArrowLeft className="size-5" /> : <ChevronLeft className="size-5" />}
               </button>
             ) : (
               <button
@@ -288,9 +262,22 @@ export function ArticleReader({
       {!isMobile && (
         <div className="border-border bg-card border-b px-6 py-4">
           <div className="mb-3 flex items-start justify-between gap-4">
-            <h1 className="font-display text-foreground text-2xl leading-tight font-bold">
-              {entry.title}
-            </h1>
+            <div className="flex min-w-0 items-start gap-2">
+              {backLabel && onClose && (
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={onClose}
+                  aria-label={backLabel}
+                  title={backLabel}
+                >
+                  <ArrowLeft />
+                </Button>
+              )}
+              <h1 className="font-display text-foreground min-w-0 text-2xl leading-tight font-bold wrap-anywhere">
+                {entry.title}
+              </h1>
+            </div>
             <div className="flex shrink-0 items-center gap-1">
               {shouldShowFullscreenButton && onToggleFullscreen && (
                 <Button
@@ -307,7 +294,7 @@ export function ArticleReader({
                   )}
                 </Button>
               )}
-              {shouldShowCloseButton && onClose && (
+              {shouldShowCloseButton && onClose && !backLabel && (
                 <Button
                   variant="ghost"
                   size="icon"
@@ -325,7 +312,7 @@ export function ArticleReader({
             {entry.author && <span className="font-medium">{entry.author}</span>}
             {entry.author && entry.published_at && <span>·</span>}
             {entry.published_at && (
-              <span>{format(new Date(entry.published_at), 'MMMM d, yyyy')}</span>
+              <ReadingDate value={entry.published_at} absoluteFormat="MMMM d, yyyy" />
             )}
           </div>
 
@@ -334,8 +321,9 @@ export function ArticleReader({
             <Button
               variant="outline"
               size="sm"
+              disabled={!safeEntryUrl}
               render={(props) => (
-                <a {...props} href={entry.url} target="_blank" rel="noopener noreferrer" />
+                <a {...props} href={safeEntryUrl} target="_blank" rel="noopener noreferrer" />
               )}
               className="action-btn action-btn-external text-muted-foreground"
             >
@@ -376,26 +364,18 @@ export function ArticleReader({
             <Button
               variant="ghost"
               size="sm"
-              onClick={handleToggleBookmark}
-              disabled={isBookmarking}
+              onClick={() => bookmarkMutation.mutate()}
+              disabled={archiveBusy}
               className={`action-btn ${bookmarkAnimation} ${entry.is_bookmarked ? 'text-primary' : 'text-muted-foreground'}`}
             >
-              {isBookmarking ? (
+              {archiveBusy ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
                 <Archive className="h-4 w-4" />
               )}
               <span>{entry.is_bookmarked ? t('actions.archived') : t('actions.archive')}</span>
             </Button>
-            {bookmarkId && (
-              <BookmarkKnowledge
-                key={bookmarkId}
-                bookmarkId={bookmarkId}
-                contentRef={contentRef}
-                contentKey={articleHtml}
-                canHighlight={!!entry.content}
-              />
-            )}
+            {knowledge}
           </div>
         </div>
       )}
@@ -405,7 +385,7 @@ export function ArticleReader({
         {/* Scrollable content area - hide scrollbar for cleaner reading */}
         <div
           ref={scrollContainerRef}
-          className={`hide-scrollbar min-w-0 flex-1 overflow-y-auto ${isMobile ? 'pt-14 pb-16' : ''}`}
+          className={`hide-scrollbar min-w-0 flex-1 overflow-y-auto ${isMobile ? 'pt-14 pb-[calc(4rem+env(safe-area-inset-bottom,0px))]' : ''}`}
         >
           <div className="article-reader-copy mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8">
             {/* Mobile: Author and date at top of content */}
@@ -413,9 +393,7 @@ export function ArticleReader({
               <div className="text-muted-foreground mb-4 flex items-center gap-2 text-xs">
                 {entry.author && <span className="font-medium">{entry.author}</span>}
                 {entry.author && entry.published_at && <span>·</span>}
-                {entry.published_at && (
-                  <span>{format(new Date(entry.published_at), 'MMM d, yyyy')}</span>
-                )}
+                {entry.published_at && <ReadingDate value={entry.published_at} />}
               </div>
             )}
 
@@ -423,7 +401,7 @@ export function ArticleReader({
               <article
                 ref={contentRef}
                 className="prose prose-lg font-reading max-w-none"
-                dangerouslySetInnerHTML={{ __html: articleHtml }}
+                dangerouslySetInnerHTML={articleMarkup}
               />
             ) : (
               <div className="flex flex-col items-center justify-center py-16 text-center">
@@ -432,8 +410,9 @@ export function ArticleReader({
                   variant="outline"
                   size="sm"
                   className="mt-4"
+                  disabled={!safeEntryUrl}
                   render={(props) => (
-                    <a {...props} href={entry.url} target="_blank" rel="noopener noreferrer" />
+                    <a {...props} href={safeEntryUrl} target="_blank" rel="noopener noreferrer" />
                   )}
                 >
                   <ExternalLink className="h-4 w-4" />
@@ -462,10 +441,13 @@ export function ArticleReader({
             barsVisible ? 'translate-y-0' : 'translate-y-full'
           }`}
         >
-          <div className="flex h-14 items-center justify-around px-2">
+          <div className="flex min-h-14 items-stretch px-2">
             <button
-              onClick={() => window.open(entry.url, '_blank', 'noopener,noreferrer')}
-              className="action-btn action-btn-mobile action-btn-external text-muted-foreground hover:text-foreground flex flex-col items-center gap-0.5 px-3 py-1.5 transition-colors"
+              onClick={() =>
+                safeEntryUrl && window.open(safeEntryUrl, '_blank', 'noopener,noreferrer')
+              }
+              disabled={!safeEntryUrl}
+              className="action-btn action-btn-mobile action-btn-external text-muted-foreground hover:text-foreground transition-colors disabled:opacity-50"
             >
               <ExternalLink className="h-5 w-5" />
               <span className="text-[10px]">{t('actions.open')}</span>
@@ -474,7 +456,7 @@ export function ArticleReader({
             {!hideReadStatus && (
               <button
                 onClick={handleToggleRead}
-                className={`action-btn action-btn-mobile ${readAnimation} flex flex-col items-center gap-0.5 px-3 py-1.5 transition-colors ${
+                className={`action-btn action-btn-mobile ${readAnimation} transition-colors ${
                   entry.is_read ? 'text-muted-foreground' : 'text-primary'
                 }`}
               >
@@ -491,7 +473,7 @@ export function ArticleReader({
 
                 <button
                   onClick={handleToggleReadLater}
-                  className={`action-btn action-btn-mobile ${readLaterAnimation} flex flex-col items-center gap-0.5 px-3 py-1.5 transition-colors ${
+                  className={`action-btn action-btn-mobile ${readLaterAnimation} transition-colors ${
                     entry.read_later ? 'text-primary' : 'text-muted-foreground'
                   }`}
                 >
@@ -502,13 +484,13 @@ export function ArticleReader({
             )}
 
             <button
-              onClick={handleToggleBookmark}
-              disabled={isBookmarking}
-              className={`action-btn action-btn-mobile ${bookmarkAnimation} flex flex-col items-center gap-0.5 px-3 py-1.5 transition-colors ${
+              onClick={() => bookmarkMutation.mutate()}
+              disabled={archiveBusy}
+              className={`action-btn action-btn-mobile ${bookmarkAnimation} transition-colors ${
                 entry.is_bookmarked ? 'text-primary' : 'text-muted-foreground'
               } disabled:opacity-50`}
             >
-              {isBookmarking ? (
+              {archiveBusy ? (
                 <Loader2 className="h-5 w-5 animate-spin" />
               ) : (
                 <Archive className="h-5 w-5" />
@@ -517,16 +499,7 @@ export function ArticleReader({
                 {entry.is_bookmarked ? t('actions.archived') : t('actions.archive')}
               </span>
             </button>
-            {bookmarkId && (
-              <BookmarkKnowledge
-                key={bookmarkId}
-                bookmarkId={bookmarkId}
-                contentRef={contentRef}
-                contentKey={articleHtml}
-                canHighlight={!!entry.content}
-                mobile
-              />
-            )}
+            {knowledge}
           </div>
         </div>
       )}

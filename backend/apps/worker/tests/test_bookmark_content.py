@@ -10,7 +10,7 @@ from glean_database.models import Bookmark, User
 from glean_worker.tasks import bookmark_metadata
 
 
-@pytest.mark.parametrize("result", ["success", "network", "non_html"])
+@pytest.mark.parametrize("result", ["success", "network", "non_html", "rss_snapshot"])
 async def test_fetch_status_and_edits_in_flight(db_session, monkeypatch, result):
     user = User()
     db_session.add(user)
@@ -32,8 +32,11 @@ async def test_fetch_status_and_edits_in_flight(db_session, monkeypatch, result)
         bookmark.title_edited = True
         bookmark.excerpt = ""
         bookmark.excerpt_edited = True
+        if result == "rss_snapshot":
+            bookmark.content = "<p>RSS summary</p>"
+            bookmark.snapshot_status = "done"
         await db_session.commit()
-        if result == "network":
+        if result in {"network", "rss_snapshot"}:
             raise httpx.ConnectError("offline")
         return httpx.Response(
             200,
@@ -43,8 +46,12 @@ async def test_fetch_status_and_edits_in_flight(db_session, monkeypatch, result)
         )
 
     @asynccontextmanager
+    async def stream(_method, url):
+        yield await get(url)
+
+    @asynccontextmanager
     async def http_client(**kwargs):
-        yield type("Client", (), {"get": staticmethod(get)})()
+        yield type("Client", (), {"get": staticmethod(get), "stream": staticmethod(stream)})()
 
     monkeypatch.setattr(bookmark_metadata, "get_session_context", session_context)
     monkeypatch.setattr(bookmark_metadata, "safe_async_client", http_client)
@@ -55,5 +62,8 @@ async def test_fetch_status_and_edits_in_flight(db_session, monkeypatch, result)
     await db_session.refresh(bookmark)
     assert bookmark.title == "My edited title"
     assert bookmark.excerpt == ""
-    assert bookmark.snapshot_status == ("done" if result == "success" else "failed")
-    assert bookmark.content == ("<p>Saved body</p>" if result == "success" else None)
+    assert bookmark.snapshot_status == (
+        "done" if result in {"success", "rss_snapshot"} else "failed"
+    )
+    expected_content = {"success": "<p>Saved body</p>", "rss_snapshot": "<p>RSS summary</p>"}
+    assert bookmark.content == expected_content.get(result)
