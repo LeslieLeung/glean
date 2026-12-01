@@ -73,7 +73,24 @@
       "save": "保存",
       "saving": "保存中...",
       "description": "自定义此订阅在阅读器中的展示方式。",
-      "urlReadOnly": "订阅地址不可修改；如需更换，请取消订阅后重新添加。"
+      "urlReadOnly": "订阅地址不可修改；如需更换，请取消订阅后重新添加。",
+      "articleFetch": {
+        "title": "文章抓取规则",
+        "description": "规则对新文章生效。默认仅当 RSS 提供摘要时，Glean 才会打开原文页面。",
+        "forceFulltext": "强制全文抓取",
+        "selector": "正文 CSS 选择器",
+        "headless": "使用无头浏览器渲染",
+        "headlessHelp": "需要部署浏览器侧车。渲染失败时会回退到普通 HTTP 抓取。",
+        "origin": "请求来源",
+        "originHelp": "Cookie 和自定义请求头仅发送到此来源。修改来源时，留空的凭据会被清除。",
+        "originRequired": "添加 Cookie 或自定义请求头前，请填写请求来源。",
+        "headers": "自定义请求头",
+        "headersHelp": "每行填写一个请求头，格式为「名称: 值」。",
+        "keepSaved": "留空以保留已保存的值",
+        "clearCookie": "移除已保存的 Cookie",
+        "clearHeaders": "移除已保存的请求头",
+        "invalidHeaders": "每行请填写一个请求头的名称和值，名称不能重复。"
+      }
     },
     "unsubscribe": {
       "title": "取消订阅？",

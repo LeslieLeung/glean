@@ -16,6 +16,7 @@ from sqlalchemy.sql import ColumnElement, Select
 from glean_core.published_at import effective_published_at
 from glean_core.schemas.bookmark import BookmarkCreate
 from glean_core.services import BookmarkService, EntryService
+from glean_core.services.article_content import article_content_for
 from glean_core.services.entry_dedup import linkless_entry_id, url_user_entry_id
 from glean_core.services.entry_ranker import EmbeddingReader
 from glean_database.models import (
@@ -95,6 +96,7 @@ class ReaderItem:
     title: str
     is_read: bool
     is_saved: bool
+    content: str | None
 
     @property
     def published_at(self) -> datetime:
@@ -106,7 +108,7 @@ class ReaderItem:
 
     @property
     def html(self) -> str:
-        return sanitize_html(self.entry.content or self.entry.summary) or ""
+        return sanitize_html(self.content or self.entry.summary) or ""
 
 
 @dataclass(frozen=True)
@@ -294,6 +296,7 @@ class ReaderSync:
                 func.coalesce(Subscription.custom_title, Feed.title, Feed.url),
                 UserEntry.is_read.is_(True).label("is_read"),
                 self._bookmarks.exists().label("is_saved"),
+                article_content_for(self.user_id),
             )
             .select_from(items)
             .join(Entry, Entry.id == items.c.entry_id)

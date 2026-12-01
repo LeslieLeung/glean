@@ -1,7 +1,12 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { feedService } from '@glean/api-client'
-import type { Subscription, ValidateFeedResponse } from '@glean/types'
+import type {
+  ArticleFetchOptions,
+  ArticleFetchRuleUpdate,
+  Subscription,
+  ValidateFeedResponse,
+} from '@glean/types'
 import { useTranslation } from '@glean/i18n'
 import {
   Alert,
@@ -19,6 +24,7 @@ import {
   FieldDescription,
   Fieldset,
   Input,
+  Textarea,
   Select,
   SelectTrigger,
   SelectValue,
@@ -55,6 +61,20 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
   const [url, setUrl] = useState('')
   const [customTitle, setCustomTitle] = useState(subscription?.custom_title || '')
   const [folderId, setFolderId] = useState(subscription?.folder_id ?? defaultFolderId)
+  const queryClient = useQueryClient()
+  const rulesKey = ['article-fetch-rules', subscription?.id] as const
+  const savedRules = useQuery({
+    queryKey: rulesKey,
+    queryFn: () => feedService.getArticleFetchRules(subscription!.id),
+    enabled: !!subscription,
+  })
+  const [draftRules, setDraftRules] = useState<ArticleFetchOptions>()
+  const [headerText, setHeaderText] = useState('')
+  const [cookie, setCookie] = useState('')
+  const [clearHeaders, setClearHeaders] = useState(false)
+  const [clearCookie, setClearCookie] = useState(false)
+  const [rulesError, setRulesError] = useState<string>()
+  const ruleOptions = draftRules ?? savedRules.data
   const [preview, setPreview] = useState<ValidateFeedResponse | null>(null)
   const discover = useDiscoverFeed()
   const update = useUpdateSubscription()
@@ -71,16 +91,74 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
     void fetchFolders('feed')
   }, [fetchFolders])
 
+  const changeRules = (changes: Partial<ArticleFetchOptions>) => {
+    if (!ruleOptions) return
+    const { force_fulltext, css_selector, headless, request_origin } = ruleOptions
+    setDraftRules({ force_fulltext, css_selector, headless, request_origin, ...changes })
+    setRulesError(undefined)
+  }
+
+  const buildRules = (): ArticleFetchRuleUpdate | undefined => {
+    if (
+      !ruleOptions ||
+      !(draftRules || headerText.trim() || cookie.trim() || clearHeaders || clearCookie)
+    ) {
+      return undefined
+    }
+    const rules: ArticleFetchRuleUpdate = {
+      force_fulltext: ruleOptions.force_fulltext,
+      css_selector: ruleOptions.css_selector?.trim() || null,
+      headless: ruleOptions.headless,
+      request_origin: ruleOptions.request_origin?.trim() || null,
+    }
+    if (clearHeaders) {
+      rules.headers = null
+    } else if (headerText.trim()) {
+      const headers: [string, string][] = []
+      const names = new Set<string>()
+      for (const line of headerText.split('\n').filter((value) => value.trim())) {
+        const colon = line.indexOf(':')
+        const name = line.slice(0, colon).trim()
+        const value = line.slice(colon + 1).trim()
+        if (colon < 1 || !name || !value || names.has(name.toLowerCase())) {
+          throw new Error(t('dialogs.editFeed.articleFetch.invalidHeaders'))
+        }
+        names.add(name.toLowerCase())
+        headers.push([name, value])
+      }
+      rules.headers = Object.fromEntries(headers)
+    }
+    if (clearCookie) rules.cookie = null
+    else if (cookie.trim()) rules.cookie = cookie.trim()
+
+    if (!rules.request_origin && (rules.headers || rules.cookie)) {
+      throw new Error(t('dialogs.editFeed.articleFetch.originRequired'))
+    }
+    return rules
+  }
+
   const submit = async (event: React.FormEvent) => {
     event.preventDefault()
     if (pending || submitLock.current) return
     submitLock.current = true
     try {
       if (subscription) {
+        let rules: ArticleFetchRuleUpdate | undefined
+        try {
+          rules = buildRules()
+        } catch (error) {
+          setRulesError(error instanceof Error ? error.message : String(error))
+          return
+        }
         await update.mutateAsync({
           subscriptionId: subscription.id,
-          data: { custom_title: customTitle.trim() || null, folder_id: folderId },
+          data: {
+            custom_title: customTitle.trim() || null,
+            folder_id: folderId,
+            ...(rules && { article_fetch_rules: rules }),
+          },
         })
+        if (rules) void queryClient.invalidateQueries({ queryKey: rulesKey })
         onClose()
       } else if (!preview) {
         const result = await validation.mutateAsync(url.trim())
@@ -198,6 +276,165 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
                   </SelectPopup>
                 </Select>
               </Field>
+              {subscription && (
+                <details className="rounded-lg border px-3 py-2">
+                  <summary className="cursor-pointer text-sm font-medium">
+                    {t('dialogs.editFeed.articleFetch.title')}
+                  </summary>
+                  <div className="mt-3 grid gap-3">
+                    {savedRules.isPending && (
+                      <Loader2
+                        role="status"
+                        aria-label={t('states.loading')}
+                        className="size-4 animate-spin"
+                      />
+                    )}
+                    {savedRules.isError && (
+                      <Alert variant="error">
+                        <AlertCircle />
+                        <AlertDescription>{apiErrorMessage(savedRules.error)}</AlertDescription>
+                      </Alert>
+                    )}
+                    {rulesError && (
+                      <Alert variant="error">
+                        <AlertCircle />
+                        <AlertDescription>{rulesError}</AlertDescription>
+                      </Alert>
+                    )}
+                    {ruleOptions && (
+                      <>
+                        <p className="text-muted-foreground text-sm">
+                          {t('dialogs.editFeed.articleFetch.description')}
+                        </p>
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={ruleOptions.force_fulltext}
+                            disabled={pending}
+                            onChange={(event) =>
+                              changeRules({ force_fulltext: event.target.checked })
+                            }
+                          />
+                          {t('dialogs.editFeed.articleFetch.forceFulltext')}
+                        </label>
+                        <Field>
+                          <FieldLabel htmlFor={`${id}-selector`}>
+                            {t('dialogs.editFeed.articleFetch.selector')}
+                          </FieldLabel>
+                          <Input
+                            id={`${id}-selector`}
+                            maxLength={512}
+                            value={ruleOptions.css_selector ?? ''}
+                            disabled={pending}
+                            placeholder="article .post-content"
+                            onChange={(event) => changeRules({ css_selector: event.target.value })}
+                          />
+                        </Field>
+                        <label className="flex items-center gap-2 text-sm">
+                          <input
+                            type="checkbox"
+                            checked={ruleOptions.headless}
+                            disabled={pending}
+                            onChange={(event) => changeRules({ headless: event.target.checked })}
+                          />
+                          {t('dialogs.editFeed.articleFetch.headless')}
+                        </label>
+                        {ruleOptions.headless && (
+                          <p className="text-muted-foreground text-sm">
+                            {t('dialogs.editFeed.articleFetch.headlessHelp')}
+                          </p>
+                        )}
+                        <Field>
+                          <FieldLabel htmlFor={`${id}-origin`}>
+                            {t('dialogs.editFeed.articleFetch.origin')}
+                          </FieldLabel>
+                          <Input
+                            id={`${id}-origin`}
+                            type="url"
+                            maxLength={2048}
+                            value={ruleOptions.request_origin ?? ''}
+                            disabled={pending}
+                            placeholder="https://example.com"
+                            onChange={(event) =>
+                              changeRules({ request_origin: event.target.value })
+                            }
+                          />
+                          <FieldDescription>
+                            {t('dialogs.editFeed.articleFetch.originHelp')}
+                          </FieldDescription>
+                        </Field>
+                        <Field>
+                          <FieldLabel htmlFor={`${id}-cookie`}>Cookie</FieldLabel>
+                          <Input
+                            id={`${id}-cookie`}
+                            type="password"
+                            autoComplete="off"
+                            maxLength={8192}
+                            disabled={pending || clearCookie}
+                            value={cookie}
+                            onChange={(event) => {
+                              setCookie(event.target.value)
+                              setRulesError(undefined)
+                            }}
+                            placeholder={
+                              savedRules.data?.has_cookie
+                                ? t('dialogs.editFeed.articleFetch.keepSaved')
+                                : 'session=…'
+                            }
+                          />
+                          {savedRules.data?.has_cookie && (
+                            <label className="flex items-center gap-2 text-sm">
+                              <input
+                                type="checkbox"
+                                checked={clearCookie}
+                                disabled={pending}
+                                onChange={(event) => setClearCookie(event.target.checked)}
+                              />
+                              {t('dialogs.editFeed.articleFetch.clearCookie')}
+                            </label>
+                          )}
+                        </Field>
+                        <Field>
+                          <FieldLabel htmlFor={`${id}-headers`}>
+                            {t('dialogs.editFeed.articleFetch.headers')}
+                          </FieldLabel>
+                          <Textarea
+                            id={`${id}-headers`}
+                            rows={2}
+                            autoComplete="off"
+                            spellCheck={false}
+                            disabled={pending || clearHeaders}
+                            value={headerText}
+                            onChange={(event) => {
+                              setHeaderText(event.target.value)
+                              setRulesError(undefined)
+                            }}
+                            placeholder={
+                              savedRules.data?.has_headers
+                                ? t('dialogs.editFeed.articleFetch.keepSaved')
+                                : 'User-Agent: …'
+                            }
+                          />
+                          <FieldDescription>
+                            {t('dialogs.editFeed.articleFetch.headersHelp')}
+                          </FieldDescription>
+                          {savedRules.data?.has_headers && (
+                            <label className="flex items-center gap-2 text-sm">
+                              <input
+                                type="checkbox"
+                                checked={clearHeaders}
+                                disabled={pending}
+                                onChange={(event) => setClearHeaders(event.target.checked)}
+                              />
+                              {t('dialogs.editFeed.articleFetch.clearHeaders')}
+                            </label>
+                          )}
+                        </Field>
+                      </>
+                    )}
+                  </div>
+                </details>
+              )}
             </Fieldset>
           </DialogPanel>
           <DialogFooter>

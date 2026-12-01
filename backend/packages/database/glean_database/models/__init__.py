@@ -16,6 +16,7 @@ from .folder import Folder, FolderType
 from .junction import BookmarkFolder, BookmarkTag, UserEntryTag
 from .reader_recommendation import ReaderRecommendation, ReaderSmartScan
 from .subscription import Subscription
+from .subscription_entry_content import SubscriptionEntryContent
 from .tag import Tag
 from .user import User
 from .user_auth_provider import UserAuthProvider
@@ -35,6 +36,7 @@ __all__ = [
     "Entry",
     "EntryEmbedding",
     "Subscription",
+    "SubscriptionEntryContent",
     "UserEntry",
     "AdminUser",
     "AdminRole",

@@ -523,3 +523,77 @@ class TestFeedManagement:
         assert test_feed.status == "active"
         assert test_feed.last_success_at == test_feed.last_fetched_at
         assert test_feed.next_fetch_at > test_feed.last_fetched_at
+
+
+async def test_article_fetch_rules_write_only_and_scoped_to_subscriber(
+    client, auth_headers, test_subscription, db_session
+):
+    from glean_database.models import Subscription, User
+
+    other_user = User(name="Other subscriber")
+    db_session.add(other_user)
+    await db_session.flush()
+    other = Subscription(user_id=other_user.id, feed_id=test_subscription.feed_id)
+    db_session.add(other)
+    await db_session.commit()
+    path = f"/api/feeds/{test_subscription.id}"
+    rules_path = f"{path}/article-fetch-rules"
+
+    rules = {
+        "force_fulltext": True,
+        "css_selector": ".article",
+        "headless": True,
+        "request_origin": "https://example.com",
+        "headers": {"Authorization": "Bearer article-secret"},
+        "cookie": "sid=article-secret",
+    }
+    response = await client.patch(path, headers=auth_headers, json={"article_fetch_rules": rules})
+    assert response.status_code == 200
+    assert "article-secret" not in response.text
+    response = await client.get(rules_path, headers=auth_headers)
+    assert response.json() == {
+        "force_fulltext": True,
+        "css_selector": ".article",
+        "headless": True,
+        "request_origin": "https://example.com/",
+        "has_headers": True,
+        "has_cookie": True,
+    }
+
+    other_path = f"/api/feeds/{other.id}"
+    assert (
+        await client.get(f"{other_path}/article-fetch-rules", headers=auth_headers)
+    ).status_code == 404
+    assert (
+        await client.patch(other_path, headers=auth_headers, json={"article_fetch_rules": rules})
+    ).status_code == 404
+
+    invalid = {**rules, "headers": {"Host": "malicious.example"}}
+    response = await client.patch(path, headers=auth_headers, json={"article_fetch_rules": invalid})
+    assert response.status_code == 422
+    assert "article-secret" not in response.text
+
+    response = await client.patch(
+        path,
+        headers=auth_headers,
+        json={
+            "article_fetch_rules": {"force_fulltext": True, "request_origin": "https://example.com"}
+        },
+    )
+    assert response.status_code == 200
+    response = await client.get(rules_path, headers=auth_headers)
+    assert response.json()["has_cookie"] and response.json()["has_headers"]
+
+    response = await client.patch(
+        path,
+        headers=auth_headers,
+        json={
+            "article_fetch_rules": {
+                "force_fulltext": True,
+                "request_origin": "https://other.example",
+            }
+        },
+    )
+    assert response.status_code == 200
+    response = await client.get(rules_path, headers=auth_headers)
+    assert not response.json()["has_cookie"] and not response.json()["has_headers"]

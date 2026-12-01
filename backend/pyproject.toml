@@ -75,7 +75,7 @@ reportUnknownMemberType = "warning"
 reportUnknownVariableType = "warning"
 reportUnknownArgumentType = "warning"
 # Exclude test files, migrations, and virtual environment from strict checks
-exclude = ["**/tests/**", "**/migrations/**", ".venv", "**/__pycache__"]
+exclude = ["**/tests/**", "**/migrations/**", ".venv", "**/__pycache__", "article_renderer"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

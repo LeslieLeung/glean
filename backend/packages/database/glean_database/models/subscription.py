@@ -4,7 +4,9 @@ Subscription model definition.
 This module defines the Subscription model for user-feed associations.
 """
 
-from sqlalchemy import ForeignKey, String, UniqueConstraint
+from typing import Any
+
+from sqlalchemy import JSON, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, generate_uuid
@@ -45,6 +47,8 @@ class Subscription(Base, TimestampMixin):
 
     # Customization
     custom_title: Mapped[str | None] = mapped_column(String(500))
+
+    article_fetch_rules: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
     # Folder organization (M2)
     folder_id: Mapped[str | None] = mapped_column(

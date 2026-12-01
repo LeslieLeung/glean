@@ -1,4 +1,5 @@
 import type {
+  ArticleFetchRules,
   Subscription,
   FeedRefreshResponse,
   ValidateFeedResponse,
@@ -72,6 +73,10 @@ export class FeedService {
    */
   async getSubscription(subscriptionId: string): Promise<Subscription> {
     return this.client.get<Subscription>(`/feeds/${subscriptionId}`)
+  }
+
+  async getArticleFetchRules(subscriptionId: string): Promise<ArticleFetchRules> {
+    return this.client.get<ArticleFetchRules>(`/feeds/${subscriptionId}/article-fetch-rules`)
   }
 
   async validateFeed(url: string): Promise<ValidateFeedResponse> {

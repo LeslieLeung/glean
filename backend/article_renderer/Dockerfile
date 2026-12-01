@@ -1,0 +1,16 @@
+FROM python:3.12-slim-bookworm
+
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+WORKDIR /app
+
+RUN pip install --no-cache-dir 'playwright==1.64.1' 'fastapi==0.122.0' 'uvicorn==0.38.0' \
+    && playwright install --with-deps --only-shell chromium \
+    && rm -rf /var/lib/apt/lists/* \
+    && useradd --system --create-home renderer
+
+COPY packages/rss/ ./rss/
+RUN pip install --no-cache-dir ./rss
+
+COPY article_renderer/app.py .
+USER renderer
+CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log", "--limit-concurrency", "20"]

@@ -29,6 +29,7 @@ from glean_database.models import (
     UserEntry,
 )
 
+from .article_content import article_content_for
 from .entry_dedup import linkless_entry_id, url_user_entry_id
 from .entry_rank_snapshot import SmartSnapshot, smart_scope
 from .entry_ranker import (
@@ -203,6 +204,7 @@ class EntryService:
                 bookmark_id_subq.label("bookmark_id"),
                 Feed.title.label("feed_title"),
                 Feed.icon_url.label("feed_icon_url"),
+                article_content_for(user_id),
             )
             .join_from(Entry, Feed, Entry.feed_id == Feed.id)
             .outerjoin_from(
@@ -339,7 +341,7 @@ class EntryService:
             next_cursor = None
 
         items: list[EntryResponse] = []
-        for entry, state, bookmark_id, feed_title, feed_icon_url in rows:
+        for entry, state, bookmark_id, feed_title, feed_icon_url, content in rows:
             score, reason = recommendations.get(entry.id, (None, None))
             items.append(
                 EntryResponse(
@@ -348,7 +350,7 @@ class EntryService:
                     url=entry.url,
                     title=entry.title,
                     author=entry.author,
-                    content=entry.content,
+                    content=content,
                     summary=entry.summary,
                     classification=classification_for_display(
                         entry.classification_result, classification_config
@@ -581,6 +583,7 @@ class EntryService:
                 bookmark_id_subq.label("bookmark_id"),
                 Feed.title.label("feed_title"),
                 Feed.icon_url.label("feed_icon_url"),
+                article_content_for(user_id),
             )
             .join(Feed, Entry.feed_id == Feed.id)
             .outerjoin(
@@ -595,7 +598,7 @@ class EntryService:
         if not row:
             raise ValueError("Entry not found")
 
-        entry, user_entry, bookmark_id, feed_title, feed_icon_url = row
+        entry, user_entry, bookmark_id, feed_title, feed_icon_url, content = row
 
         # Verify user is subscribed to this feed
         sub_stmt = select(Subscription).where(
@@ -611,7 +614,7 @@ class EntryService:
             url=str(entry.url),
             title=str(entry.title),
             author=entry.author,
-            content=entry.content,
+            content=content,
             summary=entry.summary,
             classification=classification_for_display(
                 entry.classification_result, classification_config

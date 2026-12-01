@@ -5,14 +5,23 @@ Uses readability-lxml (Mozilla's Readability algorithm) to extract main content 
 """
 
 import asyncio
+from collections.abc import Mapping
+from functools import partial
 from typing import cast
 from urllib.parse import urljoin, urlparse
 
+import httpx
 from bs4 import BeautifulSoup
 from bs4.element import NavigableString, Tag
 from readability import Document
 
-from .safe_http import DEFAULT_MAX_RESPONSE_BYTES, safe_async_client, safe_fetch_bytes
+from .article_request import ARTICLE_USER_AGENT, apply_scoped_headers
+from .safe_http import (
+    DEFAULT_MAX_RESPONSE_BYTES,
+    read_response_bytes,
+    safe_async_client,
+    safe_fetch_bytes,
+)
 from .sanitizer import sanitize_html
 
 # Minimum content length threshold for successful extraction.
@@ -186,29 +195,108 @@ async def extract_fulltext(html: str, url: str | None = None) -> str | None:
         return None
 
 
-async def fetch_and_extract_fulltext(url: str) -> str | None:
-    """
-    Fetch a URL and extract its main content.
+async def _extract_selected_html(html: str, url: str, selector: str) -> str | None:
+    def _select() -> str:
+        node = BeautifulSoup(html, "html.parser").select_one(selector)
+        return str(node) if node else ""
 
-    Args:
-        url: URL to fetch and extract content from.
+    selected = await asyncio.to_thread(_select)
+    if not selected:
+        return None
+    sanitized = await postprocess_html(selected, base_url=url)
 
-    Returns:
-        Extracted HTML content or None if fetch/extraction fails.
-    """
-    async with safe_async_client(
-        timeout=30.0,
-        headers={"User-Agent": "Mozilla/5.0 (compatible; GleanBot/1.0)"},
-        follow_redirects=True,
-    ) as client:
+    def _has_content() -> bool:
+        node = BeautifulSoup(sanitized, "html.parser")
+        return bool(node.get_text(strip=True) or node.find(["img", "video", "audio"]))
+
+    return sanitized if await asyncio.to_thread(_has_content) else None
+
+
+async def _render_article(
+    renderer_url: str,
+    url: str,
+    selector: str | None,
+    origin: str | None,
+    headers: Mapping[str, str],
+    cookie: str | None,
+) -> tuple[str, str]:
+    # The endpoint is operator configuration. Only the render target comes from RSS.
+    async with (
+        asyncio.timeout(17),
+        httpx.AsyncClient(timeout=16, trust_env=False) as client,
+        client.stream(
+            "POST",
+            f"{renderer_url.rstrip('/')}/render",
+            json={
+                "url": url,
+                "selector": selector,
+                "origin": origin,
+                "headers": dict(headers),
+                "cookie": cookie,
+            },
+        ) as response,
+    ):
+        response.raise_for_status()
+        body = await read_response_bytes(response, max_bytes=DEFAULT_MAX_RESPONSE_BYTES)
+        return body.decode("utf-8"), response.headers["X-Glean-Article-URL"]
+
+
+async def fetch_and_extract_fulltext(
+    url: str,
+    *,
+    selector: str | None = None,
+    request_origin: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    cookie: str | None = None,
+    renderer_url: str | None = None,
+) -> str | None:
+    """Fetch an article and return sanitized content, or None on failure."""
+    custom_headers = headers or {}
+    hooks = (
+        {
+            "request": [
+                partial(
+                    apply_scoped_headers,
+                    origin=request_origin,
+                    headers=custom_headers,
+                    cookie=cookie,
+                )
+            ]
+        }
+        if request_origin
+        else None
+    )
+
+    async def extract(html: str, final_url: str) -> str | None:
+        if selector:
+            return await _extract_selected_html(html, final_url, selector)
+        return await extract_fulltext(html, url=final_url)
+
+    if renderer_url:
         try:
-            body_bytes, response = await safe_fetch_bytes(
-                client,
-                url,
-                max_bytes=DEFAULT_MAX_RESPONSE_BYTES,
-                allowed_content_types=("text/html", "application/xhtml+xml"),
+            html, final_url = await _render_article(
+                renderer_url, url, selector, request_origin, custom_headers, cookie
             )
-            html_text = body_bytes.decode(response.encoding or "utf-8", errors="replace")
-            return await extract_fulltext(html_text, url=str(response.url))
+            if content := await extract(html, final_url):
+                return content
         except Exception:
-            return None
+            # The HTTP path can still recover content when the renderer fails.
+            pass
+
+    try:
+        async with (
+            asyncio.timeout(30),
+            safe_async_client(
+                timeout=30,
+                headers={"User-Agent": ARTICLE_USER_AGENT},
+                event_hooks=hooks,
+                limits=httpx.Limits(max_keepalive_connections=0),
+            ) as client,
+        ):
+            body, response = await safe_fetch_bytes(
+                client, url, allowed_content_types=("text/html", "application/xhtml+xml")
+            )
+            html = body.decode(response.encoding or "utf-8", errors="replace")
+            return await extract(html, str(response.url))
+    except Exception:
+        return None

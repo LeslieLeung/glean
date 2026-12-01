@@ -1,0 +1,28 @@
+# Overlay for either production Compose deployment.
+services:
+  worker:
+    environment:
+      GLEAN_ARTICLE_RENDERER_URL: http://article-renderer:8000
+    networks:
+      - glean-network
+      - article-renderer-control
+
+  article-renderer:
+    build:
+      context: ./backend
+      dockerfile: article_renderer/Dockerfile
+    init: true
+    restart: unless-stopped
+    security_opt:
+      - seccomp=${GLEAN_CHROMIUM_SECCOMP_PROFILE:?Set the path to your Chromium seccomp profile}
+    shm_size: 256m
+    mem_limit: 1g
+    pids_limit: 256
+    networks:
+      - article-renderer-control
+      - article-renderer-egress
+
+networks:
+  article-renderer-control:
+    internal: true
+  article-renderer-egress:

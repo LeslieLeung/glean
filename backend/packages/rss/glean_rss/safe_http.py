@@ -541,13 +541,17 @@ async def safe_fetch_bytes(
     max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
     allowed_content_types: tuple[str, ...] | None = None,
     return_on_304: bool = False,
+    headers: dict[str, str] | None = None,
 ) -> tuple[bytes, httpx.Response]:
     """Stream an HTTP GET response and enforce Content-Type and byte size limits.
 
     Protects against unbounded response buffering and gzip decompression bombs
     by tracking decompressed bytes incrementally via ``response.aiter_bytes()``.
     """
-    async with client.stream("GET", url) as response:
+    stream = (
+        client.stream("GET", url) if headers is None else client.stream("GET", url, headers=headers)
+    )
+    async with stream as response:
         if return_on_304 and response.status_code == 304:
             return b"", response
 
@@ -561,26 +565,31 @@ async def safe_fetch_bytes(
                     request=response.request,
                 )
 
-        content_length_raw = response.headers.get("content-length")
-        if content_length_raw is not None:
-            try:
-                if int(content_length_raw) > max_bytes:
-                    raise ResponseTooLargeError(
-                        f"Response Content-Length exceeds {max_bytes} bytes",
-                        request=response.request,
-                    )
-            except ValueError:
-                pass
+        return await read_response_bytes(response, max_bytes=max_bytes), response
 
-        chunks: list[bytes] = []
-        total_bytes = 0
-        async for chunk in response.aiter_bytes():
-            total_bytes += len(chunk)
-            if total_bytes > max_bytes:
+
+async def read_response_bytes(response: httpx.Response, *, max_bytes: int) -> bytes:
+    """Read a streaming response with a bound on decoded bytes."""
+    content_length_raw = response.headers.get("content-length")
+    if content_length_raw is not None:
+        try:
+            if int(content_length_raw) > max_bytes:
                 raise ResponseTooLargeError(
-                    f"Response body exceeds {max_bytes} bytes limit",
+                    f"Response Content-Length exceeds {max_bytes} bytes",
                     request=response.request,
                 )
-            chunks.append(chunk)
+        except ValueError:
+            pass
 
-        return b"".join(chunks), response
+    chunks: list[bytes] = []
+    total_bytes = 0
+    async for chunk in response.aiter_bytes():
+        total_bytes += len(chunk)
+        if total_bytes > max_bytes:
+            raise ResponseTooLargeError(
+                f"Response body exceeds {max_bytes} bytes limit",
+                request=response.request,
+            )
+        chunks.append(chunk)
+
+    return b"".join(chunks)

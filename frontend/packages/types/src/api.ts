@@ -65,10 +65,28 @@ export interface DiscoverFeedRequest {
   folder_id?: string | null
 }
 
+export interface ArticleFetchOptions {
+  force_fulltext: boolean
+  css_selector: string | null
+  headless: boolean
+  request_origin: string | null
+}
+
+export interface ArticleFetchRules extends ArticleFetchOptions {
+  has_headers: boolean
+  has_cookie: boolean
+}
+
+export interface ArticleFetchRuleUpdate extends ArticleFetchOptions {
+  headers?: Record<string, string> | null
+  cookie?: string | null
+}
+
 /** Update subscription request */
 export interface UpdateSubscriptionRequest {
   custom_title?: string | null
   folder_id?: string | null
+  article_fetch_rules?: ArticleFetchRuleUpdate
 }
 
 /** Update entry state request */

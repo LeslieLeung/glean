@@ -46,6 +46,7 @@ from glean_database.models import (
 from glean_database.search_text import html_text
 from glean_rss import strip_html_tags
 
+from .article_content import article_content_for
 from .bookmark_knowledge_service import BookmarkKnowledgeService
 
 logger = get_logger(__name__)
@@ -382,6 +383,7 @@ class BookmarkService:
         await self.session.execute(select(User.id).where(User.id == user_id).with_for_update())
         entry_id = data.entry_id
         entry = None
+        content = None
         url = data.url
         source_name = None
         if data.entry_id:
@@ -397,11 +399,13 @@ class BookmarkService:
             if not sub_result.scalar_one_or_none():
                 raise ValueError("Not subscribed to this feed")
 
+            content = await self.session.scalar(
+                select(article_content_for(user_id)).where(Entry.id == entry.id)
+            )
             url = entry.url
             source_name = await self.session.scalar(
                 select(Feed.title).where(Feed.id == entry.feed_id)
             )
-        content = entry.content if entry else None
         if use_rss_summary and entry:
             content = content or entry.summary
             if not content:
@@ -442,9 +446,7 @@ class BookmarkService:
             excerpt=data.excerpt
             if data.excerpt is not None
             else (
-                strip_html_tags(entry.summary or entry.content or "", max_length=200)
-                if entry
-                else None
+                strip_html_tags(entry.summary or content or "", max_length=200) if entry else None
             ),
             content=content,
             source_type="rss" if entry else "external",
