@@ -10,9 +10,10 @@ import {
 } from '../hooks/useSubscriptions'
 import { AddFeedDialog, EditFeedDialog } from '../components/dialogs/AddFeedDialog'
 import { OPMLImportResultDialog } from '../components/dialogs/OPMLImportResultDialog'
+import { FeedIcon } from '../components/FeedIcon'
 import { useFolderStore } from '../stores/folderStore'
 import { useTranslation } from '@glean/i18n'
-import { toSafeExternalUrl, toSafeImageUrl } from '../lib/html'
+import { toSafeExternalUrl } from '../lib/html'
 import type { Subscription, OPMLImportResponse, FolderTreeNode } from '@glean/types'
 import {
   Button,
@@ -627,17 +628,11 @@ function SubscriptionRow({
 
       {/* Feed Info */}
       <div className="flex flex-1 items-center gap-3 overflow-hidden">
-        {toSafeImageUrl(subscription.feed.icon_url) ? (
-          <img
-            src={toSafeImageUrl(subscription.feed.icon_url)}
-            alt=""
-            className="bg-muted h-8 w-8 shrink-0 rounded object-cover"
-          />
-        ) : (
-          <div className="bg-muted flex h-8 w-8 shrink-0 items-center justify-center rounded">
-            <Rss className="text-muted-foreground h-4 w-4" />
-          </div>
-        )}
+        <FeedIcon
+          src={subscription.feed.icon_url}
+          className="bg-muted size-8 rounded"
+          fallbackClassName="size-4"
+        />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <span className="text-foreground truncate font-medium">{title}</span>

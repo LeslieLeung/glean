@@ -10,6 +10,7 @@ import {
 } from '../hooks/useEntries'
 import { ArticleReader, ArticleReaderSkeleton } from '../components/ArticleReader'
 import { ReadingDate } from '../components/ReadingDate'
+import { FeedIcon } from '../components/FeedIcon'
 import { ClassificationBadge } from '../components/ClassificationBadge'
 import { SmartEntryByline, SmartEntryMetadata } from '../components/SmartEntryDetails'
 import { SmartFeedEntry, SmartFeedEntrySkeleton } from '../components/SmartFeedEntry'
@@ -37,7 +38,7 @@ import {
   Info,
 } from 'lucide-react'
 import { formatDistanceToNow, isPast } from 'date-fns'
-import { stripFeedMetadataHtml, stripHtmlTags, toSafeImageUrl } from '../lib/html'
+import { stripFeedMetadataHtml, stripHtmlTags } from '../lib/html'
 import { findSurvivingReturnAnchor, indexBeforeSurvivingNeighbor } from '../utils/entryListOrder'
 import {
   buttonVariants,
@@ -1198,6 +1199,7 @@ function EntryListItem({
   smart?: boolean
   dataEntryId?: string
 }) {
+  const { t } = useTranslation('reader')
   const remainingTime = showReadLaterRemaining ? formatRemainingTime(entry.read_later_until) : null
   const summary = stripHtmlTags(stripFeedMetadataHtml(entry.summary || ''))
   const showReadLater = entry.read_later && !showReadLaterRemaining
@@ -1260,19 +1262,11 @@ function EntryListItem({
               <div className="mb-1.5">
                 <SmartEntryByline entry={entry} compact />
               </div>
-            ) : showFeedInfo && (entry.feed_title || entry.feed_icon_url) ? (
+            ) : showFeedInfo ? (
               <div className="mb-1 flex items-center gap-1.5">
-                {toSafeImageUrl(entry.feed_icon_url) ? (
-                  <img
-                    src={toSafeImageUrl(entry.feed_icon_url)}
-                    alt=""
-                    className="h-3.5 w-3.5 shrink-0 rounded-sm object-cover"
-                  />
-                ) : (
-                  <div className="bg-muted h-3.5 w-3.5 shrink-0 rounded-sm" />
-                )}
+                <FeedIcon src={entry.feed_icon_url} className="size-3.5 rounded-sm" />
                 <span className="text-muted-foreground truncate text-xs font-medium">
-                  {entry.feed_title || 'Unknown feed'}
+                  {entry.feed_title || t('smart.unknownFeed')}
                 </span>
               </div>
             ) : null}

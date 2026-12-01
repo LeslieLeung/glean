@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react'
 import type { FolderTreeNode, OPMLImportResponse, Subscription } from '@glean/types'
 import { useTranslation } from '@glean/i18n'
-import { toSafeExternalUrl, toSafeImageUrl } from '../../lib/html'
+import { toSafeExternalUrl } from '../../lib/html'
 import {
   Alert,
   AlertDescription,
@@ -36,7 +36,6 @@ import {
   Pencil,
   Trash2,
   ExternalLink,
-  Rss,
 } from 'lucide-react'
 import {
   useSubscriptions,
@@ -49,6 +48,7 @@ import { AddFeedDialog, EditFeedDialog } from '../dialogs/AddFeedDialog'
 import { OPMLImportResultDialog } from '../dialogs/OPMLImportResultDialog'
 import { FeedRefreshButton } from '../FeedRefreshButton'
 import { FeedHealth } from '../FeedHealth'
+import { FeedIcon } from '../FeedIcon'
 import { flattenFeedFolders } from '../../utils/feedFolders'
 import { apiErrorMessage } from '../../utils/apiError'
 
@@ -117,20 +117,6 @@ function FolderBranch({
         </li>
       ))}
     </ul>
-  )
-}
-
-function FeedIcon({ src }: { src?: string }) {
-  const [failed, setFailed] = useState(false)
-
-  return (
-    <span aria-hidden="true" className="mt-1 size-5 shrink-0">
-      {src && !failed ? (
-        <img src={src} alt="" className="size-full rounded" onError={() => setFailed(true)} />
-      ) : (
-        <Rss className="text-muted-foreground size-full" />
-      )}
-    </span>
   )
 }
 
@@ -389,10 +375,7 @@ export function SubscriptionsTab() {
                     )}
                   >
                     <div className="flex min-w-0 flex-1 gap-3">
-                      <FeedIcon
-                        key={subscription.feed.icon_url}
-                        src={toSafeImageUrl(subscription.feed.icon_url)}
-                      />
+                      <FeedIcon src={subscription.feed.icon_url} className="mt-1 size-5 rounded" />
                       <div className="flex min-w-0 flex-1 flex-col gap-2">
                         <span
                           className="truncate font-medium"
