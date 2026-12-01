@@ -280,9 +280,9 @@ load_config() {
 save_config() {
     local dir tmp
     dir="$(dirname "$CONFIG_FILE")"
-    mkdir -p "$dir"
-    tmp="$(mktemp "$dir/.glean-deploy.conf.XXXXXX")"
-    {
+    mkdir -p "$dir" || return 1
+    tmp="$(mktemp "$dir/.glean-deploy.conf.XXXXXX")" || return 1
+    if ! {
         printf "# Glean Deployment Plan (managed by %s)\n" "$SCRIPT_NAME"
         printf "# Edit via: ./%s config\n" "$SCRIPT_NAME"
         printf "DEPLOY_VECTOR_BACKEND=%s\n" "$DEPLOY_VECTOR_BACKEND"
@@ -295,8 +295,14 @@ save_config() {
         printf "DEPLOY_ENV_FILE=%s\n" "$DEPLOY_ENV_FILE"
         printf "DEPLOY_PROJECT_NAME=%s\n" "$DEPLOY_PROJECT_NAME"
         printf "DEPLOY_EXTRA_COMPOSE_FILES=%s\n" "$DEPLOY_EXTRA_COMPOSE_FILES"
-    } > "$tmp"
-    mv "$tmp" "$CONFIG_FILE"
+    } > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    if ! mv "$tmp" "$CONFIG_FILE"; then
+        rm -f "$tmp"
+        return 1
+    fi
 }
 
 read_env_var() {
@@ -400,13 +406,14 @@ upsert_env_var() {
     local new_val="$3"
     local dir tmp
     dir="$(dirname "$file")"
-    mkdir -p "$dir"
+    mkdir -p "$dir" || return 1
 
     if [ ! -f "$file" ]; then
-        tmp="$(mktemp "$dir/.env.tmp.XXXXXX")"
-        chmod 600 "$tmp"
-        printf "%s=%s\n" "$target_key" "$new_val" > "$tmp"
-        mv "$tmp" "$file"
+        tmp="$(mktemp "$dir/.env.tmp.XXXXXX")" || return 1
+        if ! chmod 600 "$tmp" || ! printf "%s=%s\n" "$target_key" "$new_val" > "$tmp" || ! mv "$tmp" "$file"; then
+            rm -f "$tmp"
+            return 1
+        fi
         return 0
     fi
 
@@ -424,67 +431,78 @@ upsert_env_var() {
                 fi
                 ;;
         esac
-    done < "$file"
+    done < "$file" || return 1
 
-    tmp="$(mktemp "$dir/.env.tmp.XXXXXX")"
-    chmod --reference="$file" "$tmp" 2>/dev/null || chmod 600 "$tmp"
-
-    local replaced="false"
-    while IFS= read -r line || [ -n "$line" ]; do
-        local clean="${line%$'\r'}"
-        if [ "$has_active" = "true" ]; then
-            case "$clean" in
-                ""|\#*)
-                    printf "%s\n" "$clean" >> "$tmp"
-                    ;;
-                *=*)
-                    key="$(trim_whitespace "${clean%%=*}")"
-                    if [ "$key" = "$target_key" ]; then
-                        if [ "$replaced" = "false" ]; then
-                            printf "%s=%s\n" "$target_key" "$new_val" >> "$tmp"
-                            replaced="true"
-                        fi
-                    else
-                        printf "%s\n" "$clean" >> "$tmp"
-                    fi
-                    ;;
-                *)
-                    printf "%s\n" "$clean" >> "$tmp"
-                    ;;
-            esac
-        else
-            local stripped="${clean#\#}"
-            stripped="$(trim_whitespace "$stripped")"
-            if [ "$replaced" = "false" ] && [ "${clean#\#}" != "$clean" ]; then
-                case "$stripped" in
-                    *=*)
-                        key="$(trim_whitespace "${stripped%%=*}")"
-                        if [ "$key" = "$target_key" ]; then
-                            printf "%s=%s\n" "$target_key" "$new_val" >> "$tmp"
-                            replaced="true"
-                            continue
-                        fi
-                        ;;
-                esac
-            fi
-            printf "%s\n" "$clean" >> "$tmp"
-        fi
-    done < "$file"
-
-    if [ "$replaced" = "false" ]; then
-        printf "%s=%s\n" "$target_key" "$new_val" >> "$tmp"
+    tmp="$(mktemp "$dir/.env.tmp.XXXXXX")" || return 1
+    if ! chmod --reference="$file" "$tmp" 2>/dev/null && ! chmod 600 "$tmp"; then
+        rm -f "$tmp"
+        return 1
     fi
 
-    mv "$tmp" "$file"
+    if ! (
+        replaced="false"
+        while IFS= read -r line || [ -n "$line" ]; do
+            clean="${line%$'\r'}"
+            if [ "$has_active" = "true" ]; then
+                case "$clean" in
+                    ""|\#*)
+                        printf "%s\n" "$clean" || exit 1
+                        ;;
+                    *=*)
+                        key="$(trim_whitespace "${clean%%=*}")"
+                        if [ "$key" = "$target_key" ]; then
+                            if [ "$replaced" = "false" ]; then
+                                printf "%s=%s\n" "$target_key" "$new_val" || exit 1
+                                replaced="true"
+                            fi
+                        else
+                            printf "%s\n" "$clean" || exit 1
+                        fi
+                        ;;
+                    *)
+                        printf "%s\n" "$clean" || exit 1
+                        ;;
+                esac
+            else
+                stripped="${clean#\#}"
+                stripped="$(trim_whitespace "$stripped")"
+                if [ "$replaced" = "false" ] && [ "${clean#\#}" != "$clean" ]; then
+                    case "$stripped" in
+                        *=*)
+                            key="$(trim_whitespace "${stripped%%=*}")"
+                            if [ "$key" = "$target_key" ]; then
+                                printf "%s=%s\n" "$target_key" "$new_val" || exit 1
+                                replaced="true"
+                                continue
+                            fi
+                            ;;
+                    esac
+                fi
+                printf "%s\n" "$clean" || exit 1
+            fi
+        done < "$file" || exit 1
+
+        if [ "$replaced" = "false" ]; then
+            printf "%s=%s\n" "$target_key" "$new_val" || exit 1
+        fi
+    ) > "$tmp"; then
+        rm -f "$tmp"
+        return 1
+    fi
+
+    if ! mv "$tmp" "$file"; then
+        rm -f "$tmp"
+        return 1
+    fi
 }
 
 sync_plan_to_env() {
     local env_path
     env_path="$(primary_env_file_path "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
-    upsert_env_var "$env_path" "IMAGE_TAG" "$DEPLOY_IMAGE_TAG"
-    upsert_env_var "$env_path" "VECTOR_BACKEND" "$DEPLOY_VECTOR_BACKEND"
+    upsert_env_var "$env_path" "IMAGE_TAG" "$DEPLOY_IMAGE_TAG" || return $?
+    upsert_env_var "$env_path" "VECTOR_BACKEND" "$DEPLOY_VECTOR_BACKEND" || return $?
     if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
-        upsert_env_var "$env_path" "GLEAN_CHROMIUM_SECCOMP_PROFILE" "$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")"
+        upsert_env_var "$env_path" "GLEAN_CHROMIUM_SECCOMP_PROFILE" "$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")" || return $?
     fi
 }
 
@@ -1110,10 +1128,14 @@ download_repo_file() {
     local url="${GLEAN_RAW_BASE}/${GLEAN_REPO}/main/${rel_path}"
     require_cmd curl
     info "Downloading ${rel_path} from ${url} ..."
+    mkdir -p "$(dirname "$dest")" || die "Failed to create directory for ${dest}"
     local tmp
-    tmp="$(mktemp "$(dirname "$dest")/.download.XXXXXX")"
+    tmp="$(mktemp "$(dirname "$dest")/.download.XXXXXX")" || die "Failed to create temporary file for ${dest}"
     if curl -fsSL "$url" -o "$tmp"; then
-        mv "$tmp" "$dest"
+        if ! mv "$tmp" "$dest"; then
+            rm -f "$tmp"
+            die "Failed to save ${dest}"
+        fi
         success "Saved ${dest}"
     else
         rm -f "$tmp"
@@ -1139,11 +1161,14 @@ ensure_seccomp_profile() {
     warn "Chromium seccomp profile not found at: ${seccomp_path}"
     if prompt_yes_no "Download Playwright Chromium seccomp profile from ${GLEAN_SECCOMP_URL}?" "y"; then
         require_cmd curl
-        mkdir -p "$(dirname "$seccomp_path")"
+        mkdir -p "$(dirname "$seccomp_path")" || die "Failed to create directory for ${seccomp_path}"
         local tmp
-        tmp="$(mktemp "$(dirname "$seccomp_path")/.seccomp.XXXXXX")"
+        tmp="$(mktemp "$(dirname "$seccomp_path")/.seccomp.XXXXXX")" || die "Failed to create temporary file for ${seccomp_path}"
         if curl -fsSL "$GLEAN_SECCOMP_URL" -o "$tmp"; then
-            mv "$tmp" "$seccomp_path"
+            if ! mv "$tmp" "$seccomp_path"; then
+                rm -f "$tmp"
+                die "Failed to save Chromium seccomp profile to ${seccomp_path}"
+            fi
             success "Downloaded seccomp profile to ${seccomp_path}"
         else
             rm -f "$tmp"
@@ -1743,14 +1768,15 @@ ensure_env_ready_for_up() {
     env_path="$(primary_env_file_path "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
     if [ ! -f "$env_path" ]; then
         warn "${env_path} does not exist yet."
+        mkdir -p "$(dirname "$env_path")" || { error "Failed to create directory for ${env_path}."; return 1; }
         if [ -f "$DEPLOY_DIR/.env.example" ]; then
-            cp "$DEPLOY_DIR/.env.example" "$env_path"
-            chmod 600 "$env_path"
+            cp "$DEPLOY_DIR/.env.example" "$env_path" || { error "Failed to create ${env_path}."; return 1; }
+            chmod 600 "$env_path" || { error "Failed to set permissions on ${env_path}."; return 1; }
         else
-            touch "$env_path"
-            chmod 600 "$env_path"
+            touch "$env_path" || { error "Failed to create ${env_path}."; return 1; }
+            chmod 600 "$env_path" || { error "Failed to set permissions on ${env_path}."; return 1; }
         fi
-        sync_plan_to_env
+        sync_plan_to_env || { error "Failed to write deployment settings to ${env_path}."; return 1; }
     fi
 
     local secret_val debug_val
@@ -1759,7 +1785,9 @@ ensure_env_ready_for_up() {
     if [ -z "$secret_val" ] && [ "$debug_val" != "true" ]; then
         warn "SECRET_KEY is empty in ${DEPLOY_ENV_FILE} (required when DEBUG=false)."
         if prompt_yes_no "Generate a secure SECRET_KEY automatically?" "y"; then
-            upsert_env_var "$env_path" "SECRET_KEY" "$(generate_secret 32)"
+            local new_secret
+            new_secret="$(generate_secret 32)" || { error "Failed to generate SECRET_KEY."; return 1; }
+            upsert_env_var "$env_path" "SECRET_KEY" "$new_secret" || { error "Failed to write SECRET_KEY to ${env_path}."; return 1; }
             success "Generated SECRET_KEY in ${env_label}"
         fi
     fi
@@ -2422,8 +2450,8 @@ apply_version_change() {
 
     DEPLOY_RELEASE_TAG="$new_release_tag"
     DEPLOY_IMAGE_TAG="$new_image_tag"
-    save_config
-    sync_plan_to_env
+    save_config || return $?
+    sync_plan_to_env || return $?
     success "Updated version: ${old_release} (${old_image}) -> ${DEPLOY_RELEASE_TAG} (IMAGE_TAG=${DEPLOY_IMAGE_TAG})"
 
     local do_apply="false"

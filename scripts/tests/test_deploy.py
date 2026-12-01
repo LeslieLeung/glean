@@ -2171,6 +2171,32 @@ class DeployScriptTest(unittest.TestCase):
         text = self.run_menu_and_exit_via_pty({"MOCK_FAIL_STATUS_QUERY": "1"})
         self.assertIn("Status: Unavailable (cannot query Docker daemon)", text)
 
+    def test_up_aborts_when_env_secret_write_fails(self) -> None:
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=\nDEBUG=false\n", encoding="utf-8")
+
+        # Put a failing `mv` shim ahead of PATH to simulate an unwritable/read-only target
+        fail_bin = self.root / "fail-mv-bin"
+        fail_bin.mkdir()
+        fail_mv = fail_bin / "mv"
+        fail_mv.write_text(
+            "#!/bin/sh\necho 'mv: read-only file system' >&2\nexit 1\n", encoding="utf-8"
+        )
+        fail_mv.chmod(fail_mv.stat().st_mode | stat.S_IXUSR)
+
+        res = self.run_deploy(
+            "-y",
+            "up",
+            env_extra={"PATH": f"{fail_bin}:{os.environ.get('PATH', '')}"},
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("Failed to write SECRET_KEY", res.stderr)
+        self.assertNotIn("Generated SECRET_KEY", res.stdout)
+        self.assertEqual(self.read_docker_calls(), [])
+        # Temporary .env.tmp.* files must be cleaned up on failure
+        leftover_temps = list(self.deploy_dir.glob(".env.tmp.*"))
+        self.assertEqual(leftover_temps, [])
+
 
 if __name__ == "__main__":
     unittest.main()
