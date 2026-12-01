@@ -1,0 +1,68 @@
+name: Browser Extension CI
+
+on:
+  pull_request:
+    paths:
+      - 'frontend/apps/extension/**'
+      - 'frontend/apps/web/build/icon.iconset/**'
+      - 'frontend/package.json'
+      - 'frontend/pnpm-lock.yaml'
+      - 'frontend/pnpm-workspace.yaml'
+      - 'package.json'
+      - '.github/workflows/ci-extension.yml'
+      - '.github/workflows/sign-firefox-extension.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Extension smoke test (${{ matrix.browser }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chrome, firefox]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: frontend/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build extension
+        run: |
+          pnpm --dir frontend install --frozen-lockfile
+          python3 frontend/apps/extension/build.py
+
+      - name: Validate Firefox manifest and package
+        if: matrix.browser == 'firefox'
+        run: npx --yes web-ext@10.8.0 lint --source-dir frontend/apps/extension/dist/firefox --warnings-as-errors
+
+      - name: Install desktop test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth xdotool
+
+      - uses: browser-actions/setup-chrome@v2
+        if: matrix.browser == 'chrome'
+        id: chrome
+        with:
+          chrome-version: stable
+
+      - uses: browser-actions/setup-firefox@v1
+        if: matrix.browser == 'firefox'
+        id: firefox
+
+      - name: Test extension in browser
+        env:
+          BROWSER: ${{ matrix.browser }}
+          BROWSER_PATH: ${{ steps.chrome.outputs.chrome-path || steps.firefox.outputs.firefox-path }}
+        run: xvfb-run -a python3 frontend/apps/extension/tests/browser_smoke.py "$BROWSER" "$BROWSER_PATH"
