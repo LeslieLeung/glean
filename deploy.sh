@@ -2551,6 +2551,217 @@ cmd_update() {
 # Interactive Main Menu
 # =============================================================================
 
+compose_files_present() {
+    [ -f "$(resolve_path "$(base_compose_filename)")" ] || return 1
+    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ]; then
+        [ -f "$(resolve_path "docker-compose.article-renderer.yml")" ] || return 1
+    fi
+    if [ -n "$DEPLOY_EXTRA_COMPOSE_FILES" ]; then
+        local extra_list=()
+        local extra
+        IFS=',' read -r -a extra_list <<< "$DEPLOY_EXTRA_COMPOSE_FILES"
+        if [ "${#extra_list[@]}" -gt 0 ]; then
+            for extra in "${extra_list[@]}"; do
+                extra="$(trim_whitespace "$extra")"
+                [ -n "$extra" ] || continue
+                [ -f "$(resolve_path "$extra")" ] || return 1
+            done
+        fi
+    fi
+    return 0
+}
+
+print_menu_service_status() {
+    if ! command -v "$GLEAN_DOCKER_CMD" >/dev/null 2>&1 || ! "$GLEAN_DOCKER_CMD" compose version >/dev/null 2>&1; then
+        printf "  Status: %sUnavailable%s (Docker Compose not found)\n" "${C_YELLOW}" "${C_RESET}"
+        return 0
+    fi
+
+    if ! compose_files_present; then
+        printf "  Status: %sUnavailable%s (compose file missing)\n" "${C_YELLOW}" "${C_RESET}"
+        return 0
+    fi
+
+    local prev_seccomp="$DEPLOY_CHROMIUM_SECCOMP_PROFILE"
+    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -z "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
+        DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json"
+    fi
+
+    local ps_out=""
+    local ps_rc=0
+    ps_out="$(USE_ANONYMOUS_DOCKER_CONFIG="false" run_compose ps -a -q 2>/dev/null)" || ps_rc=$?
+    if [ "$ps_rc" -ne 0 ]; then
+        DEPLOY_CHROMIUM_SECCOMP_PROFILE="$prev_seccomp"
+        printf "  Status: %sUnavailable%s (cannot query Docker daemon)\n" "${C_YELLOW}" "${C_RESET}"
+        return 0
+    fi
+
+    local expected_out=""
+    expected_out="$(USE_ANONYMOUS_DOCKER_CONFIG="false" run_compose config --services 2>/dev/null || true)"
+    DEPLOY_CHROMIUM_SECCOMP_PROFILE="$prev_seccomp"
+
+    local cids=()
+    local line
+    while IFS= read -r line; do
+        line="$(trim_whitespace "$line")"
+        [ -n "$line" ] && cids+=("$line")
+    done <<EOF
+$ps_out
+EOF
+
+    local obs_svcs=()
+    local obs_states=()
+    local obs_healths=()
+    if [ "${#cids[@]}" -gt 0 ]; then
+        local inspect_out=""
+        local inspect_rc=0
+        inspect_out="$("$GLEAN_DOCKER_CMD" inspect \
+            --format '{{with .Config.Labels}}{{index . "com.docker.compose.service"}}{{end}}|{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+            "${cids[@]}" 2>/dev/null)" || inspect_rc=$?
+        if [ "$inspect_rc" -ne 0 ]; then
+            printf "  Status: %sUnavailable%s (cannot inspect containers)\n" "${C_YELLOW}" "${C_RESET}"
+            return 0
+        fi
+        local svc state health
+        while IFS='|' read -r svc state health; do
+            svc="$(trim_whitespace "$svc")"
+            state="$(trim_whitespace "$state")"
+            health="$(trim_whitespace "$health")"
+            [ -n "$svc" ] || continue
+            obs_svcs+=("$svc")
+            obs_states+=("$state")
+            obs_healths+=("$health")
+        done <<EOF
+$inspect_out
+EOF
+    fi
+
+    local display_svcs=()
+    local existing seen
+    while IFS= read -r line; do
+        line="$(trim_whitespace "$line")"
+        [ -n "$line" ] || continue
+        seen="false"
+        if [ "${#display_svcs[@]}" -gt 0 ]; then
+            for existing in "${display_svcs[@]}"; do
+                [ "$existing" = "$line" ] && { seen="true"; break; }
+            done
+        fi
+        [ "$seen" = "false" ] && display_svcs+=("$line")
+    done <<EOF
+$expected_out
+EOF
+
+    if [ "${#obs_svcs[@]}" -gt 0 ]; then
+        local osvc
+        for osvc in "${obs_svcs[@]}"; do
+            seen="false"
+            if [ "${#display_svcs[@]}" -gt 0 ]; then
+                for existing in "${display_svcs[@]}"; do
+                    [ "$existing" = "$osvc" ] && { seen="true"; break; }
+                done
+            fi
+            [ "$seen" = "false" ] && display_svcs+=("$osvc")
+        done
+    fi
+
+    local total="${#display_svcs[@]}"
+    if [ "$total" -eq 0 ]; then
+        printf "  Status: %sStopped%s (no containers found)\n" "${C_DIM}" "${C_RESET}"
+        return 0
+    fi
+
+    local running_all=0
+    local ok_count=0
+    local starting_count=0
+    local unhealthy_count=0
+    local details=""
+    local dsvc i best_prio cur_prio best_state best_health st hl label color
+
+    for dsvc in "${display_svcs[@]}"; do
+        best_prio=-1
+        best_state=""
+        best_health=""
+        i=0
+        while [ "$i" -lt "${#obs_svcs[@]}" ]; do
+            if [ "${obs_svcs[$i]}" = "$dsvc" ]; then
+                st="${obs_states[$i]}"
+                hl="${obs_healths[$i]}"
+                # Higher priority surfaces unhealthy/stopped replicas first
+                if [ "$st" = "running" ] && [ "$hl" = "unhealthy" ]; then
+                    cur_prio=3
+                elif [ "$st" != "running" ]; then
+                    cur_prio=2
+                elif [ "$hl" = "starting" ]; then
+                    cur_prio=1
+                else
+                    cur_prio=0
+                fi
+                if [ "$cur_prio" -gt "$best_prio" ]; then
+                    best_prio="$cur_prio"
+                    best_state="$st"
+                    best_health="$hl"
+                fi
+            fi
+            i=$((i + 1))
+        done
+
+        if [ "$best_prio" -lt 0 ]; then
+            label="not created"
+            color="${C_RED}"
+        elif [ "$best_state" = "running" ]; then
+            running_all=$((running_all + 1))
+            if [ "$best_health" = "unhealthy" ]; then
+                unhealthy_count=$((unhealthy_count + 1))
+                label="unhealthy"
+                color="${C_RED}"
+            elif [ "$best_health" = "starting" ]; then
+                starting_count=$((starting_count + 1))
+                label="starting"
+                color="${C_YELLOW}"
+            elif [ "$best_health" = "healthy" ]; then
+                ok_count=$((ok_count + 1))
+                label="healthy"
+                color="${C_GREEN}"
+            else
+                ok_count=$((ok_count + 1))
+                label="up"
+                color="${C_GREEN}"
+            fi
+        elif [ "$best_state" = "paused" ]; then
+            label="paused"
+            color="${C_YELLOW}"
+        else
+            label="${best_state:-stopped}"
+            color="${C_RED}"
+        fi
+
+        if [ -n "$details" ]; then
+            details+=" "
+        fi
+        details+="${color}${dsvc}(${label})${C_RESET}"
+    done
+
+    if [ "$running_all" -eq 0 ]; then
+        printf "  Status: %sStopped%s (0/%d running)\n" "${C_YELLOW}" "${C_RESET}" "$total"
+        if [ "${#obs_svcs[@]}" -gt 0 ]; then
+            printf "  Services: %s\n" "$details"
+        fi
+    elif [ "$ok_count" -eq "$total" ]; then
+        printf "  Status: %sRunning%s (%d/%d running)\n" "${C_GREEN}" "${C_RESET}" "$total" "$total"
+        printf "  Services: %s\n" "$details"
+    elif [ "$running_all" -eq "$total" ] && [ "$unhealthy_count" -eq 0 ] && [ "$starting_count" -gt 0 ]; then
+        printf "  Status: %sStarting%s (%d/%d running, %d starting)\n" "${C_YELLOW}" "${C_RESET}" "$running_all" "$total" "$starting_count"
+        printf "  Services: %s\n" "$details"
+    elif [ "$unhealthy_count" -gt 0 ]; then
+        printf "  Status: %sDegraded%s (%d/%d running, %d unhealthy)\n" "${C_RED}" "${C_RESET}" "$running_all" "$total" "$unhealthy_count"
+        printf "  Services: %s\n" "$details"
+    else
+        printf "  Status: %sDegraded%s (%d/%d running)\n" "${C_RED}" "${C_RESET}" "$running_all" "$total"
+        printf "  Services: %s\n" "$details"
+    fi
+}
+
 run_menu_action() {
     local label="$1"
     shift
@@ -2587,11 +2798,13 @@ cmd_interactive_menu() {
         [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && sidecar_label="on"
 
         header "Glean Deployment Manager"
-        printf "  Plan: %s%s%s | Sidecar: %s%s%s | Version: %s%s%s (%s)\n\n" \
+        printf "  Plan: %s%s%s | Sidecar: %s%s%s | Version: %s%s%s (%s)\n" \
             "${C_BOLD}" "$DEPLOY_VECTOR_BACKEND" "${C_RESET}" \
             "${C_BOLD}" "$sidecar_label" "${C_RESET}" \
             "${C_BOLD}" "$DEPLOY_RELEASE_TAG" "${C_RESET}" \
             "$DEPLOY_RELEASE_CHANNEL"
+        print_menu_service_status
+        printf "\n"
 
         printf "  [1]  Start / recreate services      (up -d)\n"
         printf "  [2]  Stop & remove services         (down)\n"
