@@ -3,6 +3,7 @@ import { isAxiosError } from 'axios'
 import type { User, UserSettings } from '@glean/types'
 import { authService } from '@glean/api-client'
 import { apiErrorMessage } from '../utils/apiError'
+import { useServerConfigStore } from './serverConfigStore'
 
 interface AuthState {
   user: User | null
@@ -36,10 +37,13 @@ export const useAuthStore = create<AuthState>((set) => ({
   setUser: (user) => set({ user, isAuthenticated: !!user }),
 
   login: async (email, password) => {
+    const finishAuthentication = useServerConfigStore.getState().beginAuthentication()
+    if (!finishAuthentication) throw new Error('Another desktop session operation is in progress')
+
     set({ isLoading: true, error: null })
     try {
       const response = await authService.login({ email, password })
-      authService.saveTokens(response.tokens)
+      await authService.saveTokens(response.tokens)
       set({
         user: response.user,
         isAuthenticated: true,
@@ -49,14 +53,19 @@ export const useAuthStore = create<AuthState>((set) => ({
       const message = error instanceof Error ? apiErrorMessage(error) : 'Login failed'
       set({ error: message, isLoading: false })
       throw error
+    } finally {
+      finishAuthentication()
     }
   },
 
   register: async (email, password, name) => {
+    const finishAuthentication = useServerConfigStore.getState().beginAuthentication()
+    if (!finishAuthentication) throw new Error('Another desktop session operation is in progress')
+
     set({ isLoading: true, error: null })
     try {
       const response = await authService.register({ email, password, name })
-      authService.saveTokens(response.tokens)
+      await authService.saveTokens(response.tokens)
       set({
         user: response.user,
         isAuthenticated: true,
@@ -71,6 +80,8 @@ export const useAuthStore = create<AuthState>((set) => ({
       }
       set({ error: message, isLoading: false })
       throw error
+    } finally {
+      finishAuthentication()
     }
   },
 

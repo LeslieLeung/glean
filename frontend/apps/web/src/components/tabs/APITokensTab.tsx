@@ -56,6 +56,7 @@ import { enUS, zhCN } from 'date-fns/locale'
 import { useTranslation } from '@glean/i18n'
 import { useAllSubscriptions } from '../../hooks/useSubscriptions'
 import { useAuthStore } from '../../stores/authStore'
+import { useServerConfigStore } from '../../stores/serverConfigStore'
 import { apiErrorMessage } from '../../utils/apiError'
 
 const ALL_SCOPES: APITokenScope[] = [
@@ -364,7 +365,7 @@ export function APITokensTab() {
     [virtualFeeds]
   )
 
-  const [electronApiUrl, setElectronApiUrl] = useState<string | null>(null)
+  const desktopServerUrl = useServerConfigStore((state) => state.apiUrl)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [showRevokeDialog, setShowRevokeDialog] = useState(false)
   const [tokenToRevoke, setTokenToRevoke] = useState<APIToken | null>(null)
@@ -387,26 +388,6 @@ export function APITokensTab() {
   const [editError, setEditError] = useState<string | null>(null)
   const [revokeError, setRevokeError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!window.electronAPI?.isElectron || !window.electronAPI.getApiUrl) return
-
-    let active = true
-    window.electronAPI
-      .getApiUrl()
-      .then((url) => {
-        if (active && url) {
-          setElectronApiUrl(url)
-        }
-      })
-      .catch(() => {
-        // Fallback to window.location.origin
-      })
-
-    return () => {
-      active = false
-    }
-  }, [])
-
   const expirationOptions = useMemo(
     () => [
       { value: 'never', label: t('apiTokens.expiration.never') },
@@ -417,7 +398,7 @@ export function APITokensTab() {
     [t]
   )
 
-  const serverBaseUrl = (electronApiUrl || window.location.origin).replace(/\/+$/, '')
+  const serverBaseUrl = (desktopServerUrl || window.location.origin).replace(/\/+$/, '')
 
   const mcpUrl = `${serverBaseUrl}/mcp/mcp`
   const ingestSingleUrl = `${serverBaseUrl}/api/ingest/entries`

@@ -18,6 +18,8 @@ interface FolderState {
   reset: () => void
 }
 
+let resetVersion = 0
+
 export const useFolderStore = create<FolderState>((set, get) => ({
   feedFolders: [],
   bookmarkFolders: [],
@@ -25,9 +27,11 @@ export const useFolderStore = create<FolderState>((set, get) => ({
   error: null,
 
   fetchFolders: async (type) => {
+    const version = resetVersion
     set({ loading: true, error: null })
     try {
       const response = await folderService.getFolders(type)
+      if (version !== resetVersion) return
       if (type === 'feed') {
         set({ feedFolders: response.folders })
       } else if (type === 'bookmark') {
@@ -35,17 +39,19 @@ export const useFolderStore = create<FolderState>((set, get) => ({
       } else {
         // Fetch both if no type specified
         const feedResp = await folderService.getFolders('feed')
+        if (version !== resetVersion) return
         const bookmarkResp = await folderService.getFolders('bookmark')
+        if (version !== resetVersion) return
         set({
           feedFolders: feedResp.folders,
           bookmarkFolders: bookmarkResp.folders,
         })
       }
     } catch (err) {
-      set({ error: 'Failed to load folders' })
+      if (version === resetVersion) set({ error: 'Failed to load folders' })
       logger.error('Failed to fetch folders:', err)
     } finally {
-      set({ loading: false })
+      if (version === resetVersion) set({ loading: false })
     }
   },
 
@@ -113,6 +119,7 @@ export const useFolderStore = create<FolderState>((set, get) => ({
   },
 
   reset: () => {
+    resetVersion++
     set({
       feedFolders: [],
       bookmarkFolders: [],

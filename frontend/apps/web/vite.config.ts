@@ -3,19 +3,23 @@ import path from 'path'
 
 import react from '@vitejs/plugin-react-swc'
 import { defineConfig } from 'vite'
-import electron from 'vite-plugin-electron/simple'
 
-// Read version from package.json
-// Try multiple paths to support both local dev and Docker builds
+// Read version from package.json (prefer @glean/web package.json so desktop/release tags stay in sync)
 function getAppVersion(): string {
+  if (process.env.VITE_APP_VERSION) {
+    return process.env.VITE_APP_VERSION
+  }
+
+  const baseDir = import.meta.dirname
   const possiblePaths = [
+    './package.json',
     '../../../package.json', // Local dev: project root is 3 levels up from frontend/apps/web
     '../../package.json', // Docker: frontend root is 2 levels up from apps/web
   ]
 
   for (const relativePath of possiblePaths) {
     try {
-      const fullPath = path.resolve(__dirname, relativePath)
+      const fullPath = path.resolve(baseDir, relativePath)
       const packageJson = JSON.parse(fs.readFileSync(fullPath, 'utf-8'))
       if (packageJson.version) {
         return packageJson.version
@@ -30,41 +34,35 @@ function getAppVersion(): string {
 }
 
 const appVersion = getAppVersion()
+const host = process.env.TAURI_DEV_HOST
 
-export default defineConfig(({ mode }) => {
-  const isElectron = mode === 'electron'
-
+export default defineConfig(() => {
   return {
     define: {
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
     },
-    plugins: [
-      react(),
-      // Only enable electron plugin in electron mode
-      ...(isElectron
-        ? [
-            electron({
-              main: {
-                // Main process entry file
-                entry: 'electron/main.ts',
-              },
-              preload: {
-                // Preload script entry
-                input: 'electron/preload.ts',
-              },
-              // Optional: Use Node.js API in Renderer-process
-              renderer: {},
-            }),
-          ]
-        : []),
-    ],
+    clearScreen: false,
+    envPrefix: ['VITE_', 'TAURI_ENV_*'],
+    plugins: [react()],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, './src'),
+        '@': path.resolve(import.meta.dirname, './src'),
       },
     },
     server: {
       port: 3000,
+      strictPort: true,
+      host: host || false,
+      hmr: host
+        ? {
+            protocol: 'ws',
+            host,
+            port: 3001,
+          }
+        : undefined,
+      watch: {
+        ignored: ['**/src-tauri/**'],
+      },
       proxy: {
         // Proxy API requests to backend server (for web mode)
         '/api': {
@@ -73,16 +71,16 @@ export default defineConfig(({ mode }) => {
         },
       },
     },
-    // Use relative path for Electron, absolute for web
-    base: isElectron ? './' : '/',
+    base: '/',
     build: {
       outDir: 'dist',
       emptyOutDir: true,
-      ...(isElectron && {
-        rollupOptions: {
-          // Only exclude electron in electron mode
-          external: ['electron'],
-        },
+      ...(process.env.TAURI_ENV_PLATFORM && {
+        target: process.env.TAURI_ENV_PLATFORM === 'windows' ? 'chrome105' : 'safari13',
+      }),
+      ...(process.env.TAURI_ENV_DEBUG && {
+        minify: false,
+        sourcemap: true,
       }),
     },
   }

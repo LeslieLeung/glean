@@ -64,11 +64,14 @@ build/
 !frontend/apps/web/build/
 *.log
 
-# Electron
+# Desktop (Tauri)
+**/src-tauri/target/
+**/src-tauri/gen/schemas/
 dist-electron/
 release/
 *.dmg
 *.exe
+*.msi
 *.AppImage
 *.deb
 *.rpm

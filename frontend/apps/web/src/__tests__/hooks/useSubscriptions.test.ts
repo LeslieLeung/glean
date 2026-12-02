@@ -108,6 +108,33 @@ describe('useAllSubscriptions', () => {
     expect(localStorage.getItem('glean_subscriptions_etag')).toBe('etag123')
   })
 
+  it('does not repopulate the subscription cache after the query is cleared', async () => {
+    let finishSync!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finishSync = resolve
+    })
+    vi.mocked(feedService.syncAllSubscriptions).mockImplementationOnce(async () => {
+      await pending
+      return {
+        data: { items: [createMockSubscription()], etag: 'old-etag' },
+        etag: 'old-etag',
+      }
+    })
+    const { wrapper, queryClient } = createQueryWrapper()
+
+    renderHook(() => useAllSubscriptions(), { wrapper })
+    await waitFor(() => expect(feedService.syncAllSubscriptions).toHaveBeenCalled())
+
+    await act(async () => {
+      queryClient.clear()
+      finishSync()
+      await pending
+    })
+
+    expect(localStorage.getItem('glean_subscriptions_cache')).toBeNull()
+    expect(localStorage.getItem('glean_subscriptions_etag')).toBeNull()
+  })
+
   it('should use cached data from localStorage as initialData', () => {
     const cachedSubs = [createMockSubscription({ id: 's1' })]
     localStorage.setItem('glean_subscriptions_cache', JSON.stringify(cachedSubs))

@@ -37,6 +37,7 @@ from glean_core.schemas.admin import (
     AdminLoginResponse,
     AdminUserResponse,
     DashboardStatsResponse,
+    ResetUserPasswordRequest,
     ToggleUserStatusRequest,
     UserListItem,
     UserListResponse,
@@ -382,6 +383,25 @@ async def toggle_user_status(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
     return UserListItem.model_validate(user)
+
+
+@router.post("/users/{user_id}/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_user_password(
+    user_id: UUID,
+    request: ResetUserPasswordRequest,
+    current_admin: Annotated[AdminUserResponse, Depends(require_super_admin)],
+    admin_service: Annotated[AdminService, Depends(get_admin_service)],
+) -> None:
+    """Reset a user's local password."""
+    try:
+        updated = await admin_service.reset_user_password(
+            str(user_id), request.password.get_secret_value()
+        )
+    except PermissionError as error:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(error)) from None
+
+    if not updated:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
 
 
 # M2: Feed management endpoints

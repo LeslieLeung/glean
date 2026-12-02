@@ -22,6 +22,8 @@
     "verified": "Verified",
     "notVerified": "Not Verified",
     "language": "Language",
+    "server": "Backend Server",
+    "changeServer": "Change Server",
     "changeName": "Change Name",
     "invalidName": "Enter a name between 1 and 100 characters.",
     "nameSaved": "Name updated.",

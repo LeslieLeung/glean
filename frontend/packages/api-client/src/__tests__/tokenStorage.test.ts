@@ -1,20 +1,38 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { registerDesktopBridge, type DesktopBridge } from '../desktop'
 
-// We need to test the TokenStorage class, but it's instantiated as a singleton.
-// Reset modules each time to get a fresh instance.
+function createMockBridge(overrides: Partial<DesktopBridge> = {}): DesktopBridge {
+  return {
+    isDesktop: true,
+    getApiUrl: vi.fn().mockResolvedValue('http://localhost:8000'),
+    setApiUrl: vi.fn().mockResolvedValue(true),
+    testServerConnection: vi.fn().mockResolvedValue({ ok: true, version: '0.2.7' }),
+    getPlatform: vi.fn().mockResolvedValue({
+      platform: 'linux',
+      arch: 'x86_64',
+      version: '0.2.7',
+      name: 'Glean',
+    }),
+    getAccessToken: vi.fn().mockResolvedValue(null),
+    getRefreshToken: vi.fn().mockResolvedValue(null),
+    setAccessToken: vi.fn().mockResolvedValue(true),
+    setRefreshToken: vi.fn().mockResolvedValue(true),
+    clearTokens: vi.fn().mockResolvedValue(true),
+    openExternalUrl: vi.fn().mockResolvedValue(undefined),
+    ...overrides,
+  }
+}
+
 describe('tokenStorage', () => {
   beforeEach(() => {
     vi.resetModules()
     localStorage.clear()
-    // Ensure no electronAPI on window
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    delete (window as any).electronAPI
+    registerDesktopBridge(null)
   })
 
-  describe('web mode (no Electron)', () => {
-    it('should detect web mode when electronAPI is not available', async () => {
+  describe('web mode (no desktop bridge)', () => {
+    it('should detect web mode when desktop bridge is not registered', async () => {
       const { tokenStorage } = await import('../tokenStorage')
-      // No electronAPI, so should use localStorage
       expect(await tokenStorage.getAccessToken()).toBeNull()
     })
 
@@ -79,45 +97,31 @@ describe('tokenStorage', () => {
     })
   })
 
-  describe('Electron mode', () => {
-    it('should use electronAPI when available', async () => {
-      const mockElectronAPI = {
-        getAccessToken: vi.fn().mockResolvedValue('electron-access'),
-        getRefreshToken: vi.fn().mockResolvedValue('electron-refresh'),
-        setAccessToken: vi.fn().mockResolvedValue(undefined),
-        setRefreshToken: vi.fn().mockResolvedValue(undefined),
-        clearTokens: vi.fn().mockResolvedValue(undefined),
-        getApiUrl: vi.fn().mockResolvedValue('http://localhost:8000'),
-        setApiUrl: vi.fn().mockResolvedValue(undefined),
-        getAppVersion: vi.fn().mockResolvedValue('1.0.0'),
-        checkForUpdates: vi.fn().mockResolvedValue(undefined),
-      }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ;(window as any).electronAPI = mockElectronAPI
+  describe('desktop mode (Tauri bridge)', () => {
+    it('should use desktop bridge when registered', async () => {
+      const mockBridge = createMockBridge({
+        getAccessToken: vi.fn().mockResolvedValue('desktop-access'),
+        getRefreshToken: vi.fn().mockResolvedValue('desktop-refresh'),
+      })
 
+      const { registerDesktopBridge: register } = await import('../desktop')
       const { tokenStorage } = await import('../tokenStorage')
-      expect(await tokenStorage.getAccessToken()).toBe('electron-access')
-      expect(mockElectronAPI.getAccessToken).toHaveBeenCalled()
+      register(mockBridge)
+
+      expect(await tokenStorage.getAccessToken()).toBe('desktop-access')
+      expect(await tokenStorage.getRefreshToken()).toBe('desktop-refresh')
+      expect(mockBridge.getAccessToken).toHaveBeenCalled()
     })
 
-    it('should call electronAPI.clearTokens in Electron mode', async () => {
-      const mockElectronAPI = {
-        getAccessToken: vi.fn().mockResolvedValue(null),
-        getRefreshToken: vi.fn().mockResolvedValue(null),
-        setAccessToken: vi.fn().mockResolvedValue(undefined),
-        setRefreshToken: vi.fn().mockResolvedValue(undefined),
-        clearTokens: vi.fn().mockResolvedValue(undefined),
-        getApiUrl: vi.fn().mockResolvedValue('http://localhost:8000'),
-        setApiUrl: vi.fn().mockResolvedValue(undefined),
-        getAppVersion: vi.fn().mockResolvedValue('1.0.0'),
-        checkForUpdates: vi.fn().mockResolvedValue(undefined),
-      }
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ;(window as any).electronAPI = mockElectronAPI
+    it('should delegate clearTokens to desktop bridge', async () => {
+      const mockBridge = createMockBridge()
 
+      const { registerDesktopBridge: register } = await import('../desktop')
       const { tokenStorage } = await import('../tokenStorage')
+      register(mockBridge)
+
       await tokenStorage.clearTokens()
-      expect(mockElectronAPI.clearTokens).toHaveBeenCalled()
+      expect(mockBridge.clearTokens).toHaveBeenCalled()
     })
   })
 })

@@ -1,6 +1,21 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useUsers, useToggleUserStatus } from '../hooks/useUsers'
-import { Button, Input, Badge, Skeleton } from '@glean/ui'
+import api from '../lib/api'
+import { useAuthStore } from '../stores/authStore'
+import { hashPassword } from '@glean/api-client'
+import {
+  Badge,
+  Button,
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+  Input,
+  Skeleton,
+} from '@glean/ui'
 import { Search, CheckCircle, XCircle, Loader2 } from 'lucide-react'
 import { format } from 'date-fns'
 import { useTranslation } from '@glean/i18n'
@@ -13,6 +28,11 @@ export default function UsersPage() {
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState('')
   const [searchInput, setSearchInput] = useState('')
+  const [resetUser, setResetUser] = useState<{ id: string; email: string } | null>(null)
+  const [resetError, setResetError] = useState('')
+  const [resetPending, setResetPending] = useState(false)
+  const [resetSuccess, setResetSuccess] = useState('')
+  const isSuperAdmin = useAuthStore((state) => state.admin?.role === 'super_admin')
 
   const { data, isLoading } = useUsers({ page, per_page: 20, search: search || undefined })
   const toggleMutation = useToggleUserStatus()
@@ -25,6 +45,38 @@ export default function UsersPage() {
 
   const handleToggleStatus = async (userId: string, currentStatus: boolean) => {
     await toggleMutation.mutateAsync({ userId, isActive: !currentStatus })
+  }
+
+  const handleResetPassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!resetUser || resetPending) return
+
+    const form = event.currentTarget
+    const formData = new FormData(form)
+    const password = formData.get('password')
+    if (typeof password !== 'string' || Array.from(password).length < 8) {
+      setResetError(t('admin:users.passwordTooShort'))
+      return
+    }
+    if (password !== formData.get('confirmPassword')) {
+      setResetError(t('admin:users.passwordMismatch'))
+      return
+    }
+
+    setResetError('')
+    setResetPending(true)
+    try {
+      await api.post(`/users/${resetUser.id}/reset-password`, {
+        password: await hashPassword(password),
+      })
+      form.reset()
+      setResetSuccess(t('admin:users.passwordResetSuccess', { email: resetUser.email }))
+      setResetUser(null)
+    } catch {
+      setResetError(t('admin:users.passwordResetError'))
+    } finally {
+      setResetPending(false)
+    }
   }
 
   return (
@@ -70,6 +122,12 @@ export default function UsersPage() {
             )}
           </form>
         </div>
+
+        {resetSuccess && (
+          <p role="status" className="text-foreground mb-4 text-sm">
+            {resetSuccess}
+          </p>
+        )}
 
         {/* Users table */}
         <div className="border-border bg-card rounded-xl border shadow-sm">
@@ -156,6 +214,20 @@ export default function UsersPage() {
                         </p>
                       </td>
                       <td className="px-6 py-4 text-right">
+                        {isSuperAdmin && user.has_local_password && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="mr-2"
+                            onClick={() => {
+                              setResetError('')
+                              setResetSuccess('')
+                              setResetUser({ id: user.id, email: user.email })
+                            }}
+                          >
+                            {t('admin:users.resetPassword')}
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant={user.is_active ? 'destructive-outline' : 'default'}
@@ -218,6 +290,64 @@ export default function UsersPage() {
           )}
         </div>
       </div>
+      <Dialog
+        open={resetUser !== null}
+        onOpenChange={(open) => {
+          if (!open && !resetPending) setResetUser(null)
+        }}
+      >
+        <DialogPopup showCloseButton={false}>
+          <form onSubmit={handleResetPassword} onChange={() => setResetError('')}>
+            <DialogHeader>
+              <DialogTitle>{t('admin:users.resetPassword')}</DialogTitle>
+              <DialogDescription>
+                {t('admin:users.resetPasswordDescription', { email: resetUser?.email })}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogPanel className="space-y-4">
+              <label className="block space-y-1 text-sm">
+                <span>{t('admin:users.newPassword')}</span>
+                <Input
+                  name="password"
+                  type="password"
+                  autoComplete="new-password"
+                  minLength={8}
+                  required
+                  disabled={resetPending}
+                />
+              </label>
+              <label className="block space-y-1 text-sm">
+                <span>{t('admin:users.confirmPassword')}</span>
+                <Input
+                  name="confirmPassword"
+                  type="password"
+                  autoComplete="new-password"
+                  required
+                  disabled={resetPending}
+                />
+              </label>
+              {resetError && (
+                <p role="alert" className="text-destructive text-sm">
+                  {resetError}
+                </p>
+              )}
+            </DialogPanel>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setResetUser(null)}
+                disabled={resetPending}
+              >
+                {t('common:actions.cancel')}
+              </Button>
+              <Button type="submit" disabled={resetPending}>
+                {resetPending ? t('common:states.saving') : t('admin:users.resetPassword')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogPopup>
+      </Dialog>
     </div>
   )
 }
