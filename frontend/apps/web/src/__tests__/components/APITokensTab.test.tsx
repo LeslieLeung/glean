@@ -5,6 +5,7 @@ import { apiTokenService } from '@glean/api-client'
 import type { APIToken, User } from '@glean/types'
 import { APITokensTab } from '@/components/tabs/APITokensTab'
 import { useAuthStore } from '@/stores/authStore'
+import { useServerConfigStore } from '@/stores/serverConfigStore'
 import { createQueryWrapper } from '../helpers/queryWrapper'
 
 vi.mock('@glean/api-client', () => ({
@@ -61,7 +62,7 @@ const writeTextMock = vi.fn().mockResolvedValue(undefined)
 beforeEach(() => {
   vi.clearAllMocks()
   mockI18n.language = 'en'
-  Reflect.deleteProperty(window, 'electronAPI')
+  useServerConfigStore.setState({ apiUrl: null })
   useAuthStore.setState({ user: mockUser })
   Object.defineProperty(navigator, 'clipboard', {
     value: { writeText: writeTextMock },
@@ -73,7 +74,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  Reflect.deleteProperty(window, 'electronAPI')
   cleanup()
 })
 
@@ -206,14 +206,8 @@ describe('APITokensTab', () => {
     await waitFor(() => expect(writeTextMock).toHaveBeenLastCalledWith(origin))
   })
 
-  it('uses Electron server URL and falls back to account ID for email-less users', async () => {
-    Object.defineProperty(window, 'electronAPI', {
-      value: {
-        isElectron: true,
-        getApiUrl: vi.fn().mockResolvedValue('https://glean.example.org/'),
-      },
-      configurable: true,
-    })
+  it('uses the configured desktop server URL and falls back to account ID for email-less users', async () => {
+    useServerConfigStore.setState({ apiUrl: 'https://glean.example.org' })
     useAuthStore.setState({ user: { ...mockUser, email: null } })
 
     renderTab()

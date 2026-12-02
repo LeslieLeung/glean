@@ -22,6 +22,8 @@
     "verified": "已验证",
     "notVerified": "未验证",
     "language": "语言",
+    "server": "后端服务器",
+    "changeServer": "切换服务器",
     "changeName": "更改名称",
     "invalidName": "请输入 1 到 100 个字符的名称。",
     "nameSaved": "名称已更新。",

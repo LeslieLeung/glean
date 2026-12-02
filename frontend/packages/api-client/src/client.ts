@@ -1,8 +1,11 @@
 import axios, {
+  type AxiosResponse,
   type AxiosInstance,
   type AxiosRequestConfig,
   type InternalAxiosRequestConfig,
 } from 'axios'
+import { getDesktopBridge, isAllowedApiUrl, normalizeApiUrl } from './desktop'
+import { createDesktopFetchAdapter } from './desktopFetchAdapter'
 import { tokenStorage } from './tokenStorage'
 import {
   coordinateTokenRefresh,
@@ -13,6 +16,7 @@ import {
 import { logger } from '@glean/logger'
 
 interface RetryableRequestConfig extends InternalAxiosRequestConfig {
+  _serverGeneration?: number
   _retry?: boolean
   _skipAuthRefresh?: boolean
 }
@@ -33,64 +37,70 @@ const USER_AUTH_REFRESH_LOCK = 'glean-user-auth'
  */
 export class ApiClient {
   private client: AxiosInstance
-  private refreshPromise: Promise<string> | null = null
+  private refresh: { generation: number; promise: Promise<string> } | null = null
+  private serverGeneration = 0
+  private switchingServer = false
+  private readonly tokenWrites = new Set<Promise<void>>()
   private cachedApiUrl: string | null = null
-  private isElectron: boolean
+  private defaultBasePath: string
 
   constructor(config: { baseURL?: string; timeout?: number } = {}) {
-    // Check if running in Electron environment
-    this.isElectron = typeof window !== 'undefined' && !!window.electronAPI
-
-    // Always use /api as base URL (works for both web and Electron)
-    const baseURL = config.baseURL || '/api'
-
-    if (this.isElectron) {
-      // Initialize cache asynchronously
-      this.initializeApiUrlCache()
-    }
+    this.defaultBasePath = config.baseURL || '/api'
 
     this.client = axios.create({
-      baseURL,
+      baseURL: this.defaultBasePath,
       timeout: config.timeout || 30000,
       headers: { 'Content-Type': 'application/json' },
       withCredentials: true,
     })
 
-    // Request interceptor: Attach auth token and handle Electron API URL
-    this.client.interceptors.request.use(async (config) => {
-      // In Electron, modify baseURL to include the backend server URL
-      if (this.isElectron) {
-        const apiUrl = await this.getApiUrl()
+    // Request interceptor: Attach auth token and resolve desktop API URL / native fetch adapter
+    this.client.interceptors.request.use(async (reqConfig: RetryableRequestConfig) => {
+      const generation = reqConfig._serverGeneration ?? this.serverGeneration
+      this.assertCurrentServer(generation)
+      reqConfig._serverGeneration = generation
+      const bridge = getDesktopBridge()
+      if (bridge) {
+        const apiUrl = await this.getApiUrl(generation)
+        this.assertCurrentServer(generation)
         if (apiUrl) {
-          // Additional validation: ensure apiUrl is safe to use
-          if (!this.isValidUrl(apiUrl)) {
+          if (!isAllowedApiUrl(apiUrl)) {
             console.error('Refusing to use invalid API URL in request:', apiUrl)
             return Promise.reject(new Error('Invalid API URL configuration'))
           }
 
-          // apiUrl is like "http://localhost:8000"
-          // baseURL is like "/api"
-          // Result should be "http://localhost:8000/api"
-          config.baseURL = `${apiUrl}${config.baseURL}`
+          const currentBase = reqConfig.baseURL || this.defaultBasePath
+          if (!/^https?:\/\//i.test(currentBase)) {
+            const normalizedPath = currentBase.startsWith('/') ? currentBase : `/${currentBase}`
+            reqConfig.baseURL = `${apiUrl}${normalizedPath}`
+          }
+        }
+
+        if (bridge.fetch && typeof reqConfig.adapter !== 'function') {
+          reqConfig.adapter = createDesktopFetchAdapter(bridge.fetch)
         }
       }
 
       const token = await tokenStorage.getAccessToken()
+      this.assertCurrentServer(generation)
       if (token) {
-        config.headers.Authorization = `Bearer ${token}`
+        reqConfig.headers.Authorization = `Bearer ${token}`
       }
 
       // Log request in development mode
       if (import.meta.env?.MODE !== 'production') {
-        logger.debug(`API Request: ${config.method?.toUpperCase()} ${config.url}`)
+        logger.debug(`API Request: ${reqConfig.method?.toUpperCase()} ${reqConfig.url}`)
       }
 
-      return config
+      return reqConfig
     })
 
     // Response interceptor: Handle 401 errors with token refresh
     this.client.interceptors.response.use(
-      (response) => {
+      (response: AxiosResponse) => {
+        this.assertCurrentServer(
+          (response.config as RetryableRequestConfig)._serverGeneration ?? this.serverGeneration
+        )
         // Log response in development mode
         if (import.meta.env?.MODE !== 'production') {
           logger.debug(`API Response: ${response.status} ${response.config.url}`)
@@ -98,7 +108,9 @@ export class ApiClient {
         return response
       },
       async (error) => {
-        const originalRequest = error.config as RetryableRequestConfig
+        const originalRequest = error.config as RetryableRequestConfig | undefined
+        const generation = originalRequest?._serverGeneration ?? this.serverGeneration
+        this.assertCurrentServer(generation)
 
         // Log error (but not for 304 Not Modified, which is a normal caching response)
         const status = error.response?.status
@@ -131,15 +143,13 @@ export class ApiClient {
           originalRequest.url?.includes('/auth/oauth/oidc/authorize')
         ) {
           logger.warn('Authentication failed, redirecting to login')
-          await this.clearTokensAndRedirect()
+          await this.clearTokensAndRedirect(generation)
           return Promise.reject(error)
         }
 
         const failedAccessToken = extractBearerToken(originalRequest.headers)
-        const [accessToken, refreshToken] = await Promise.all([
-          tokenStorage.getAccessToken(),
-          tokenStorage.getRefreshToken(),
-        ])
+        const { accessToken, refreshToken } = await this.readTokens(generation)
+        this.assertCurrentServer(generation)
 
         // If another tab or concurrent call already rotated the access token, retry immediately.
         if (accessToken && failedAccessToken && accessToken !== failedAccessToken) {
@@ -152,22 +162,26 @@ export class ApiClient {
         // Check if we have a refresh token
         if (!refreshToken) {
           logger.warn('No refresh token available, redirecting to login')
-          await this.clearTokensAndRedirect()
+          await this.clearTokensAndRedirect(generation)
           return Promise.reject(error)
         }
 
         originalRequest._retry = true
 
-        if (!this.refreshPromise) {
-          this.refreshPromise = this.refreshAccessToken(failedAccessToken, refreshToken).finally(
-            () => {
-              this.refreshPromise = null
-            }
-          )
+        if (this.refresh?.generation !== generation) {
+          const promise = this.refreshAccessToken(
+            generation,
+            failedAccessToken,
+            refreshToken
+          ).finally(() => {
+            if (this.refresh?.promise === promise) this.refresh = null
+          })
+          this.refresh = { generation, promise }
         }
 
         try {
-          const newAccessToken = await this.refreshPromise
+          const newAccessToken = await this.refresh.promise
+          this.assertCurrentServer(generation)
           originalRequest.headers = originalRequest.headers || {}
           originalRequest.headers.Authorization = `Bearer ${newAccessToken}`
           logger.info('Token refreshed successfully, retrying request')
@@ -180,79 +194,97 @@ export class ApiClient {
   }
 
   /**
-   * Initialize API URL cache for Electron environment
+   * Update the cached desktop API URL immediately (e.g. after switching servers)
+   * without requiring a full page reload.
    */
-  private async initializeApiUrlCache(): Promise<void> {
-    if (!this.isElectron || !window.electronAPI) return
-
-    try {
-      const url = await window.electronAPI.getApiUrl()
-      // Validate URL before caching
-      if (this.isValidUrl(url)) {
-        this.cachedApiUrl = url
-      } else {
-        console.error('Invalid API URL loaded from configuration:', url)
-        // Fall back to default
-        this.cachedApiUrl = 'http://localhost:8000'
-      }
-    } catch (error) {
-      console.error('Failed to initialize API URL cache:', error)
+  setApiUrlCache(url: string | null): void {
+    const normalized = url ? normalizeApiUrl(url) : ''
+    const nextUrl = isAllowedApiUrl(normalized) ? normalized : null
+    if (nextUrl !== this.cachedApiUrl) {
+      this.serverGeneration++
+      this.cachedApiUrl = nextUrl
     }
   }
 
   /**
-   * Validate URL format and protocol
-   * Only allows HTTP and HTTPS protocols
+   * Clear the cached desktop API URL so the next request re-reads from the desktop bridge.
    */
-  private isValidUrl(url: string): boolean {
+  clearApiUrlCache(): void {
+    this.serverGeneration++
+    this.cachedApiUrl = null
+  }
+
+  /**
+   * Invalidate old requests and drain token writes before changing the desktop server.
+   */
+  async withServerSwitch<T>(switchServer: () => Promise<T>): Promise<T> {
+    if (this.switchingServer) throw new Error('A desktop server switch is already in progress')
+    this.switchingServer = true
+    this.serverGeneration++
     try {
-      const parsedUrl = new URL(url)
-      if (parsedUrl.username || parsedUrl.password) {
-        return false
-      }
-      if (parsedUrl.protocol === 'https:') {
-        return true
-      }
-      if (parsedUrl.protocol === 'http:') {
-        const hostname = parsedUrl.hostname.toLowerCase()
-        return (
-          hostname === 'localhost' ||
-          hostname === '127.0.0.1' ||
-          hostname === '::1' ||
-          hostname === '[::1]'
-        )
-      }
-      return false
-    } catch {
-      return false
+      await Promise.allSettled(this.tokenWrites)
+      return await switchServer()
+    } finally {
+      this.switchingServer = false
+    }
+  }
+
+  private assertCurrentServer(generation: number): void {
+    if (this.switchingServer || generation !== this.serverGeneration) {
+      throw new Error('API request cancelled because the desktop server changed')
+    }
+  }
+
+  private async readTokens(generation: number) {
+    this.assertCurrentServer(generation)
+    const [accessToken, refreshToken] = await Promise.all([
+      tokenStorage.getAccessToken(),
+      tokenStorage.getRefreshToken(),
+    ])
+    this.assertCurrentServer(generation)
+    return { accessToken, refreshToken }
+  }
+
+  private async writeTokens(generation: number, write: () => Promise<void>): Promise<void> {
+    this.assertCurrentServer(generation)
+    const pending = write()
+    this.tokenWrites.add(pending)
+    try {
+      await pending
+      this.assertCurrentServer(generation)
+    } finally {
+      this.tokenWrites.delete(pending)
     }
   }
 
   /**
-   * Get API URL with caching for performance
-   * Cache is invalidated on page reload (when settings change)
+   * Get API URL with caching for performance.
    */
-  private async getApiUrl(): Promise<string> {
+  private async getApiUrl(generation: number): Promise<string> {
     if (this.cachedApiUrl) {
       return this.cachedApiUrl
     }
 
-    if (!window.electronAPI) {
+    const bridge = getDesktopBridge()
+    if (!bridge) {
       return ''
     }
 
     try {
-      const url = await window.electronAPI.getApiUrl()
-      // Validate URL before caching
-      if (this.isValidUrl(url)) {
-        this.cachedApiUrl = url
-        return url
+      const rawUrl = await bridge.getApiUrl()
+      if (!rawUrl) {
+        return ''
+      }
+      const normalized = normalizeApiUrl(rawUrl)
+      if (isAllowedApiUrl(normalized)) {
+        if (generation === this.serverGeneration) this.cachedApiUrl = normalized
+        return normalized
       } else {
-        console.error('Invalid API URL retrieved from Electron:', url)
+        console.error('Invalid API URL retrieved from desktop bridge:', rawUrl)
         return ''
       }
     } catch (error) {
-      console.error('Failed to get API URL from Electron:', error)
+      console.error('Failed to get API URL from desktop bridge:', error)
       return ''
     }
   }
@@ -261,6 +293,7 @@ export class ApiClient {
    * Refresh the access token using cross-tab lock coordination and storage reconciliation.
    */
   private async refreshAccessToken(
+    generation: number,
     failedAccessToken: string | null,
     attemptedRefreshToken: string
   ): Promise<string> {
@@ -268,23 +301,20 @@ export class ApiClient {
       return await coordinateTokenRefresh({
         lockName: USER_AUTH_REFRESH_LOCK,
         failedAccessToken,
-        readTokens: async () => {
-          const [accessToken, refreshToken] = await Promise.all([
-            tokenStorage.getAccessToken(),
-            tokenStorage.getRefreshToken(),
-          ])
-          return { accessToken, refreshToken }
-        },
-        writeTokens: async ({ accessToken, refreshToken }) => {
-          await tokenStorage.setAccessToken(accessToken)
-          await tokenStorage.setRefreshToken(refreshToken)
-        },
+        readTokens: () => this.readTokens(generation),
+        writeTokens: ({ accessToken, refreshToken }) =>
+          this.writeTokens(generation, async () => {
+            await tokenStorage.setAccessToken(accessToken)
+            this.assertCurrentServer(generation)
+            await tokenStorage.setRefreshToken(refreshToken)
+          }),
         performRefresh: async (refreshToken) => {
+          this.assertCurrentServer(generation)
           logger.info('Attempting to refresh authentication token')
           const response = await this.client.post<{ access_token: string; refresh_token: string }>(
             '/auth/refresh',
             { refresh_token: refreshToken },
-            { _skipAuthRefresh: true } as AxiosRequestConfig
+            { _skipAuthRefresh: true, _serverGeneration: generation } as AxiosRequestConfig
           )
           const { access_token, refresh_token: newRefreshToken } = response.data
           return {
@@ -294,14 +324,9 @@ export class ApiClient {
         },
       })
     } catch (refreshError) {
-      const [currentAccessToken, currentRefreshToken] = await Promise.all([
-        tokenStorage.getAccessToken(),
-        tokenStorage.getRefreshToken(),
-      ])
-      const currentTokens = {
-        accessToken: currentAccessToken,
-        refreshToken: currentRefreshToken,
-      }
+      const currentTokens = await this.readTokens(generation)
+      this.assertCurrentServer(generation)
+      const { accessToken: currentAccessToken } = currentTokens
       if (
         hasUpdatedAccessToken(currentTokens, failedAccessToken, attemptedRefreshToken) &&
         currentAccessToken
@@ -318,7 +343,7 @@ export class ApiClient {
         )
       ) {
         logger.error('Token refresh failed', refreshError)
-        await this.clearTokensAndRedirect()
+        await this.clearTokensAndRedirect(generation)
       } else {
         logger.warn('Token refresh aborted without clearing shared session', refreshError)
       }
@@ -329,9 +354,10 @@ export class ApiClient {
   /**
    * Clear tokens and redirect to login page.
    */
-  private async clearTokensAndRedirect(): Promise<void> {
+  private async clearTokensAndRedirect(generation: number): Promise<void> {
     logger.info('Clearing authentication tokens and redirecting to login')
-    await tokenStorage.clearTokens()
+    await this.writeTokens(generation, () => tokenStorage.clearTokens())
+    this.assertCurrentServer(generation)
     // Only redirect if not already on login page
     if (!window.location.pathname.includes('/login')) {
       window.location.href = '/login'

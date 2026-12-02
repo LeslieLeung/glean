@@ -1,7 +1,10 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { Layout } from './components/Layout'
+import { ServerSetupPage } from './components/ServerSetupPage'
 import { useAuthStore } from './stores/authStore'
+import { useServerConfigStore } from './stores/serverConfigStore'
+import { isDesktopApp } from '@glean/api-client'
 import { useTranslation } from '@glean/i18n'
 
 // Lazy load pages
@@ -49,18 +52,39 @@ function LoadingSpinner() {
  */
 function App() {
   const { loadUser } = useAuthStore()
-  const [isInitialized, setIsInitialized] = useState(false)
+  const {
+    isInitialized: isServerInitialized,
+    isConfigured: isServerConfigured,
+    initialize: initializeServerConfig,
+  } = useServerConfigStore()
+  const [isAuthInitialized, setIsAuthInitialized] = useState(false)
 
   useEffect(() => {
-    // Initialize authentication state on app startup
-    loadUser().finally(() => {
-      setIsInitialized(true)
-    })
-  }, [loadUser])
+    void initializeServerConfig()
+  }, [initializeServerConfig])
 
-  // Show loading spinner while initializing authentication
-  if (!isInitialized) {
+  useEffect(() => {
+    if (!isServerInitialized) {
+      return
+    }
+    if (!isServerConfigured) {
+      setIsAuthInitialized(true)
+      return
+    }
+
+    setIsAuthInitialized(false)
+    loadUser().finally(() => {
+      setIsAuthInitialized(true)
+    })
+  }, [isServerInitialized, isServerConfigured, loadUser])
+
+  if (!isServerInitialized || !isAuthInitialized) {
     return <LoadingSpinner />
+  }
+
+  // First-run desktop onboarding: ask for backend server before login
+  if (isDesktopApp() && !isServerConfigured) {
+    return <ServerSetupPage />
   }
 
   return (

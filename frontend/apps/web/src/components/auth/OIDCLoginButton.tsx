@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Alert, AlertDescription, AlertTitle, Button } from '@glean/ui'
 import { AlertCircle, KeyRound } from 'lucide-react'
-import { authService } from '@glean/api-client'
+import { authService, getDesktopBridge } from '@glean/api-client'
 import { logger } from '@glean/logger'
 import { useTranslation } from '@glean/i18n'
 import { toSafeExternalUrl } from '../../lib/html'
 import { useAuthStore } from '../../stores/authStore'
+import { useServerConfigStore } from '../../stores/serverConfigStore'
 import { apiErrorMessage } from '../../utils/apiError'
 
 /**
@@ -15,6 +16,11 @@ import { apiErrorMessage } from '../../utils/apiError'
  * offer a sign-in method that returns 404.
  */
 export function OIDCLoginButton() {
+  const apiUrl = useServerConfigStore((state) => state.apiUrl)
+  return <ServerOIDCLoginButton key={apiUrl} />
+}
+
+function ServerOIDCLoginButton() {
   const { t } = useTranslation('auth')
   const { setUser } = useAuthStore()
   const [enabled, setEnabled] = useState(false)
@@ -37,7 +43,14 @@ export function OIDCLoginButton() {
     }
   }, [])
 
+  const authenticationBusy = useServerConfigStore(
+    (state) => state.isSwitching || state.isAuthenticating
+  )
+
   const handleOIDCLogin = async () => {
+    const finishAuthentication = useServerConfigStore.getState().beginAuthentication()
+    if (!finishAuthentication) return
+
     try {
       setLoading(true)
       setErrorMessage('')
@@ -51,8 +64,9 @@ export function OIDCLoginButton() {
         sessionStorage.setItem('oidc_state', state)
       }
 
-      if (window.electronAPI?.authenticateOIDC) {
-        const callbackResult = await window.electronAPI.authenticateOIDC(safeUrl)
+      const desktopBridge = getDesktopBridge()
+      if (desktopBridge?.authenticateOIDC) {
+        const callbackResult = await desktopBridge.authenticateOIDC(safeUrl)
         const expectedState = sessionStorage.getItem('oidc_state')
         sessionStorage.removeItem('oidc_state')
         sessionStorage.removeItem('oidc_state_binding')
@@ -92,6 +106,8 @@ export function OIDCLoginButton() {
       logger.error('Failed to initiate OIDC login', { error })
       setErrorMessage(apiErrorMessage(error) || t('errors.networkError'))
       setLoading(false)
+    } finally {
+      finishAuthentication()
     }
   }
 
@@ -107,7 +123,12 @@ export function OIDCLoginButton() {
           <span className="bg-card text-muted-foreground px-2">{t('sso.orContinue')}</span>
         </div>
       </div>
-      <Button variant="outline" onClick={handleOIDCLogin} disabled={loading} className="w-full">
+      <Button
+        variant="outline"
+        onClick={handleOIDCLogin}
+        disabled={loading || authenticationBusy}
+        className="w-full"
+      >
         {loading ? (
           <span>{t('sso.redirecting')}</span>
         ) : (

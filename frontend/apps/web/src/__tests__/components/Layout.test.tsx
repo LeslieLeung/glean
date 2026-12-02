@@ -10,6 +10,8 @@ import { createQueryWrapper } from '../helpers/queryWrapper'
 import { createMockSubscription } from '../helpers/mockData'
 
 vi.mock('@glean/api-client', () => ({
+  getDesktopBridge: () => null,
+  isDesktopApp: () => false,
   feedService: { syncAllSubscriptions: vi.fn(), validateFeed: vi.fn(), discoverFeed: vi.fn() },
   folderService: {},
   tagService: {},
