@@ -6,6 +6,7 @@ import { logger } from '@glean/logger'
 import { useTranslation } from '@glean/i18n'
 import { toSafeExternalUrl } from '../../lib/html'
 import { useAuthStore } from '../../stores/authStore'
+import { useServerConfigStore } from '../../stores/serverConfigStore'
 import { apiErrorMessage } from '../../utils/apiError'
 
 /**
@@ -15,6 +16,11 @@ import { apiErrorMessage } from '../../utils/apiError'
  * offer a sign-in method that returns 404.
  */
 export function OIDCLoginButton() {
+  const apiUrl = useServerConfigStore((state) => state.apiUrl)
+  return <ServerOIDCLoginButton key={apiUrl} />
+}
+
+function ServerOIDCLoginButton() {
   const { t } = useTranslation('auth')
   const { setUser } = useAuthStore()
   const [enabled, setEnabled] = useState(false)

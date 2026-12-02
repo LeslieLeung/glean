@@ -1,10 +1,11 @@
 import '@testing-library/jest-dom/vitest'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, cleanup } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, cleanup, act } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { authService, registerDesktopBridge, type DesktopBridge } from '@glean/api-client'
 import { OIDCLoginButton } from '@/components/auth/OIDCLoginButton'
 import AuthCallbackPage from '@/pages/AuthCallbackPage'
+import { useServerConfigStore } from '@/stores/serverConfigStore'
 
 const { setUserMock } = vi.hoisted(() => ({
   setUserMock: vi.fn(),
@@ -60,7 +61,28 @@ describe('OIDC client CSRF & redirect validation', () => {
 
   afterEach(() => {
     cleanup()
+    useServerConfigStore.setState({ apiUrl: null })
     registerDesktopBridge(null)
+  })
+
+  it('reloads OIDC availability when the desktop server changes', async () => {
+    useServerConfigStore.setState({ apiUrl: 'https://first.example.com' })
+    vi.mocked(authService.getAuthProviders)
+      .mockResolvedValueOnce({ oidc_enabled: false })
+      .mockResolvedValueOnce({ oidc_enabled: true })
+      .mockResolvedValueOnce({ oidc_enabled: false })
+
+    await act(async () => {
+      render(<OIDCLoginButton />)
+    })
+    expect(screen.queryByRole('button')).toBeNull()
+
+    act(() => useServerConfigStore.setState({ apiUrl: 'https://second.example.com' }))
+    expect(await screen.findByRole('button')).toBeInTheDocument()
+
+    act(() => useServerConfigStore.setState({ apiUrl: 'https://first.example.com' }))
+    expect(screen.queryByRole('button')).toBeNull()
+    expect(authService.getAuthProviders).toHaveBeenCalledTimes(3)
   })
 
   it('stores OIDC state in sessionStorage and blocks unsafe authorization_url schemes', async () => {
