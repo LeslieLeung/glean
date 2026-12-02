@@ -5,6 +5,7 @@ Handles feed discovery, subscription management, and OPML import/export.
 """
 
 import hashlib
+import json
 import math
 from datetime import UTC, datetime, timedelta
 
@@ -158,8 +159,16 @@ class FeedService:
         # Build a string that uniquely identifies the current state
         parts: list[str] = []
         for sub in sorted(subscriptions, key=lambda s: s.id):
+            ingest_config_json = (
+                json.dumps(sub.feed.ingest_config, sort_keys=True, separators=(",", ":"))
+                if sub.feed.ingest_config is not None
+                else ""
+            )
             parts.append(
                 f"{sub.id}:{sub.feed.source_type}:{sub.feed.title or ''}:"
+                f"{sub.feed.description or ''}:{sub.feed.icon_url or ''}:"
+                f"{sub.feed.site_url or ''}:{sub.feed.language or ''}:"
+                f"{ingest_config_json}:"
                 f"{sub.feed.last_fetched_at or ''}:{sub.unread_count}:"
                 f"{sub.custom_title or ''}:{sub.folder_id or ''}:"
                 f"{sub.feed.status}:{sub.feed.error_count}:{sub.feed.last_success_at or ''}:"

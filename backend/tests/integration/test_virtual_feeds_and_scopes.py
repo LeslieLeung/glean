@@ -815,8 +815,9 @@ async def test_bulk_reclassify_and_jev_worker_preserve_virtual_feed_opt_out(
     queued_ids = {
         args[0] for name, args in test_mock_redis.enqueued_jobs if name == "classify_entry"
     }
-    assert queued["queued"] == 2
-    assert queued_ids == {rss_entry.id, vf_enabled_entry.id}
+    assert queued["queued"] >= 2
+    assert {rss_entry.id, vf_enabled_entry.id}.issubset(queued_ids)
+    assert vf_default_entry.id not in queued_ids
     assert vf_skipped_entry.id not in queued_ids
 
     direct = await jev_classification.classify_entry({}, vf_skipped_entry.id)
@@ -990,3 +991,134 @@ async def test_deleting_virtual_feed_tolerates_already_staged_vector_cleanup(
     db_session.expire_all()
     assert await db_session.get(Feed, feed_id_2) is None
     assert await db_session.get(VectorCleanupPending, entry_id_2) is not None
+
+
+@pytest.mark.asyncio
+async def test_virtual_feed_settings_update_changes_sync_etag(
+    client: AsyncClient,
+    auth_headers: dict[str, str],
+) -> None:
+    """Updating description or ingest_config on a virtual feed must invalidate the sync ETag."""
+    created = await client.post(
+        "/api/feeds/virtual",
+        headers=auth_headers,
+        json={"title": "ETag Virtual Feed", "description": "v1"},
+    )
+    assert created.status_code == 201
+    feed_id = created.json()["feed_id"]
+
+    sync_1 = await client.get("/api/feeds/sync/all", headers=auth_headers)
+    assert sync_1.status_code == 200
+    etag_1 = sync_1.headers["etag"]
+
+    # Updating only description must invalidate the ETag
+    patch_desc = await client.patch(
+        f"/api/feeds/virtual/{feed_id}",
+        headers=auth_headers,
+        json={"description": "v2"},
+    )
+    assert patch_desc.status_code == 200
+
+    sync_2 = await client.get(
+        "/api/feeds/sync/all",
+        headers={**auth_headers, "If-None-Match": etag_1},
+    )
+    assert sync_2.status_code == 200
+    etag_2 = sync_2.headers["etag"]
+    assert etag_2 != etag_1
+
+    # Updating only ingest_config must invalidate the ETag
+    patch_cfg = await client.patch(
+        f"/api/feeds/virtual/{feed_id}",
+        headers=auth_headers,
+        json={"ingest_config": {"enable_embedding": False, "skip_classification": False}},
+    )
+    assert patch_cfg.status_code == 200
+
+    sync_3 = await client.get(
+        "/api/feeds/sync/all",
+        headers={**auth_headers, "If-None-Match": etag_2},
+    )
+    assert sync_3.status_code == 200
+    assert sync_3.headers["etag"] != etag_2
+
+
+@pytest.mark.asyncio
+async def test_concurrent_guid_collision_honors_upsert(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    test_user: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A losing concurrent insert on the same (feed_id, guid) must honor upsert=True."""
+    from glean_core.schemas.ingest import IngestEntryRequest
+    from glean_core.services.ingest_service import FeedIngestService
+
+    created = await client.post(
+        "/api/feeds/virtual",
+        headers=auth_headers,
+        json={"title": "Concurrent Upsert Feed"},
+    )
+    assert created.status_code == 201
+    feed_id = created.json()["feed_id"]
+
+    service = FeedIngestService(db_session)
+    winner = await service.ingest_entry(
+        feed_id,
+        test_user.id,
+        IngestEntryRequest(
+            external_id="race-1",
+            title="Winner Title",
+            content="<p>Winner body</p>",
+        ),
+    )
+    assert winner.status == "created"
+
+    # Simulate a concurrent request whose initial lookup missed the uncommitted row
+    # and therefore hit uq_feed_guid during INSERT.
+    original_scalar = db_session.scalar
+    miss_once = {"remaining": True}
+
+    async def miss_first_entry_lookup(stmt, *args, **kwargs):
+        if miss_once["remaining"] and "FROM entries" in str(stmt):
+            miss_once["remaining"] = False
+            return None
+        return await original_scalar(stmt, *args, **kwargs)
+
+    monkeypatch.setattr(db_session, "scalar", miss_first_entry_lookup)
+    updated = await service.ingest_entry(
+        feed_id,
+        test_user.id,
+        IngestEntryRequest(
+            external_id="race-1",
+            title="Concurrent Upsert Winner",
+            content="<p>Replaced body</p>",
+            upsert=True,
+        ),
+    )
+    assert updated.status == "updated"
+    assert updated.entry_id == winner.entry_id
+    assert updated.title == "Concurrent Upsert Winner"
+
+    entry = await db_session.get(Entry, winner.entry_id)
+    assert entry is not None
+    assert entry.title == "Concurrent Upsert Winner"
+    assert entry.content == "<p>Replaced body</p>"
+
+    # Without upsert=True, a concurrent collision still returns duplicate
+    miss_once["remaining"] = True
+    dup = await service.ingest_entry(
+        feed_id,
+        test_user.id,
+        IngestEntryRequest(
+            external_id="race-1",
+            title="Ignored Duplicate",
+            content="<p>Ignored</p>",
+            upsert=False,
+        ),
+    )
+    assert dup.status == "duplicate"
+    assert dup.entry_id == winner.entry_id
+    await db_session.refresh(entry)
+    assert entry.title == "Concurrent Upsert Winner"

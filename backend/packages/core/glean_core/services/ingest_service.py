@@ -201,6 +201,97 @@ class FeedIngestService:
                     extra={"feed_id": feed_id, "count": len(deleted_entry_ids)},
                 )
 
+    async def _apply_existing_entry_in_tx(
+        self,
+        *,
+        feed: Feed,
+        cfg: VirtualFeedIngestConfig,
+        existing: Entry,
+        payload: IngestEntryRequest,
+        guid: str,
+        url: str,
+        author: str | None,
+        rendered_content: str | None,
+        summary: str | None,
+        published_at: datetime,
+        now: datetime,
+        should_embed_globally: bool,
+    ) -> tuple[IngestEntryResponse, bool, bool, bool]:
+        """Return duplicate or apply an upsert to an existing (feed_id, guid) entry."""
+        if not payload.upsert:
+            return (
+                IngestEntryResponse(
+                    entry_id=existing.id,
+                    feed_id=feed.id,
+                    guid=existing.guid or guid,
+                    status="duplicate",
+                    title=existing.title,
+                    url=existing.url,
+                    published_at=existing.published_at or existing.created_at,
+                ),
+                False,
+                False,
+                False,
+            )
+
+        had_prior_embedding = (
+            existing.embedding_status != "skipped" or existing.embedding_at is not None
+        )
+        needs_vector_cleanup = bool(not cfg.enable_embedding and had_prior_embedding)
+        if needs_vector_cleanup:
+            await self._stage_vector_cleanup(feed.id, [existing.id])
+        elif cfg.enable_embedding:
+            await self.session.execute(
+                delete(VectorCleanupPending).where(VectorCleanupPending.entry_id == existing.id)
+            )
+
+        existing.title = payload.title
+        existing.url = url
+        existing.author = author
+        existing.content = rendered_content
+        existing.summary = summary
+        existing.fulltext_source = "ingest" if rendered_content else None
+        existing.published_at = published_at
+        existing.embedding_status = "pending" if cfg.enable_embedding else "skipped"
+        existing.embedding_error = None
+        existing.embedding_at = None
+        existing.word_count = None
+        existing.classification_status = "skipped" if cfg.skip_classification else "pending"
+        existing.classification_error = None
+        existing.classification_result = None
+        existing.classified_at = None
+
+        if feed.last_entry_at is None or published_at > feed.last_entry_at:
+            feed.last_entry_at = published_at
+        feed.last_success_at = now
+        feed.last_fetched_at = now
+        feed.status = FeedStatus.ACTIVE
+        feed.error_count = 0
+        feed.fetch_error_message = None
+
+        needs_fulltext = bool(
+            url
+            and not rendered_content
+            and (
+                payload.fetch_fulltext is True
+                or (payload.fetch_fulltext is None and cfg.auto_fetch_fulltext)
+            )
+        )
+        return (
+            IngestEntryResponse(
+                entry_id=existing.id,
+                feed_id=feed.id,
+                guid=existing.guid or guid,
+                status="updated",
+                title=existing.title,
+                url=existing.url,
+                published_at=published_at,
+            ),
+            bool(cfg.enable_embedding and should_embed_globally),
+            needs_fulltext,
+            needs_vector_cleanup,
+        )
+
     async def _upsert_one_in_tx(
         self,
         feed: Feed,
@@ -241,78 +332,19 @@ class FeedIngestService:
             existing_stmt = existing_stmt.with_for_update()
         existing = await self.session.scalar(existing_stmt)
         if existing is not None:
-            if not payload.upsert:
-                return (
-                    IngestEntryResponse(
-                        entry_id=existing.id,
-                        feed_id=feed.id,
-                        guid=existing.guid or guid,
-                        status="duplicate",
-                        title=existing.title,
-                        url=existing.url,
-                        published_at=existing.published_at or existing.created_at,
-                    ),
-                    False,
-                    False,
-                    False,
-                )
-
-            had_prior_embedding = (
-                existing.embedding_status != "skipped" or existing.embedding_at is not None
-            )
-            needs_vector_cleanup = bool(not cfg.enable_embedding and had_prior_embedding)
-            if needs_vector_cleanup:
-                await self._stage_vector_cleanup(feed.id, [existing.id])
-            elif cfg.enable_embedding:
-                await self.session.execute(
-                    delete(VectorCleanupPending).where(VectorCleanupPending.entry_id == existing.id)
-                )
-
-            existing.title = payload.title
-            existing.url = url
-            existing.author = author
-            existing.content = rendered_content
-            existing.summary = summary
-            existing.fulltext_source = "ingest" if rendered_content else None
-            existing.published_at = published_at
-            existing.embedding_status = "pending" if cfg.enable_embedding else "skipped"
-            existing.embedding_error = None
-            existing.embedding_at = None
-            existing.word_count = None
-            existing.classification_status = "skipped" if cfg.skip_classification else "pending"
-            existing.classification_error = None
-            existing.classification_result = None
-            existing.classified_at = None
-
-            if feed.last_entry_at is None or published_at > feed.last_entry_at:
-                feed.last_entry_at = published_at
-            feed.last_success_at = now
-            feed.last_fetched_at = now
-            feed.status = FeedStatus.ACTIVE
-            feed.error_count = 0
-            feed.fetch_error_message = None
-
-            needs_fulltext = bool(
-                url
-                and not rendered_content
-                and (
-                    payload.fetch_fulltext is True
-                    or (payload.fetch_fulltext is None and cfg.auto_fetch_fulltext)
-                )
-            )
-            return (
-                IngestEntryResponse(
-                    entry_id=existing.id,
-                    feed_id=feed.id,
-                    guid=existing.guid or guid,
-                    status="updated",
-                    title=existing.title,
-                    url=existing.url,
-                    published_at=published_at,
-                ),
-                bool(cfg.enable_embedding and should_embed_globally),
-                needs_fulltext,
-                needs_vector_cleanup,
+            return await self._apply_existing_entry_in_tx(
+                feed=feed,
+                cfg=cfg,
+                existing=existing,
+                payload=payload,
+                guid=guid,
+                url=url,
+                author=author,
+                rendered_content=rendered_content,
+                summary=summary,
+                published_at=published_at,
+                now=now,
+                should_embed_globally=should_embed_globally,
             )
 
         entry = Entry(
@@ -334,23 +366,24 @@ class FeedIngestService:
                 await self.session.flush()
         except IntegrityError as exc:
             if _is_duplicate_feed_guid_error(exc):
-                concurrent = await self.session.scalar(
-                    select(Entry).where(Entry.feed_id == feed.id, Entry.guid == guid)
-                )
+                concurrent_stmt = select(Entry).where(Entry.feed_id == feed.id, Entry.guid == guid)
+                if payload.upsert:
+                    concurrent_stmt = concurrent_stmt.with_for_update()
+                concurrent = await self.session.scalar(concurrent_stmt)
                 if concurrent is not None:
-                    return (
-                        IngestEntryResponse(
-                            entry_id=concurrent.id,
-                            feed_id=feed.id,
-                            guid=concurrent.guid or guid,
-                            status="duplicate",
-                            title=concurrent.title,
-                            url=concurrent.url,
-                            published_at=concurrent.published_at or concurrent.created_at,
-                        ),
-                        False,
-                        False,
-                        False,
+                    return await self._apply_existing_entry_in_tx(
+                        feed=feed,
+                        cfg=cfg,
+                        existing=concurrent,
+                        payload=payload,
+                        guid=guid,
+                        url=url,
+                        author=author,
+                        rendered_content=rendered_content,
+                        summary=summary,
+                        published_at=published_at,
+                        now=now,
+                        should_embed_globally=should_embed_globally,
                     )
             raise
 
