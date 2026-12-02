@@ -21,6 +21,7 @@ from .feed import (
     Feed,
     FeedSourceType,
     FeedStatus,
+    classification_opted_out_feed_ids_stmt,
     embedding_opted_out_feed_ids_stmt,
     virtual_feed_url,
 )
@@ -48,6 +49,7 @@ __all__ = [
     "FeedStatus",
     "VIRTUAL_FEED_URL_PREFIX",
     "virtual_feed_url",
+    "classification_opted_out_feed_ids_stmt",
     "embedding_opted_out_feed_ids_stmt",
     "Entry",
     "EntryEmbedding",

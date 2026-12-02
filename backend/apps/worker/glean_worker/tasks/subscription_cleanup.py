@@ -8,12 +8,12 @@ particularly cleaning up vector embeddings for deleted entries.
 from typing import Any
 
 from arq import Retry
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from glean_core import get_logger
 from glean_core.schemas.config import EmbeddingConfig
 from glean_core.services import TypedConfigService
-from glean_database.models import VectorCleanupPending
+from glean_database.models import Entry, VectorCleanupPending
 from glean_database.session import get_session_context
 from glean_vector.config import (
     is_active_embedding_model,
@@ -46,6 +46,16 @@ async def cleanup_orphan_embeddings(
     try:
         async with get_session_context() as session:
             config = await TypedConfigService(session).get(EmbeddingConfig)
+            active_entry_ids = set(
+                (
+                    await session.scalars(
+                        select(Entry.id).where(
+                            Entry.id.in_(entry_ids),
+                            Entry.embedding_status != "skipped",
+                        )
+                    )
+                ).all()
+            )
         if not is_active_vector_backend(
             config.vector_backend,
             config.vector_store_fingerprint,
@@ -79,8 +89,9 @@ async def cleanup_orphan_embeddings(
 
     deleted_count = 0
     failed_count = 0
+    target_entry_ids = [entry_id for entry_id in entry_ids if entry_id not in active_entry_ids]
 
-    for entry_id in entry_ids:
+    for entry_id in target_entry_ids:
         try:
             await vector_client.delete_entry_embedding(entry_id)
             deleted_count += 1

@@ -544,8 +544,11 @@ async def test_upsert_clears_stale_classification_and_embedding_metadata(
     client: AsyncClient,
     db_session: AsyncSession,
     auth_headers: dict[str, str],
+    test_mock_redis,
 ) -> None:
-    """Upserting an entry must clear previous classification and embedding metadata."""
+    """Upserting an entry clears stale metadata and schedules vector deletion when skipping embedding."""
+    from glean_database.models import VectorCleanupPending
+
     created = await client.post(
         "/api/feeds/virtual",
         headers=auth_headers,
@@ -584,13 +587,14 @@ async def test_upsert_clears_stale_classification_and_embedding_metadata(
     entry.word_count = 42
     await db_session.commit()
 
-    # Disable classification for the feed, then replace the entry via upsert
+    # Disable classification and embedding for the feed, then replace the entry via upsert
     patch_resp = await client.patch(
         f"/api/feeds/virtual/{feed_id}",
         headers=auth_headers,
         json={"ingest_config": {"skip_classification": True, "enable_embedding": False}},
     )
     assert patch_resp.status_code == 200
+    test_mock_redis.enqueued_jobs.clear()
 
     updated = await client.post(
         f"/api/ingest/feeds/{feed_id}/entries",
@@ -612,6 +616,32 @@ async def test_upsert_clears_stale_classification_and_embedding_metadata(
     assert entry.embedding_status == "skipped"
     assert entry.embedding_at is None
     assert entry.word_count is None
+
+    pending_cleanup = await db_session.get(VectorCleanupPending, entry_id)
+    assert pending_cleanup is not None
+    assert pending_cleanup.feed_id == feed_id
+    assert ("cleanup_orphan_embeddings", (feed_id, [entry_id])) in test_mock_redis.enqueued_jobs
+
+    # Re-enabling embedding and upserting clears the pending vector cleanup row
+    re_enable = await client.patch(
+        f"/api/feeds/virtual/{feed_id}",
+        headers=auth_headers,
+        json={"ingest_config": {"skip_classification": True, "enable_embedding": True}},
+    )
+    assert re_enable.status_code == 200
+    re_upserted = await client.post(
+        f"/api/ingest/feeds/{feed_id}/entries",
+        headers=ingest_headers,
+        json={
+            "external_id": "classified-1",
+            "title": "Re-embedded Briefing",
+            "content": "<p>Now searchable again</p>",
+            "upsert": True,
+        },
+    )
+    assert re_upserted.status_code == 200
+    db_session.expire_all()
+    assert await db_session.get(VectorCleanupPending, entry_id) is None
 
 
 @pytest.mark.asyncio
@@ -675,3 +705,122 @@ async def test_fetch_public_article_preserves_virtual_feed_embedding_opt_out(
     assert entry.fulltext_source == "firecrawl"
     assert entry.embedding_status == "skipped"
     assert not any(job[0] == "generate_entry_embedding" for job in test_mock_redis.enqueued_jobs)
+
+
+@pytest.mark.asyncio
+async def test_bulk_reclassify_and_jev_worker_preserve_virtual_feed_opt_out(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    admin_headers: dict[str, str],
+    test_user: User,
+    test_mock_redis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Admin reclassification and JEV worker must not classify opted-out virtual feeds."""
+    from glean_core.schemas.systemone import SystemOneConfig
+    from glean_core.services import TypedConfigService
+    from glean_database.models import virtual_feed_url
+    from glean_worker.tasks import jev_classification
+
+    @asynccontextmanager
+    async def session_context():
+        yield db_session
+        await db_session.commit()
+
+    rss_feed = Feed(url="https://reclassify-rss.example/feed.xml", title="RSS Feed")
+    vf_default = Feed(
+        url=virtual_feed_url("vf-reclassify-default"),
+        source_type=FeedSourceType.VIRTUAL.value,
+        owner_user_id=test_user.id,
+        title="Default Opted-Out Virtual Feed",
+        ingest_config=None,
+    )
+    vf_skipped = Feed(
+        url=virtual_feed_url("vf-reclassify-skipped"),
+        source_type=FeedSourceType.VIRTUAL.value,
+        owner_user_id=test_user.id,
+        title="Explicit Opted-Out Virtual Feed",
+        ingest_config={"skip_classification": True},
+    )
+    vf_enabled = Feed(
+        url=virtual_feed_url("vf-reclassify-enabled"),
+        source_type=FeedSourceType.VIRTUAL.value,
+        owner_user_id=test_user.id,
+        title="Opted-In Virtual Feed",
+        ingest_config={"skip_classification": False},
+    )
+    db_session.add_all([rss_feed, vf_default, vf_skipped, vf_enabled])
+    await db_session.flush()
+
+    rss_entry = Entry(
+        feed_id=rss_feed.id,
+        url="https://reclassify-rss.example/1",
+        title="RSS Story",
+        content="<p>Story</p>",
+        classification_status="done",
+    )
+    vf_default_entry = Entry(
+        feed_id=vf_default.id,
+        url="",
+        title="Default Virtual Log",
+        content="<p>Internal note</p>",
+        classification_status="skipped",
+    )
+    vf_skipped_entry = Entry(
+        feed_id=vf_skipped.id,
+        url="",
+        title="Explicit Virtual Log",
+        content="<p>Internal log</p>",
+        classification_status="skipped",
+    )
+    vf_enabled_entry = Entry(
+        feed_id=vf_enabled.id,
+        url="",
+        title="Enabled Virtual Briefing",
+        content="<p>Briefing</p>",
+        classification_status="done",
+    )
+    db_session.add_all([rss_entry, vf_default_entry, vf_skipped_entry, vf_enabled_entry])
+    await TypedConfigService(db_session).set(
+        SystemOneConfig,
+        SystemOneConfig(
+            enabled=True,
+            provider="jev",
+            provider_api_keys={"jev": "sk-test-key"},
+        ),
+    )
+    await db_session.commit()
+
+    resp = await client.post("/api/admin/classification/reclassify", headers=admin_headers)
+    assert resp.status_code == 200
+
+    for row in (rss_entry, vf_default_entry, vf_skipped_entry, vf_enabled_entry):
+        await db_session.refresh(row)
+
+    assert rss_entry.classification_status == "pending"
+    assert vf_enabled_entry.classification_status == "pending"
+    assert vf_default_entry.classification_status == "skipped"
+    assert vf_skipped_entry.classification_status == "skipped"
+
+    # Even if an opted-out entry is manually left pending, worker enqueue and execution skip it
+    vf_skipped_entry.classification_status = "pending"
+    await db_session.commit()
+
+    test_mock_redis.enqueued_jobs.clear()
+    monkeypatch.setattr(jev_classification, "get_session_context", session_context)
+    classify_mock = AsyncMock()
+    monkeypatch.setattr(jev_classification, "classify_text", classify_mock)
+
+    queued = await jev_classification.enqueue_jev_classifications({"redis": test_mock_redis})
+    queued_ids = {
+        args[0] for name, args in test_mock_redis.enqueued_jobs if name == "classify_entry"
+    }
+    assert queued["queued"] == 2
+    assert queued_ids == {rss_entry.id, vf_enabled_entry.id}
+    assert vf_skipped_entry.id not in queued_ids
+
+    direct = await jev_classification.classify_entry({}, vf_skipped_entry.id)
+    assert direct == {"status": "skipped"}
+    classify_mock.assert_not_awaited()
+    await db_session.refresh(vf_skipped_entry)
+    assert vf_skipped_entry.classification_status == "skipped"

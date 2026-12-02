@@ -131,10 +131,28 @@ class Feed(Base, TimestampMixin):
             return self.ingest_config.get("enable_embedding", True) is not False
         return True
 
+    @property
+    def classification_enabled(self) -> bool:
+        """Return whether entries belonging to this feed should be classified."""
+        if self.source_type == FeedSourceType.VIRTUAL.value:
+            if isinstance(self.ingest_config, dict):
+                return self.ingest_config.get("skip_classification", True) is False
+            return False
+        return True
+
 
 def embedding_opted_out_feed_ids_stmt() -> Select[tuple[str]]:
     """Return a subquery of virtual feed IDs that explicitly disabled embedding."""
     return select(Feed.id).where(
         Feed.source_type == FeedSourceType.VIRTUAL.value,
         Feed.ingest_config["enable_embedding"].as_string() == "false",
+    )
+
+
+def classification_opted_out_feed_ids_stmt() -> Select[tuple[str]]:
+    """Return a subquery of virtual feed IDs that skip classification (default for virtual feeds)."""
+    skip_flag = Feed.ingest_config["skip_classification"].as_string()
+    return select(Feed.id).where(
+        Feed.source_type == FeedSourceType.VIRTUAL.value,
+        (skip_flag.is_(None)) | (skip_flag != "false"),
     )

@@ -19,7 +19,7 @@ from glean_core.schemas.systemone import (
 from glean_core.services import TypedConfigService
 from glean_core.services.systemone_providers import get_provider, list_provider_descriptors
 from glean_core.services.systemone_service import resolve_connection, test_connection
-from glean_database.models import Entry
+from glean_database.models import Entry, classification_opted_out_feed_ids_stmt
 from glean_database.session import get_session
 
 from ..dependencies import get_current_admin, get_typed_config_service
@@ -159,8 +159,11 @@ async def reclassify_entries(
         raise HTTPException(status_code=400, detail=str(error)) from error
     # Bump the generation so an in-flight request cannot overwrite this reset.
     await service.update(SystemOneConfig, version=str(uuid4()))
+    opted_out_feed_ids = classification_opted_out_feed_ids_stmt()
     await session.execute(
-        update(Entry).values(classification_status="pending", classification_error=None)
+        update(Entry)
+        .where(Entry.feed_id.not_in(opted_out_feed_ids))
+        .values(classification_status="pending", classification_error=None)
     )
     await session.commit()
     return {"success": True}

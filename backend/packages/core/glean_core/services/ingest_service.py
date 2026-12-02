@@ -9,7 +9,8 @@ from typing import Any
 from arq.connections import ArqRedis
 from bs4 import BeautifulSoup
 from markdown_it import MarkdownIt
-from sqlalchemy import desc, select
+from sqlalchemy import delete, desc, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -124,6 +125,19 @@ class FeedIngestService:
             VectorizationStatus.REBUILDING,
         )
 
+    async def _stage_vector_cleanup(self, feed_id: str, entry_ids: list[str]) -> None:
+        """Idempotently stage durable vector deletion rows for removed or skipped entries."""
+        if not entry_ids:
+            return
+        values = [
+            {"entry_id": entry_id, "feed_id": feed_id} for entry_id in dict.fromkeys(entry_ids)
+        ]
+        await self.session.execute(
+            pg_insert(VectorCleanupPending)
+            .values(values)
+            .on_conflict_do_nothing(index_elements=[VectorCleanupPending.entry_id])
+        )
+
     async def _enforce_retention(self, feed: Feed, max_entries: int | None) -> list[str]:
         if max_entries is None:
             return []
@@ -143,9 +157,7 @@ class FeedIngestService:
         excess_entries = (
             await self.session.scalars(select(Entry).where(Entry.id.in_(excess_ids)))
         ).all()
-        self.session.add_all(
-            VectorCleanupPending(entry_id=entry_id, feed_id=feed.id) for entry_id in excess_ids
-        )
+        await self._stage_vector_cleanup(feed.id, excess_ids)
         for entry in excess_entries:
             await self.session.delete(entry)
         return excess_ids
@@ -198,10 +210,10 @@ class FeedIngestService:
         now: datetime,
         should_embed_globally: bool,
         idempotency_key: str | None = None,
-    ) -> tuple[IngestEntryResponse, bool, bool]:
+    ) -> tuple[IngestEntryResponse, bool, bool, bool]:
         """Insert or upsert a single entry within an active transaction.
 
-        Returns (response, needs_embedding, needs_fulltext).
+        Returns (response, needs_embedding, needs_fulltext, needs_vector_cleanup).
         """
         guid = (
             payload.external_id
@@ -241,6 +253,18 @@ class FeedIngestService:
                     ),
                     False,
                     False,
+                    False,
+                )
+
+            had_prior_embedding = (
+                existing.embedding_status != "skipped" or existing.embedding_at is not None
+            )
+            needs_vector_cleanup = bool(not cfg.enable_embedding and had_prior_embedding)
+            if needs_vector_cleanup:
+                await self._stage_vector_cleanup(feed.id, [existing.id])
+            elif cfg.enable_embedding:
+                await self.session.execute(
+                    delete(VectorCleanupPending).where(VectorCleanupPending.entry_id == existing.id)
                 )
 
             existing.title = payload.title
@@ -287,6 +311,7 @@ class FeedIngestService:
                 ),
                 bool(cfg.enable_embedding and should_embed_globally),
                 needs_fulltext,
+                needs_vector_cleanup,
             )
 
         entry = Entry(
@@ -324,6 +349,7 @@ class FeedIngestService:
                         ),
                         False,
                         False,
+                        False,
                     )
             raise
 
@@ -355,6 +381,7 @@ class FeedIngestService:
             ),
             bool(cfg.enable_embedding and should_embed_globally),
             needs_fulltext,
+            False,
         )
 
     async def ingest_entry(
@@ -371,7 +398,12 @@ class FeedIngestService:
         now = datetime.now(UTC)
         should_embed = await self._is_embedding_globally_enabled()
 
-        response, needs_embedding, needs_fulltext = await self._upsert_one_in_tx(
+        (
+            response,
+            needs_embedding,
+            needs_fulltext,
+            needs_vector_cleanup,
+        ) = await self._upsert_one_in_tx(
             feed,
             cfg,
             payload,
@@ -386,11 +418,15 @@ class FeedIngestService:
         )
         await self.session.commit()
 
+        raw_cleanup_ids: list[str] = list(pruned_ids)
+        if needs_vector_cleanup:
+            raw_cleanup_ids.append(response.entry_id)
+        cleanup_ids = list(dict.fromkeys(raw_cleanup_ids))
         await self._enqueue_post_commit_jobs(
             feed_id=feed.id,
             embedding_entry_ids=[response.entry_id] if needs_embedding else [],
             fulltext_entry_ids=[response.entry_id] if needs_fulltext else [],
-            deleted_entry_ids=pruned_ids,
+            deleted_entry_ids=cleanup_ids,
         )
         return response
 
@@ -409,12 +445,18 @@ class FeedIngestService:
         items: list[IngestEntryResponse] = []
         embedding_ids: list[str] = []
         fulltext_ids: list[str] = []
+        skipped_cleanup_ids: list[str] = []
         created = 0
         updated = 0
         duplicates = 0
 
         for payload in entries:
-            item, needs_embedding, needs_fulltext = await self._upsert_one_in_tx(
+            (
+                item,
+                needs_embedding,
+                needs_fulltext,
+                needs_vector_cleanup,
+            ) = await self._upsert_one_in_tx(
                 feed,
                 cfg,
                 payload,
@@ -432,17 +474,20 @@ class FeedIngestService:
                 embedding_ids.append(item.entry_id)
             if needs_fulltext:
                 fulltext_ids.append(item.entry_id)
+            if needs_vector_cleanup:
+                skipped_cleanup_ids.append(item.entry_id)
 
         pruned_ids = (
             await self._enforce_retention(feed, cfg.retention_max_entries) if created > 0 else []
         )
         await self.session.commit()
 
+        cleanup_ids = list(dict.fromkeys([*pruned_ids, *skipped_cleanup_ids]))
         await self._enqueue_post_commit_jobs(
             feed_id=feed.id,
             embedding_entry_ids=embedding_ids,
             fulltext_entry_ids=fulltext_ids,
-            deleted_entry_ids=pruned_ids,
+            deleted_entry_ids=cleanup_ids,
         )
         return IngestBatchResponse(
             feed_id=feed.id,
@@ -461,7 +506,7 @@ class FeedIngestService:
         if entry is None:
             raise LookupError("Entry not found")
 
-        self.session.add(VectorCleanupPending(entry_id=entry.id, feed_id=feed.id))
+        await self._stage_vector_cleanup(feed.id, [entry.id])
         await self.session.delete(entry)
         await self.session.commit()
 

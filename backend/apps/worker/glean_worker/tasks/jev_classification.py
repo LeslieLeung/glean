@@ -12,7 +12,12 @@ from glean_core.schemas.systemone import SystemOneConfig
 from glean_core.services import TypedConfigService
 from glean_core.services.systemone_providers import get_provider
 from glean_core.services.systemone_service import article_text, classify_text, is_configured
-from glean_database.models import Entry, SystemConfig
+from glean_database.models import (
+    Entry,
+    Feed,
+    SystemConfig,
+    classification_opted_out_feed_ids_stmt,
+)
 from glean_database.session import get_session_context
 
 
@@ -22,11 +27,15 @@ async def enqueue_jev_classifications(ctx: dict[str, Any]) -> dict[str, int]:
         config = await TypedConfigService(session).get(SystemOneConfig)
         if not config.enabled or not is_configured(config):
             return {"queued": 0}
+        opted_out_feed_ids = classification_opted_out_feed_ids_stmt()
         ids = list(
             (
                 await session.scalars(
                     select(Entry.id)
-                    .where(Entry.classification_status == "pending")
+                    .where(
+                        Entry.classification_status == "pending",
+                        Entry.feed_id.not_in(opted_out_feed_ids),
+                    )
                     .order_by(Entry.created_at.desc(), Entry.id)
                     .limit(100)
                 )
@@ -52,6 +61,11 @@ async def classify_entry(ctx: dict[str, Any], entry_id: str) -> dict[str, str]:
             return {"status": "disabled"}
         if entry.classification_status != "pending":
             return {"status": entry.classification_status}
+        feed = await session.get(Feed, entry.feed_id)
+        if feed is not None and not feed.classification_enabled:
+            entry.classification_status = "skipped"
+            entry.classification_error = None
+            return {"status": "skipped"}
         text = article_text(entry.content or entry.summary or "")
         title, url = entry.title, entry.url
 
@@ -85,6 +99,11 @@ async def classify_entry(ctx: dict[str, Any], entry_id: str) -> dict[str, str]:
         entry = await session.get(Entry, entry_id)
         if not entry:
             return {"status": "missing"}
+        feed = await session.get(Feed, entry.feed_id)
+        if feed is not None and not feed.classification_enabled:
+            entry.classification_status = "skipped"
+            entry.classification_error = None
+            return {"status": "skipped"}
         entry.classification_status = status
         entry.classification_error = error
         entry.classified_at = datetime.now(UTC)
