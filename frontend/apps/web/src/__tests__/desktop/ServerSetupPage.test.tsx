@@ -130,6 +130,37 @@ describe('ServerSetupPage & serverConfigStore', () => {
     })
   })
 
+  it.each(['rejects', 'returns false'])(
+    'allows retry when saving without testing %s',
+    async (failure) => {
+      const setApiUrl = vi.fn().mockResolvedValue(true)
+      if (failure === 'rejects') {
+        setApiUrl.mockRejectedValueOnce(new Error('Failed to persist configuration'))
+      } else {
+        setApiUrl.mockResolvedValueOnce(false)
+      }
+      const testServerConnection = vi.fn().mockResolvedValue({ ok: false, errorCode: 'timeout' })
+      registerDesktopBridge(createMockBridge({ setApiUrl, testServerConnection }))
+      render(<ServerSetupPage />)
+
+      const input = screen.getByLabelText('config.serverUrl')
+      fireEvent.change(input, { target: { value: 'https://glean.example.com' } })
+      fireEvent.submit(input.closest('form')!)
+
+      fireEvent.click(await screen.findByRole('button', { name: 'config.setup.saveAnyway' }))
+      expect(await screen.findByText('config.saveFailed')).toBeInTheDocument()
+      expect(input).toBeEnabled()
+
+      const retry = screen.getByRole('button', { name: 'config.setup.saveAnyway' })
+      expect(retry).toBeEnabled()
+      fireEvent.click(retry)
+
+      await waitFor(() => expect(useServerConfigStore.getState().isConfigured).toBe(true))
+      expect(setApiUrl).toHaveBeenCalledTimes(2)
+      expect(testServerConnection).toHaveBeenCalledOnce()
+    }
+  )
+
   it('clears tokens when switching to a different server URL', async () => {
     const bridge = createMockBridge({
       getApiUrl: vi.fn().mockResolvedValue('https://old.example.com'),

@@ -58,6 +58,16 @@ export function ServerSetupPage() {
   const normalized = normalizeApiUrl(trimmed)
   const showNormalizedPreview = Boolean(trimmed && normalized && normalized !== trimmed)
 
+  const persistServerUrl = async (canSaveAnyway: boolean) => {
+    try {
+      const result = await saveServerUrl(normalized)
+      if (result.saved) return
+    } catch {
+      // A native persistence error is shown the same way as a rejected save.
+    }
+    setStatus({ kind: 'error', message: t('config.saveFailed'), canSaveAnyway })
+  }
+
   const handleConnect = async (e: React.FormEvent) => {
     e.preventDefault()
 
@@ -86,7 +96,6 @@ export function ServerSetupPage() {
           message: mapped.params ? t(mapped.key, mapped.params) : t(mapped.key),
           canSaveAnyway: true,
         })
-        setIsSubmitting(false)
         return
       }
 
@@ -96,17 +105,14 @@ export function ServerSetupPage() {
         version: health.version,
       })
 
-      const result = await saveServerUrl(normalized)
-      if (!result.saved) {
-        setStatus({ kind: 'error', message: t('config.saveFailed') })
-        setIsSubmitting(false)
-      }
+      await persistServerUrl(false)
     } catch {
       setStatus({
         kind: 'error',
         message: t('config.connectionFailed'),
         canSaveAnyway: true,
       })
+    } finally {
       setIsSubmitting(false)
     }
   }
@@ -117,9 +123,9 @@ export function ServerSetupPage() {
       return
     }
     setIsSubmitting(true)
-    const result = await saveServerUrl(normalized)
-    if (!result.saved) {
-      setStatus({ kind: 'error', message: t('config.saveFailed') })
+    try {
+      await persistServerUrl(true)
+    } finally {
       setIsSubmitting(false)
     }
   }
