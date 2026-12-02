@@ -25,21 +25,25 @@ interface TagState {
   reset: () => void
 }
 
+let resetVersion = 0
+
 export const useTagStore = create<TagState>((set, get) => ({
   tags: [],
   loading: false,
   error: null,
 
   fetchTags: async () => {
+    const version = resetVersion
     set({ loading: true, error: null })
     try {
       const response = await tagService.getTags()
+      if (version !== resetVersion) return
       set({ tags: response.tags })
     } catch (err) {
-      set({ error: 'Failed to load tags' })
+      if (version === resetVersion) set({ error: 'Failed to load tags' })
       logger.error('Failed to fetch tags:', err)
     } finally {
-      set({ loading: false })
+      if (version === resetVersion) set({ loading: false })
     }
   },
 
@@ -114,6 +118,7 @@ export const useTagStore = create<TagState>((set, get) => ({
   },
 
   reset: () => {
+    resetVersion++
     set({
       tags: [],
       loading: false,

@@ -28,6 +28,8 @@ import {
 } from '@glean/api-client'
 import { useServerConfigStore } from '../stores/serverConfigStore'
 import { useAuthStore } from '../stores/authStore'
+import { resetUserData } from '../stores/resetUserData'
+import { clearSubscriptionCache } from '../hooks/useSubscriptions'
 
 const logger = createNamedLogger({ name: 'ApiConfigDialog' })
 
@@ -182,6 +184,8 @@ export function ApiConfigDialog({ children, onSaved }: ApiConfigDialogProps) {
 
         if (result.changed) {
           queryClient.clear()
+          clearSubscriptionCache()
+          resetUserData()
           setUser(null)
         }
 

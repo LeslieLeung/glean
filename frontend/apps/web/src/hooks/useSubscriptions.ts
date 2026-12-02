@@ -50,7 +50,7 @@ export function useAllSubscriptions() {
 
   const query = useQuery({
     queryKey: subscriptionKeys.sync(),
-    queryFn: async (): Promise<Subscription[]> => {
+    queryFn: async ({ signal }): Promise<Subscription[]> => {
       // Get cached data from localStorage
       const cachedData = localStorage.getItem(SUBSCRIPTIONS_CACHE_KEY)
       const cachedEtag = etagRef.current
@@ -59,6 +59,8 @@ export function useAllSubscriptions() {
         const result = await feedService.syncAllSubscriptions(
           cachedData ? cachedEtag || undefined : undefined
         )
+
+        if (signal.aborted) return []
 
         if (result.data) {
           // Data changed, update cache

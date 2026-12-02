@@ -18,7 +18,7 @@ import {
 } from '@glean/ui'
 import type { Subscription, TagWithCounts, FolderTreeNode } from '@glean/types'
 import { useAuthStore } from '../stores/authStore'
-import { useBookmarkStore } from '../stores/bookmarkStore'
+import { resetUserData } from '../stores/resetUserData'
 import { useFolderStore } from '../stores/folderStore'
 import { useTagStore } from '../stores/tagStore'
 import {
@@ -57,9 +57,6 @@ const SIDEBAR_STORAGE_KEY = 'glean-sidebar-width'
 export function Layout() {
   const { t } = useTranslation('feeds')
   const { user, logout } = useAuthStore()
-  const { reset: resetBookmarks } = useBookmarkStore()
-  const { reset: resetFolders } = useFolderStore()
-  const { reset: resetTags } = useTagStore()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const location = useLocation()
@@ -201,11 +198,9 @@ export function Layout() {
 
   const handleLogout = async () => {
     await logout()
-    resetBookmarks()
-    resetFolders()
-    resetTags()
-    clearSubscriptionCache()
+    resetUserData()
     queryClient.clear()
+    clearSubscriptionCache()
     navigate('/login')
   }
 
