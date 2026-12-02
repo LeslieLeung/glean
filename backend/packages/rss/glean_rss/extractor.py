@@ -8,7 +8,7 @@ import asyncio
 from collections.abc import Mapping
 from functools import partial
 from typing import cast
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin
 
 import httpx
 from bs4 import BeautifulSoup
@@ -22,7 +22,7 @@ from .safe_http import (
     safe_async_client,
     safe_fetch_bytes,
 )
-from .sanitizer import sanitize_html
+from .sanitizer import sanitize_html, sanitize_url
 
 # Minimum content length threshold for successful extraction.
 # 100 characters is chosen as a reasonable minimum to avoid storing
@@ -30,10 +30,51 @@ from .sanitizer import sanitize_html
 MIN_CONTENT_LENGTH = 100
 
 
-def _is_relative_url(url: str) -> bool:
-    """Check if a URL is relative."""
-    parsed = urlparse(url)
-    return not parsed.scheme and not parsed.netloc
+def _resolve_article_url(value: str, base_url: str, *, image: bool = False) -> str | None:
+    if not value.strip():
+        return None
+    try:
+        return sanitize_url(
+            urljoin(base_url, value), allow_mailto=not image, allow_data_image=image
+        )
+    except ValueError:
+        return None
+
+
+def _resolve_article_urls(soup: BeautifulSoup, base_url: str) -> None:
+    ids = {value for node in soup.select("[id]") if isinstance(value := node.get("id"), str)}
+    for link in soup.select("a[href]"):
+        value = str(link["href"]).strip()
+        if value.startswith("#") and unquote(value[1:]) in ids:
+            continue
+        link["href"] = _resolve_article_url(value, base_url) or ""
+
+    for node in soup.select("img, picture source"):
+        if node.name == "img":
+            src = _resolve_article_url(str(node.get("src", "")), base_url, image=True)
+            lazy_sources: list[str] = []
+            for attr in ("data-src", "data-original", "data-lazy-src"):
+                value = node.get(attr)
+                if isinstance(value, str):
+                    lazy_src = _resolve_article_url(value, base_url, image=True)
+                    node[attr] = lazy_src or ""
+                    if lazy_src:
+                        lazy_sources.append(lazy_src)
+            if lazy_sources and (
+                not src or src.startswith("data:") or "placeholder" in src.lower()
+            ):
+                src = lazy_sources[0]
+            node["src"] = src or ""
+
+        srcset = node.get("srcset") or node.get("data-srcset")
+        if not isinstance(srcset, str):
+            continue
+        candidates: list[str] = []
+        for candidate in srcset.split(","):
+            parts = candidate.split()
+            if parts and (url := _resolve_article_url(parts[0], base_url, image=True)):
+                candidates.append(" ".join([url, *parts[1:]]))
+        node["srcset"] = ", ".join(candidates)
 
 
 def _convert_backticks_to_code(soup: BeautifulSoup) -> None:
@@ -106,59 +147,8 @@ async def postprocess_html(html: str, base_url: str | None = None) -> str:
     def _process() -> str:
         soup = BeautifulSoup(html, "html.parser")
 
-        # Fix relative URLs for images
         if base_url:
-            for img in soup.find_all("img"):
-                src = img.get("src")
-                if isinstance(src, str) and _is_relative_url(src):
-                    img["src"] = urljoin(base_url, src)
-                # Also handle data-src for lazy-loaded images
-                data_src = img.get("data-src")
-                if isinstance(data_src, str) and _is_relative_url(data_src):
-                    img["data-src"] = urljoin(base_url, data_src)
-                    # If src is missing or a placeholder, use data-src
-                    if not src or (
-                        isinstance(src, str) and ("data:" in src or "placeholder" in src)
-                    ):
-                        img["src"] = urljoin(base_url, data_src)
-                # Handle srcset attribute on img elements (used by Astro, responsive images, etc.)
-                img_srcset = img.get("srcset")
-                if isinstance(img_srcset, str):
-                    img_srcset_parts = img_srcset.split(",")
-                    img_srcset_fixed: list[str] = []
-                    for img_srcset_part in img_srcset_parts:
-                        img_srcset_part = img_srcset_part.strip()
-                        if img_srcset_part:
-                            img_url_parts = img_srcset_part.split()
-                            if img_url_parts and _is_relative_url(img_url_parts[0]):
-                                img_url_parts[0] = urljoin(base_url, img_url_parts[0])
-                            img_srcset_fixed.append(" ".join(img_url_parts))
-                    img["srcset"] = ", ".join(img_srcset_fixed)
-
-            # Fix relative URLs for links
-            for a in soup.find_all("a"):
-                href = a.get("href")
-                if isinstance(href, str) and _is_relative_url(href):
-                    a["href"] = urljoin(base_url, href)
-
-            # Fix relative URLs for source tags (picture elements)
-            for source in soup.find_all("source"):
-                source_srcset = source.get("srcset")
-                if (
-                    isinstance(source_srcset, str)
-                    and source_srcset.split()
-                    and _is_relative_url(source_srcset.split()[0])
-                ):
-                    # srcset can have multiple URLs with sizes, handle them all
-                    source_parts = source_srcset.split(",")
-                    source_fixed_parts: list[str] = []
-                    for source_part in source_parts:
-                        source_part = source_part.strip()
-                        if source_part:
-                            source_url_parts = source_part.split()
-                            source_url_parts[0] = urljoin(base_url, source_url_parts[0])
-                            source_fixed_parts.append(" ".join(source_url_parts))
-                    source["srcset"] = ", ".join(source_fixed_parts)
+            _resolve_article_urls(soup, base_url)
 
         # Convert backtick-wrapped text to <code> tags using proper HTML parsing
         _convert_backticks_to_code(soup)

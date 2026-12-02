@@ -26,6 +26,10 @@ services:
       dockerfile: Dockerfile
     image: glean-backend:local
 
+  firecrawl-local:
+    build: ./backend/firecrawl_local
+    image: glean-firecrawl-local:local
+
 volumes:
   postgres_test_data:
   redis_test_data:

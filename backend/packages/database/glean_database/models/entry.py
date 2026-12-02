@@ -67,6 +67,7 @@ class Entry(Base, TimestampMixin):
     author: Mapped[str | None] = mapped_column(String(200))
     content: Mapped[str | None] = mapped_column(Text)
     summary: Mapped[str | None] = mapped_column(Text)
+    fulltext_source: Mapped[str | None] = mapped_column(String(16))
 
     # Metadata
     guid: Mapped[str | None] = mapped_column(String(500), index=True)

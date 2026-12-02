@@ -5,6 +5,7 @@ Background tasks for fetching and parsing RSS feeds.
 """
 
 import asyncio
+import os
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -13,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from glean_core import get_logger
+from glean_core.article_jobs import queue_public_article
 from glean_core.feed_jobs import FEED_QUEUE_EXPIRY_SECONDS, feed_job_id
 from glean_core.published_at import effective_published_at, publication_time_was_replaced
 from glean_core.schemas.config import EmbeddingConfig, VectorizationStatus
@@ -99,6 +101,8 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
     # so the embedding worker can see the newly inserted entries.
     pending_embedding_ids: list[str] = []
     new_article_ids: list[tuple[str, bool]] = []
+    public_article_ids: list[str] = []
+    use_firecrawl = bool(os.getenv("GLEAN_FIRECRAWL_URL"))
     article_subscriptions: list[tuple[str, bool]] = []
     fetch_result_dict: dict[str, str | int] = {"status": "error", "message": "Unknown"}
 
@@ -247,7 +251,8 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                 # Determine content: fetch full text if feed only provides summary
                 entry_content: str | None = None
                 if (
-                    not parsed_entry.has_full_content
+                    not use_firecrawl
+                    and not parsed_entry.has_full_content
                     and parsed_entry.url
                     and fulltext_fetches < MAX_FULLTEXT_PER_FETCH
                 ):
@@ -283,6 +288,11 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                         parsed_entry.content, base_url=parsed_entry.url
                     )
 
+                has_feed_fulltext = bool(
+                    parsed_entry.has_full_content
+                    and entry_content
+                    and parsed_entry.content != parsed_entry.summary
+                )
                 # Create new entry
                 entry = Entry(
                     feed_id=feed.id,
@@ -292,6 +302,7 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                     author=parsed_entry.author,
                     content=entry_content,
                     summary=parsed_entry.summary,
+                    fulltext_source="feed" if has_feed_fulltext else None,
                     published_at=published_at,
                 )
                 try:
@@ -316,6 +327,8 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                 new_entries += 1
                 if parsed_entry.url:
                     new_article_ids.append((entry.id, parsed_entry.has_full_content))
+                    if use_firecrawl and not has_feed_fulltext:
+                        public_article_ids.append(entry.id)
 
                 # M3: Collect entry ID for embedding (enqueued after commit)
                 if should_embed:
@@ -439,6 +452,11 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
             fetch_result_dict = {"status": "error", "feed_id": feed_id, "message": str(e)}
 
     if fetch_result_dict["status"] == "success":
+        for entry_id in public_article_ids[:MAX_FULLTEXT_PER_FETCH]:
+            try:
+                await queue_public_article(ctx["redis"], entry_id)
+            except Exception:
+                logger.warning("Could not queue public article fetch", extra={"entry_id": entry_id})
         for subscription_id, force in article_subscriptions:
             candidates = [
                 (entry_id, has_fulltext)

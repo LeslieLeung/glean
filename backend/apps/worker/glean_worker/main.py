@@ -14,6 +14,7 @@ from arq.cron import CronJob
 from arq.worker import Function
 
 from glean_core import arq_json_deserializer, arq_json_serializer, get_logger, init_logging
+from glean_core.article_jobs import ARTICLE_RESULT_SECONDS
 from glean_core.feed_jobs import FEED_RESULT_SECONDS
 from glean_database.session import init_database
 from glean_vector.clients.vector_store import create_vector_store_client
@@ -133,6 +134,7 @@ def get_oss_functions() -> list[TaskFunction | Function]:
         func(feed_fetcher.fetch_feed_task, keep_result=FEED_RESULT_SECONDS),
         feed_fetcher.fetch_all_feeds,
         article_fetch.fetch_subscription_articles,
+        func(article_fetch.fetch_public_article, keep_result=ARTICLE_RESULT_SECONDS, max_tries=1),
         func(jev_classification.classify_entry, keep_result=0, max_tries=3),
         jev_classification.enqueue_jev_classifications,
         cleanup.cleanup_read_later,

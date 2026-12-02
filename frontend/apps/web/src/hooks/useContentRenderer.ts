@@ -21,29 +21,35 @@ export function useContentRenderer(content?: string) {
 
     highlightArticleCode(contentRef.current)
 
-    // Initialize lightGallery for images
-    const images = contentRef.current.querySelectorAll('img')
-    if (images.length > 0) {
-      // Wrap images in anchors if they aren't already
-      images.forEach((img) => {
-        const safeSrc = toSafeImageUrl(img.getAttribute('src') || img.src)
-        if (!safeSrc) return
-        if (img.parentElement?.tagName !== 'A') {
-          const anchor = document.createElement('a')
-          anchor.className = 'glean-lg-item'
-          anchor.href = safeSrc
-          anchor.rel = 'noopener noreferrer'
-          anchor.setAttribute('data-src', safeSrc)
-          if (img.alt) {
-            anchor.setAttribute('data-sub-html', `<h4>${escapeHtml(img.alt)}</h4>`)
-          }
-          img.parentNode?.insertBefore(anchor, img)
-          anchor.appendChild(img)
-        }
-      })
+    const article = contentRef.current
+    article.querySelectorAll('table').forEach((table) => {
+      if (table.parentElement?.classList.contains('article-table-scroll')) return
+      const wrapper = document.createElement('div')
+      wrapper.className = 'article-table-scroll'
+      table.before(wrapper)
+      wrapper.appendChild(table)
+    })
 
-      // Initialize lightGallery
-      galleryRef.current = lightGallery(contentRef.current, {
+    article.querySelectorAll('img').forEach((img) => {
+      const media = img.parentElement?.tagName === 'PICTURE' ? img.parentElement : img
+      if (media.closest('a')) return
+      const safeUrl = toSafeImageUrl(img.getAttribute('src') || img.currentSrc)
+      if (!safeUrl) return
+
+      const anchor = document.createElement('a')
+      anchor.href = safeUrl
+      anchor.rel = 'noopener noreferrer'
+      anchor.className = 'glean-lg-item'
+      anchor.setAttribute('data-src', safeUrl)
+      if (img.alt) {
+        anchor.setAttribute('data-sub-html', `<h4>${escapeHtml(img.alt)}</h4>`)
+      }
+      media.before(anchor)
+      anchor.appendChild(media)
+    })
+
+    if (article.querySelector('a.glean-lg-item')) {
+      galleryRef.current = lightGallery(article, {
         selector: 'a.glean-lg-item',
         getCaptionFromTitleOrAlt: false,
         speed: 500,

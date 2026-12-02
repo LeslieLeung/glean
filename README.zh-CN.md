@@ -125,6 +125,12 @@ curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/.env.example
 选择 System One 模型服务（Jev、Cloudflare Workers AI 的 Clef、Laya 或自定义 System One 兼容服务），
 填写连接信息并测试连接后启用检测，结果会显示在阅读列表卡片上。
 
+### 自动补全文章
+
+默认 Docker 部署通过 Firecrawl Local 补全公开文章。抓取期间先显示已有 RSS 内容，取得正文后会缓存并更新阅读页。打开旧文章时也会检查能否补全。内置服务通过 HTTP 在本地抓取，并关闭云端回退。抓取失败时会使用 Glean 原有的提取流程，有可选 Chromium 渲染服务时会尝试使用它。
+
+非 Compose 部署可在 API 和 worker 设置 `GLEAN_FIRECRAWL_URL` 来启用服务。如果服务要求认证，在 worker 设置 `GLEAN_FIRECRAWL_TOKEN`。在 Compose 中设置空值 `GLEAN_FIRECRAWL_URL=` 可以停用 Firecrawl 抓取。
+
 ### 单源文章抓取规则
 
 打开 **订阅管理 → 编辑 → 文章抓取规则**。开启 **强制全文抓取** 后，即使 RSS 已提供正文，Glean 也会访问文章页。填写 CSS 选择器可提取首个匹配的元素，留空则使用 Readability。规则对新入库的文章生效。自定义提取失败时显示默认文章内容。

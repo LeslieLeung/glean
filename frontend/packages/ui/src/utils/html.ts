@@ -43,6 +43,27 @@ const ALLOWED_ARTICLE_TAGS = [
   'figcaption',
   'picture',
   'source',
+  'caption',
+  'colgroup',
+  'col',
+  'sub',
+  'sup',
+  'mark',
+  'small',
+  'dl',
+  'dt',
+  'dd',
+  'abbr',
+  'cite',
+  'del',
+  'ins',
+  'time',
+  'kbd',
+  'samp',
+  'var',
+  'ruby',
+  'rt',
+  'rp',
 ]
 
 const FORBIDDEN_ARTICLE_TAGS = [
@@ -81,6 +102,13 @@ const ALLOWED_ARTICLE_ATTRS = [
   'decoding',
   'type',
   'media',
+  'colspan',
+  'rowspan',
+  'scope',
+  'start',
+  'datetime',
+  'dir',
+  'lang',
 ]
 
 let purifyHookRegistered = false

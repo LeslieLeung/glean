@@ -56,6 +56,7 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-glean}:${POSTGRES_PASSWORD:-glean}@postgres:5432/${POSTGRES_DB:-glean}
       REDIS_URL: redis://redis:6379/0
+      GLEAN_FIRECRAWL_URL: ${GLEAN_FIRECRAWL_URL-http://firecrawl-local:3002}
       SECRET_KEY: ${SECRET_KEY:-}
       CORS_ORIGINS: '${CORS_ORIGINS:-["http://localhost", "http://localhost:3000", "http://localhost:3001"]}'
       DEBUG: ${DEBUG:-false}
@@ -120,6 +121,8 @@ services:
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-glean}:${POSTGRES_PASSWORD:-glean}@postgres:5432/${POSTGRES_DB:-glean}
       REDIS_URL: redis://redis:6379/0
+      GLEAN_FIRECRAWL_URL: ${GLEAN_FIRECRAWL_URL-http://firecrawl-local:3002}
+      GLEAN_FIRECRAWL_TOKEN: ${GLEAN_FIRECRAWL_TOKEN:-glean-private-network}
       SECRET_KEY: ${SECRET_KEY:-}
       VECTOR_BACKEND: milvus
       # Milvus configuration
@@ -154,8 +157,22 @@ services:
         condition: service_healthy
     networks:
       - glean-network
+      - firecrawl-control
     restart: unless-stopped
     command: ["uv", "run", "--no-sync", "arq", "glean_worker.main.WorkerSettings"]
+
+  firecrawl-local:
+    image: ghcr.io/leslieleung/glean-firecrawl-local:${IMAGE_TAG:-latest}
+    environment:
+      FIRECRAWL_CLOUD: "off"
+      FIRECRAWL_LOCAL_TOKEN: ${GLEAN_FIRECRAWL_TOKEN:-glean-private-network}
+    init: true
+    mem_limit: 512m
+    pids_limit: 64
+    networks:
+      - firecrawl-control
+      - firecrawl-egress
+    restart: unless-stopped
 
   web:
     image: ghcr.io/leslieleung/glean-web:${IMAGE_TAG:-latest}
@@ -250,5 +267,8 @@ volumes:
   milvus_data:
 
 networks:
+  firecrawl-control:
+    internal: true
+  firecrawl-egress:
   glean-network:
     driver: bridge
