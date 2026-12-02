@@ -11,6 +11,7 @@ from .bookmark_service import BookmarkService
 from .entry_service import EntryService
 from .feed_service import FeedService
 from .folder_service import FolderService
+from .ingest_service import FeedIngestService
 from .preference_service import PreferenceService
 from .system_config_service import SystemConfigService
 from .tag_service import TagService
@@ -24,6 +25,7 @@ __all__ = [
     "AuthService",
     "UserService",
     "FeedService",
+    "FeedIngestService",
     "EntryService",
     # M2 services
     "BookmarkService",

@@ -19,7 +19,7 @@ from glean_core.feed_jobs import FEED_QUEUE_EXPIRY_SECONDS, feed_job_id
 from glean_core.published_at import effective_published_at, publication_time_was_replaced
 from glean_core.schemas.config import EmbeddingConfig, VectorizationStatus
 from glean_core.services import TypedConfigService
-from glean_database.models import Entry, Feed, FeedStatus, Subscription
+from glean_database.models import Entry, Feed, FeedSourceType, FeedStatus, Subscription
 from glean_database.session import get_session_context
 from glean_rss import fetch_and_extract_fulltext, fetch_feed, parse_feed, postprocess_html
 from glean_vector.config import is_active_embedding_model, is_active_vector_backend
@@ -116,6 +116,10 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
             if not feed:
                 logger.error("Feed not found", extra={"feed_id": feed_id})
                 return {"status": "error", "message": "Feed not found"}
+
+            if feed.source_type == FeedSourceType.VIRTUAL.value:
+                logger.info("Skipping HTTP fetch for virtual feed", extra={"feed_id": feed_id})
+                return {"status": "skipped", "feed_id": feed_id, "new_entries": 0}
 
             logger.info("Fetching feed", extra={"feed_id": feed_id, "url": feed.url})
 
@@ -503,6 +507,7 @@ async def fetch_all_feeds(ctx: dict[str, Any]) -> dict[str, int]:
         # Get all active feeds that are due for fetching
         now = datetime.now(UTC)
         stmt = select(Feed).where(
+            Feed.source_type == FeedSourceType.RSS.value,
             Feed.status == FeedStatus.ACTIVE,
             (Feed.next_fetch_at.is_(None)) | (Feed.next_fetch_at <= now),
         )

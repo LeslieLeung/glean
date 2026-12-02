@@ -5,10 +5,93 @@ Request and response models for feed-related operations.
 """
 
 from datetime import datetime
+from typing import Any
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from .article_fetch import ArticleFetchRuleUpdate
+
+
+def _validate_optional_http_url(value: str | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc:
+        raise ValueError("URL must be a valid http(s) URL")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValueError("URLs must not contain credentials")
+    return cleaned
+
+
+class VirtualFeedIngestConfig(BaseModel):
+    """Per-feed configuration for virtual (push-ingested) feeds."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default_author: str | None = Field(default=None, max_length=200)
+    enable_embedding: bool = True
+    skip_classification: bool = True
+    auto_fetch_fulltext: bool = False
+    retention_max_entries: int | None = Field(default=None, ge=10, le=50000)
+
+
+class CreateVirtualFeedRequest(BaseModel):
+    """Create a creator-private virtual feed for external ingestion."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(..., min_length=1, max_length=500)
+    description: str | None = Field(default=None, max_length=2000)
+    icon_url: str | None = Field(default=None, max_length=500)
+    site_url: str | None = Field(default=None, max_length=2000)
+    language: str | None = Field(default=None, max_length=10)
+    folder_id: str | None = None
+    ingest_config: VirtualFeedIngestConfig | None = None
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be empty")
+        return cleaned
+
+    @field_validator("icon_url", "site_url")
+    @classmethod
+    def validate_urls(cls, value: str | None) -> str | None:
+        return _validate_optional_http_url(value)
+
+
+class UpdateVirtualFeedRequest(BaseModel):
+    """Update metadata or ingest settings of an owned virtual feed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=500)
+    description: str | None = Field(default=None, max_length=2000)
+    icon_url: str | None = Field(default=None, max_length=500)
+    site_url: str | None = Field(default=None, max_length=2000)
+    language: str | None = Field(default=None, max_length=10)
+    ingest_config: VirtualFeedIngestConfig | None = None
+
+    @field_validator("title")
+    @classmethod
+    def validate_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Title cannot be empty")
+        return cleaned
+
+    @field_validator("icon_url", "site_url")
+    @classmethod
+    def validate_urls(cls, value: str | None) -> str | None:
+        return _validate_optional_http_url(value)
 
 
 class FeedBase(BaseModel):
@@ -26,6 +109,9 @@ class FeedResponse(BaseModel):
 
     id: str
     url: str
+    source_type: str = "rss"
+    owner_user_id: str | None = None
+    ingest_config: dict[str, Any] | None = None
     title: str | None
     site_url: str | None
     description: str | None

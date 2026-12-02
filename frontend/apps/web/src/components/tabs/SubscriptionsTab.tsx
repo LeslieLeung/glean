@@ -5,6 +5,7 @@ import { toSafeExternalUrl } from '../../lib/html'
 import {
   Alert,
   AlertDescription,
+  Badge,
   Button,
   Input,
   Skeleton,
@@ -375,20 +376,31 @@ export function SubscriptionsTab() {
                     )}
                   >
                     <div className="flex min-w-0 flex-1 gap-3">
-                      <FeedIcon src={subscription.feed.icon_url} className="mt-1 size-5 rounded" />
+                      <FeedIcon
+                        src={subscription.feed.icon_url}
+                        sourceType={subscription.feed.source_type}
+                        className="mt-1 size-5 rounded"
+                      />
                       <div className="flex min-w-0 flex-1 flex-col gap-2">
-                        <span
-                          className="truncate font-medium"
-                          title={
-                            subscription.custom_title ||
-                            subscription.feed.title ||
-                            subscription.feed.url
-                          }
-                        >
-                          {subscription.custom_title ||
-                            subscription.feed.title ||
-                            t('manager.untitled')}
-                        </span>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            className="truncate font-medium"
+                            title={
+                              subscription.custom_title ||
+                              subscription.feed.title ||
+                              subscription.feed.url
+                            }
+                          >
+                            {subscription.custom_title ||
+                              subscription.feed.title ||
+                              t('manager.untitled')}
+                          </span>
+                          {subscription.feed.source_type === 'virtual' && (
+                            <Badge variant="secondary" size="sm" className="shrink-0">
+                              {t('dialogs.editFeed.virtualBadge')}
+                            </Badge>
+                          )}
+                        </div>
                         {toSafeExternalUrl(subscription.feed.url) ? (
                           <a
                             href={toSafeExternalUrl(subscription.feed.url)}
@@ -412,11 +424,15 @@ export function SubscriptionsTab() {
                           {folders.find((folder) => folder.id === subscription.folder_id)?.path ||
                             t('manager.ungrouped')}
                         </span>
-                        <FeedHealth feed={subscription.feed} />
+                        {subscription.feed.source_type !== 'virtual' && (
+                          <FeedHealth feed={subscription.feed} />
+                        )}
                       </div>
                     </div>
                     <div className="flex shrink-0 items-start gap-1">
-                      <FeedRefreshButton subscriptionId={subscription.id} />
+                      {subscription.feed.source_type !== 'virtual' && (
+                        <FeedRefreshButton subscriptionId={subscription.id} />
+                      )}
                       <Button
                         variant="ghost"
                         size="icon-sm"

@@ -1,5 +1,6 @@
 import type {
   ArticleFetchRules,
+  CreateVirtualFeedRequest,
   Subscription,
   FeedRefreshResponse,
   ValidateFeedResponse,
@@ -8,6 +9,7 @@ import type {
   SubscriptionListParams,
   DiscoverFeedRequest,
   UpdateSubscriptionRequest,
+  UpdateVirtualFeedRequest,
   OPMLImportResponse,
   BatchDeleteSubscriptionsRequest,
   BatchDeleteSubscriptionsResponse,
@@ -92,6 +94,20 @@ export class FeedService {
    */
   async discoverFeed(data: DiscoverFeedRequest): Promise<Subscription> {
     return this.client.post<Subscription>('/feeds/discover', data, { timeout: 35000 })
+  }
+
+  /**
+   * Create a creator-private virtual feed for external push ingestion.
+   */
+  async createVirtualFeed(data: CreateVirtualFeedRequest): Promise<Subscription> {
+    return this.client.post<Subscription>('/feeds/virtual', data)
+  }
+
+  /**
+   * Update metadata or ingest settings of an owned virtual feed.
+   */
+  async updateVirtualFeed(feedId: string, data: UpdateVirtualFeedRequest): Promise<Subscription> {
+    return this.client.patch<Subscription>(`/feeds/virtual/${feedId}`, data)
   }
 
   /**

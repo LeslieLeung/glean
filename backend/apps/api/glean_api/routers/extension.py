@@ -1,48 +1,34 @@
-"""Browser extension endpoints authenticated with personal API tokens."""
+"""Browser extension endpoints authenticated with scoped personal API tokens."""
 
 from typing import Annotated
 
 from arq.connections import ArqRedis
-from fastapi import APIRouter, Depends, HTTPException, Response, status
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi import APIRouter, Depends, Response, status
 from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from glean_core.schemas import DiscoverFeedRequest, UserResponse
 from glean_core.schemas.bookmark import BookmarkCreate
-from glean_core.services import APITokenService, BookmarkService, FeedService, UserService
+from glean_core.services import BookmarkService, FeedService
+from glean_database.models import APITokenScope
 
 from ..dependencies import (
-    get_api_token_service,
     get_bookmark_service,
     get_feed_service,
     get_redis_pool,
-    get_user_service,
 )
+from ..token_auth import AuthenticatedAPIToken, require_api_token_scope
 from .bookmarks import create_bookmark
 from .feeds import discover_feed_url
 
 router = APIRouter()
-api_key = HTTPBearer(scheme_name="GleanAPIKey", bearerFormat="glean_…")
+_require_extension_token = require_api_token_scope(APITokenScope.EXTENSION_WRITE)
 
 
 async def get_extension_user(
-    credentials: Annotated[HTTPAuthorizationCredentials, Depends(api_key)],
-    token_service: Annotated[APITokenService, Depends(get_api_token_service)],
-    user_service: Annotated[UserService, Depends(get_user_service)],
+    auth: Annotated[AuthenticatedAPIToken, Depends(_require_extension_token)],
 ) -> UserResponse:
-    """Identify the active account that owns the supplied API token."""
-    token = await token_service.verify_token(credentials.credentials)
-    if token is not None:
-        user = await user_service.get_user(token.user_id)
-        if user.is_active:
-            await token_service.update_last_used(token.id)
-            return user
-
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Invalid API key",
-        headers={"WWW-Authenticate": "Bearer"},
-    )
+    """Identify the active account that owns the supplied extension-scoped API token."""
+    return auth.user
 
 
 ExtensionUser = Annotated[UserResponse, Depends(get_extension_user)]

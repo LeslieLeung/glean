@@ -55,7 +55,9 @@ class TestSearchEntriesValidation:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{test_user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{test_user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 
@@ -80,7 +82,9 @@ class TestSearchEntriesValidation:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{test_user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{test_user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 
@@ -106,7 +110,9 @@ class TestSearchEntriesValidation:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{test_user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{test_user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 
@@ -134,7 +140,9 @@ class TestListEntriesByDateValidation:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{test_user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{test_user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 
@@ -158,7 +166,9 @@ class TestListEntriesByDateValidation:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{test_user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{test_user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 
@@ -182,7 +192,9 @@ class TestListEntriesByDateValidation:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{test_user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{test_user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 
@@ -255,7 +267,9 @@ class TestSearchEntriesLikeInjection:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 
@@ -331,7 +345,9 @@ class TestSearchEntriesLikeInjection:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 
@@ -409,7 +425,9 @@ class TestSubscriptionsN1Query:
 
         # Mock authentication
         access_token = AccessToken(
-            token="test-token", client_id="test-client", scopes=[f"user:{user.id}"]
+            token="test-token",
+            client_id="test-client",
+            scopes=[f"user:{user.id}", "scope:mcp:read"],
         )
         auth_context_var.set(AuthenticatedUser(access_token))
 

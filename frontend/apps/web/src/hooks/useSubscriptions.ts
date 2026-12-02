@@ -1,8 +1,10 @@
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query'
 import { feedService } from '@glean/api-client'
 import type {
+  CreateVirtualFeedRequest,
   DiscoverFeedRequest,
   UpdateSubscriptionRequest,
+  UpdateVirtualFeedRequest,
   BatchDeleteSubscriptionsRequest,
   SubscriptionListParams,
   Subscription,
@@ -143,6 +145,37 @@ export function useDiscoverFeed() {
     mutationFn: (data: DiscoverFeedRequest) => feedService.discoverFeed(data),
     onSuccess: () => {
       // Clear cache and invalidate all subscription queries
+      clearSubscriptionCache()
+      queryClient.invalidateQueries({ queryKey: subscriptionKeys.all })
+    },
+  })
+}
+
+/**
+ * Hook to create a creator-private virtual feed.
+ */
+export function useCreateVirtualFeed() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (data: CreateVirtualFeedRequest) => feedService.createVirtualFeed(data),
+    onSuccess: () => {
+      clearSubscriptionCache()
+      queryClient.invalidateQueries({ queryKey: subscriptionKeys.all })
+    },
+  })
+}
+
+/**
+ * Hook to update an owned virtual feed.
+ */
+export function useUpdateVirtualFeed() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: ({ feedId, data }: { feedId: string; data: UpdateVirtualFeedRequest }) =>
+      feedService.updateVirtualFeed(feedId, data),
+    onSuccess: () => {
       clearSubscriptionCache()
       queryClient.invalidateQueries({ queryKey: subscriptionKeys.all })
     },

@@ -31,7 +31,7 @@ from glean_api.reader_sync import (
 )
 from glean_core.services import APITokenService
 from glean_core.services.api_token_service import reader_login_name
-from glean_database.models import APIToken, User
+from glean_database.models import APIToken, APITokenScope, User
 from glean_database.session import get_session
 from glean_rss import sanitize_url
 
@@ -62,7 +62,7 @@ async def client_login(
     async with request.form(max_files=0, max_fields=20) as form:
         username, password = form.get("Email"), form.get("Passwd")
         token = await tokens.verify_token(password) if isinstance(password, str) else None
-    if token is not None:
+    if token is not None and token.has_scope(APITokenScope.READER_SYNC):
         user = await session.get_one(User, token.user_id)
         if username == reader_login_name(user):
             credential = f"{token.id}/{auth_signature(token)}"
@@ -91,6 +91,12 @@ async def authenticated_token(
             else:
                 token = await tokens.get_active_token(token_id)
                 if token is not None and hmac.compare_digest(auth_signature(token), signature):
+                    if not token.has_scope(APITokenScope.READER_SYNC):
+                        raise HTTPException(
+                            403,
+                            "API token lacks required scope: reader:sync",
+                            headers=NO_STORE,
+                        )
                     return token
     raise HTTPException(401, "Bad authentication", headers=NO_STORE)
 

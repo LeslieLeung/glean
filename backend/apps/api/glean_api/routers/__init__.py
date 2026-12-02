@@ -13,6 +13,7 @@ from . import (
     extension,
     feeds,
     folders,
+    ingest,
     preference,
     system,
     tags,
@@ -32,4 +33,5 @@ __all__ = [
     "system",
     "api_tokens",
     "extension",
+    "ingest",
 ]

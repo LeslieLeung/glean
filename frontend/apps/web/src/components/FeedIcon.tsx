@@ -1,16 +1,24 @@
 import { useState, type ImgHTMLAttributes } from 'react'
+import type { FeedSourceType } from '@glean/types'
 import { cn } from '@glean/ui'
-import { Rss } from 'lucide-react'
+import { Bot, Rss } from 'lucide-react'
 import { toSafeImageUrl } from '../lib/html'
 
 interface FeedIconProps {
   src: string | null | undefined
+  sourceType?: FeedSourceType
   className: string
   fallbackClassName?: string
   loading?: ImgHTMLAttributes<HTMLImageElement>['loading']
 }
 
-export function FeedIcon({ src, className, fallbackClassName, loading }: FeedIconProps) {
+export function FeedIcon({
+  src,
+  sourceType,
+  className,
+  fallbackClassName,
+  loading,
+}: FeedIconProps) {
   const url = toSafeImageUrl(src)
 
   return (
@@ -24,6 +32,7 @@ export function FeedIcon({ src, className, fallbackClassName, loading }: FeedIco
       <FeedIconContent
         key={url}
         url={url}
+        sourceType={sourceType}
         fallbackClassName={fallbackClassName}
         loading={loading}
       />
@@ -33,10 +42,12 @@ export function FeedIcon({ src, className, fallbackClassName, loading }: FeedIco
 
 function FeedIconContent({
   url,
+  sourceType,
   fallbackClassName,
   loading,
-}: Pick<FeedIconProps, 'fallbackClassName' | 'loading'> & { url?: string }) {
+}: Pick<FeedIconProps, 'sourceType' | 'fallbackClassName' | 'loading'> & { url?: string }) {
   const [status, setStatus] = useState<'loading' | 'loaded' | 'failed'>('loading')
+  const FallbackIcon = sourceType === 'virtual' ? Bot : Rss
 
   return (
     <>
@@ -55,7 +66,7 @@ function FeedIconContent({
         />
       )}
       {status !== 'loaded' && (
-        <Rss className={cn('text-muted-foreground size-full', fallbackClassName)} />
+        <FallbackIcon className={cn('text-muted-foreground size-full', fallbackClassName)} />
       )}
     </>
   )

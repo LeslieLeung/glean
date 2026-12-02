@@ -630,6 +630,7 @@ function SubscriptionRow({
       <div className="flex flex-1 items-center gap-3 overflow-hidden">
         <FeedIcon
           src={subscription.feed.icon_url}
+          sourceType={subscription.feed.source_type}
           className="bg-muted size-8 rounded"
           fallbackClassName="size-4"
         />

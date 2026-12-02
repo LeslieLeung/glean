@@ -102,6 +102,11 @@ class RedisKeys:
         return f"auth_rate_limit:{action}:{client_id}"
 
     @staticmethod
+    def ingest_rate_limit(token_id: str) -> str:
+        """Get virtual feed ingest rate-limit key per API token."""
+        return f"ingest_rate_limit:{token_id}"
+
+    @staticmethod
     def revoked_refresh_token(jti: str) -> str:
         """Key marking a consumed or revoked refresh token jti."""
         return f"revoked_refresh:{jti}"

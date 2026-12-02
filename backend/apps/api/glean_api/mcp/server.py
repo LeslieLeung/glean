@@ -4,7 +4,7 @@ Glean MCP Server.
 FastMCP server for exposing Glean functionality to LLM clients.
 """
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -23,19 +23,20 @@ from .auth import APITokenVerifier
 
 @dataclass
 class MCPContext:
-    """MCP application context with database session factory."""
+    """MCP application context with database session factory and optional Redis getter."""
 
     session_factory: Any
+    redis_getter: Callable[[], Any] | None = None
 
 
-@asynccontextmanager
-async def mcp_lifespan(_server: FastMCP) -> AsyncIterator[MCPContext]:
-    """
-    Manage MCP server lifecycle.
+def _make_mcp_lifespan(
+    redis_getter: Callable[[], Any] | None = None,
+) -> Callable[[FastMCP], Any]:
+    @asynccontextmanager
+    async def mcp_lifespan(_server: FastMCP) -> AsyncIterator[MCPContext]:
+        yield MCPContext(session_factory=get_session_context, redis_getter=redis_getter)
 
-    Provides the database session factory for tool operations.
-    """
-    yield MCPContext(session_factory=get_session_context)
+    return mcp_lifespan
 
 
 def _build_mcp_transport_security() -> TransportSecuritySettings:
@@ -129,7 +130,7 @@ def _build_mcp_transport_security() -> TransportSecuritySettings:
     )
 
 
-def create_mcp_server() -> FastMCP:
+def create_mcp_server(redis_getter: Callable[[], Any] | None = None) -> FastMCP:
     """
     Create and configure the MCP server.
 
@@ -147,16 +148,19 @@ def create_mcp_server() -> FastMCP:
         name="Glean MCP Server",
         instructions="""
 Glean is a personal knowledge management tool and RSS reader.
-Use these tools to search and retrieve articles from your subscribed feeds.
+Use these tools to search and retrieve articles from your subscribed feeds,
+and to manage or push entries into your virtual feeds.
 
 Available tools:
-- search_entries: Search articles by keyword, optionally filtered by feed
-- get_entry: Get full details of a specific article
-- list_entries_by_date: List articles within a date range
-- list_subscriptions: List your RSS feed subscriptions
+- search_entries: Search articles by keyword, optionally filtered by feed (requires mcp:read)
+- get_entry: Get full details of a specific article (requires mcp:read)
+- list_entries_by_date: List articles within a date range (requires mcp:read)
+- list_subscriptions: List your RSS and virtual feed subscriptions (requires mcp:read or feeds:ingest)
+- push_to_virtual_feed: Push an entry into a virtual feed (requires feeds:ingest)
+- create_virtual_feed: Create a new private virtual feed (requires feeds:manage)
         """.strip(),
         host="0.0.0.0",
-        lifespan=mcp_lifespan,
+        lifespan=_make_mcp_lifespan(redis_getter),
         auth=auth_settings,
         token_verifier=APITokenVerifier(),
         transport_security=_build_mcp_transport_security(),
@@ -165,11 +169,14 @@ Available tools:
     # Register tools
     from .tools.entries import get_entry, list_entries_by_date, search_entries
     from .tools.subscriptions import list_subscriptions
+    from .tools.virtual_feeds import create_virtual_feed, push_to_virtual_feed
 
     mcp.tool()(search_entries)
     mcp.tool()(get_entry)
     mcp.tool()(list_entries_by_date)
     mcp.tool()(list_subscriptions)
+    mcp.tool()(push_to_virtual_feed)
+    mcp.tool()(create_virtual_feed)
 
     return mcp
 

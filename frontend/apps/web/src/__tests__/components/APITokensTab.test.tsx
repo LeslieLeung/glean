@@ -11,7 +11,13 @@ vi.mock('@glean/api-client', () => ({
   apiTokenService: {
     getTokens: vi.fn(),
     createToken: vi.fn(),
+    updateToken: vi.fn(),
     revokeToken: vi.fn(),
+  },
+  feedService: {
+    syncAllSubscriptions: vi
+      .fn()
+      .mockResolvedValue({ data: { items: [], etag: 'e1' }, etag: 'e1' }),
   },
 }))
 
@@ -42,6 +48,9 @@ const activeToken: APIToken = {
   id: 'token-1',
   name: 'Claude Desktop',
   token_prefix: 'glean_abcdefghij',
+  scopes: ['mcp:read', 'reader:sync', 'extension:write'],
+  scoped_feed_ids: null,
+  supports_fever: true,
   last_used_at: '2026-12-01T10:00:00Z',
   expires_at: null,
   created_at: '2026-11-01T00:00:00Z',
@@ -51,6 +60,9 @@ const expiredToken: APIToken = {
   id: 'token-2',
   name: 'Old Reader',
   token_prefix: 'glean_1234567890',
+  scopes: ['reader:sync'],
+  scoped_feed_ids: null,
+  supports_fever: true,
   last_used_at: null,
   expires_at: '2020-01-01T00:00:00Z',
   created_at: '2019-11-01T00:00:00Z',
@@ -124,6 +136,8 @@ describe('APITokensTab', () => {
       expect(apiTokenService.createToken).toHaveBeenCalledWith({
         name: 'Reeder iOS',
         expires_in_days: null,
+        scopes: ['mcp:read', 'reader:sync', 'extension:write'],
+        scoped_feed_ids: null,
       })
     )
 

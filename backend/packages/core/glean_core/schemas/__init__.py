@@ -7,6 +7,8 @@ from .api_token import (
     APITokenCreateResponse,
     APITokenListResponse,
     APITokenResponse,
+    APITokenUpdate,
+    TokenScope,
 )
 from .auth import LoginRequest, LogoutRequest, RefreshTokenRequest, RegisterRequest, TokenResponse
 from .bookmark import (
@@ -33,12 +35,15 @@ from .entry import EntryListResponse, EntryResponse, UpdateEntryStateRequest
 from .feed import (
     BatchDeleteSubscriptionsRequest,
     BatchDeleteSubscriptionsResponse,
+    CreateVirtualFeedRequest,
     DiscoverFeedRequest,
     FeedResponse,
     SubscriptionListResponse,
     SubscriptionResponse,
     SubscriptionSyncResponse,
     UpdateSubscriptionRequest,
+    UpdateVirtualFeedRequest,
+    VirtualFeedIngestConfig,
 )
 from .folder import (
     FolderCreate,
@@ -48,6 +53,13 @@ from .folder import (
     FolderTreeNode,
     FolderTreeResponse,
     FolderUpdate,
+)
+from .ingest import (
+    ContentFormat,
+    IngestBatchRequest,
+    IngestBatchResponse,
+    IngestEntryRequest,
+    IngestEntryResponse,
 )
 from .tag import (
     TagBatchRequest,
@@ -65,6 +77,8 @@ __all__ = [
     "APITokenCreateResponse",
     "APITokenListResponse",
     "APITokenResponse",
+    "APITokenUpdate",
+    "TokenScope",
     # Auth
     "LoginRequest",
     "LogoutRequest",
@@ -83,6 +97,15 @@ __all__ = [
     "UpdateSubscriptionRequest",
     "BatchDeleteSubscriptionsRequest",
     "BatchDeleteSubscriptionsResponse",
+    "CreateVirtualFeedRequest",
+    "UpdateVirtualFeedRequest",
+    "VirtualFeedIngestConfig",
+    # Ingest
+    "ContentFormat",
+    "IngestEntryRequest",
+    "IngestBatchRequest",
+    "IngestEntryResponse",
+    "IngestBatchResponse",
     # Entry
     "EntryResponse",
     "EntryListResponse",

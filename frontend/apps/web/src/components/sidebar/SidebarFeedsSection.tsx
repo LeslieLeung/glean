@@ -700,7 +700,11 @@ function SidebarFeedItem({
           onClick={onClick}
           className="touch-target-none flex h-5 min-w-0 flex-1 items-center gap-3"
         >
-          <FeedIcon src={subscription.feed.icon_url} className="size-4 rounded" />
+          <FeedIcon
+            src={subscription.feed.icon_url}
+            sourceType={subscription.feed.source_type}
+            className="size-4 rounded"
+          />
           <span className="min-w-0 flex-1 truncate text-left">
             {subscription.custom_title || subscription.feed.title || subscription.feed.url}
           </span>
