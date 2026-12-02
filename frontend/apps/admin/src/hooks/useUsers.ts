@@ -6,6 +6,7 @@ interface User {
   email: string
   username: string | null
   is_active: boolean
+  has_local_password: boolean
   created_at: string
   last_login_at: string | null
 }

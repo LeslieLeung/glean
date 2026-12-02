@@ -7,7 +7,7 @@ Pydantic models for admin API requests and responses.
 from datetime import datetime
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from glean_core.auth.password import MAX_BCRYPT_PASSWORD_BYTES
 
@@ -72,6 +72,7 @@ class UserListItem(BaseModel):
     email: str
     name: str | None
     is_active: bool
+    has_local_password: bool
     created_at: datetime
     last_login_at: datetime | None
 
@@ -90,6 +91,19 @@ class ToggleUserStatusRequest(BaseModel):
     """Toggle user status request schema."""
 
     is_active: bool
+
+
+class ResetUserPasswordRequest(BaseModel):
+    """Replacement credential for a user's local login."""
+
+    password: SecretStr = Field(min_length=8, max_length=72)
+
+    @field_validator("password")
+    @classmethod
+    def check_password_bytes(cls, value: SecretStr) -> SecretStr:
+        if len(value.get_secret_value().encode("utf-8")) > MAX_BCRYPT_PASSWORD_BYTES:
+            raise ValueError("Password must be at most 72 bytes")
+        return value
 
 
 class DashboardStatsResponse(BaseModel):
