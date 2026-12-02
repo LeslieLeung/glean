@@ -465,29 +465,28 @@ export default function BookmarksPage() {
             ) : viewMode === 'grid' ? (
               <div className="grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-3">
                 {bookmarks.map((bookmark, index) => (
-                  <div key={bookmark.id}>
-                    <BookmarkCard
-                      bookmark={bookmark}
-                      selectionMode={selectionMode}
-                      selected={selectedIds.includes(bookmark.id)}
-                      onToggleSelect={() => toggleSelection(bookmark.id)}
-                      onClick={() => handleBookmarkClick(bookmark)}
-                      onDelete={() => handleDelete(bookmark.id)}
-                      onEdit={() => setEditingBookmark(bookmark)}
-                      allTags={tags}
-                      onAddTag={async (bookmarkId, tagId) => {
-                        await bookmarkAddTag(bookmarkId, tagId)
-                      }}
-                      onRemoveTag={async (bookmarkId, tagId) => {
-                        await bookmarkRemoveTag(bookmarkId, tagId)
-                      }}
-                      onCreateTag={async (name) => {
-                        const tag = await createTag({ name })
-                        return tag?.id ?? null
-                      }}
-                      style={{ animationDelay: `${index * 0.05}s` }}
-                    />
-                  </div>
+                  <BookmarkCard
+                    key={bookmark.id}
+                    bookmark={bookmark}
+                    selectionMode={selectionMode}
+                    selected={selectedIds.includes(bookmark.id)}
+                    onToggleSelect={() => toggleSelection(bookmark.id)}
+                    onClick={() => handleBookmarkClick(bookmark)}
+                    onDelete={() => handleDelete(bookmark.id)}
+                    onEdit={() => setEditingBookmark(bookmark)}
+                    allTags={tags}
+                    onAddTag={async (bookmarkId, tagId) => {
+                      await bookmarkAddTag(bookmarkId, tagId)
+                    }}
+                    onRemoveTag={async (bookmarkId, tagId) => {
+                      await bookmarkRemoveTag(bookmarkId, tagId)
+                    }}
+                    onCreateTag={async (name) => {
+                      const tag = await createTag({ name })
+                      return tag?.id ?? null
+                    }}
+                    style={{ animationDelay: `${index * 0.05}s` }}
+                  />
                 ))}
               </div>
             ) : (
@@ -686,7 +685,7 @@ function BookmarkCard({
 
   return (
     <div
-      className={`card-hover animate-fade-in bg-card group relative overflow-hidden rounded-xl border p-4 transition-all ${selected ? 'border-primary ring-primary/20 ring-2' : 'border-border'}`}
+      className={`card-hover animate-fade-in bg-card group relative flex flex-col overflow-hidden rounded-xl border p-4 transition-all ${selected ? 'border-primary ring-primary/20 ring-2' : 'border-border'}`}
       style={style}
     >
       {selectionMode && (
@@ -829,7 +828,7 @@ function BookmarkCard({
       </div>
 
       {/* Footer */}
-      <div className="text-muted-foreground flex items-center justify-between text-xs">
+      <div className="text-muted-foreground mt-auto flex items-center justify-between text-xs">
         <div className="flex items-center gap-2">
           <ReadingDate value={bookmark.created_at} />
           {bookmark.entry_id && (
