@@ -1852,3 +1852,8 @@ body {
   scrollbar-width: none;
   /* Firefox */
 }
+
+.article-table-scroll {
+  max-width: 100%;
+  overflow-x: auto;
+}

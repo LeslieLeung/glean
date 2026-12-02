@@ -46,6 +46,7 @@ import { APITokensTab } from '../components/tabs/APITokensTab'
 import { ApiConfigDialog } from '../components/ApiConfigDialog'
 import { useServerConfigStore } from '../stores/serverConfigStore'
 import { isDesktopApp } from '@glean/api-client'
+import { ProfileEditDialog } from '../components/dialogs/ProfileEditDialog'
 import { useTranslation } from '@glean/i18n'
 
 /**
@@ -68,6 +69,7 @@ export default function SettingsPage() {
   const { apiUrl: desktopServerUrl } = useServerConfigStore()
   const [isSaving, setIsSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
+  const [profileSaved, setProfileSaved] = useState<'name' | 'password' | null>(null)
 
   useEffect(() => {
     if (!isWideLayout && sectionId) detailHeading.current?.focus({ preventScroll: true })
@@ -114,8 +116,7 @@ export default function SettingsPage() {
   }
 
   const renderProfile = () => {
-    // Display priority: username > name for display name
-    const displayName = user?.username || user?.name || t('profile.notSet')
+    const displayName = user?.name || user?.username || undefined
     // Display priority: email > phone for contact info
     const contactInfo = user?.email || user?.phone || t('profile.notSet')
 
@@ -130,9 +131,16 @@ export default function SettingsPage() {
             <div className="bg-primary/10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
               <User className="text-primary h-5 w-5" />
             </div>
-            <span className="text-foreground min-w-0 font-medium [overflow-wrap:anywhere]">
-              {displayName}
+            <span className="text-foreground min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">
+              {displayName || t('profile.notSet')}
             </span>
+            {user && (
+              <ProfileEditDialog
+                field="name"
+                name={displayName}
+                onSaved={() => setProfileSaved('name')}
+              />
+            )}
           </div>
         </div>
 
@@ -150,6 +158,26 @@ export default function SettingsPage() {
             </span>
           </div>
         </div>
+
+        {user?.has_local_password && (
+          <div className="animate-fade-in">
+            <Label className="text-muted-foreground mb-2 block text-sm font-medium">
+              {t('profile.password')}
+            </Label>
+            <div className="from-muted/50 to-muted/30 ring-border/50 hover:ring-primary/20 flex items-center justify-between gap-3 rounded-xl bg-gradient-to-br p-4 ring-1 transition-all">
+              <div className="bg-primary/10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
+                <Key className="text-primary h-5 w-5" />
+              </div>
+              <ProfileEditDialog field="password" onSaved={() => setProfileSaved('password')} />
+            </div>
+          </div>
+        )}
+
+        {profileSaved && (
+          <p role="status" className="text-muted-foreground text-sm">
+            {t(profileSaved === 'name' ? 'profile.nameSaved' : 'profile.passwordSaved')}
+          </p>
+        )}
 
         {/* Account Status */}
         <div className="animate-fade-in" style={{ animationDelay: '100ms' }}>

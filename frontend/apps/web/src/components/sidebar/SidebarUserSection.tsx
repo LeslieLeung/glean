@@ -21,15 +21,8 @@ export function SidebarUserSection({
 }: SidebarUserSectionProps) {
   const { t } = useTranslation('feeds')
 
-  // Display priority: username > name > email > phone > 'User'
-  const displayName = user?.username || user?.name || user?.email || user?.phone || 'User'
-  // Avatar initial: use first char from username/name/email/phone
-  const avatarInitial =
-    user?.username?.[0]?.toUpperCase() ||
-    user?.name?.[0]?.toUpperCase() ||
-    user?.email?.[0]?.toUpperCase() ||
-    user?.phone?.[0]?.toUpperCase() ||
-    'U'
+  const displayName = user?.name || user?.username || user?.email || user?.phone || 'User'
+  const avatarInitial = Array.from(displayName)[0].toUpperCase()
   // Show contact info (email/phone) if not already displayed as primary name
   const showContactInfo = user?.username || user?.name
   const contactInfo = showContactInfo ? user?.email || user?.phone : null

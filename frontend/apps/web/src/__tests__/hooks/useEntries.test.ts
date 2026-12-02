@@ -98,6 +98,18 @@ describe('useEntry', () => {
     expect(result.current.data).toEqual(entry)
   })
 
+  it('shows the excerpt, then refreshes to the completed article', async () => {
+    const excerpt = createMockEntry({ id: 'e1', content: 'Excerpt', fulltext_pending: true })
+    const article = createMockEntry({ id: 'e1', content: 'Full article', fulltext_pending: false })
+    vi.mocked(entryService.getEntry).mockResolvedValueOnce(excerpt).mockResolvedValue(article)
+    const { wrapper } = createQueryWrapper()
+
+    const { result } = renderHook(() => useEntry('e1'), { wrapper })
+
+    await waitFor(() => expect(result.current.data).toEqual(excerpt))
+    await waitFor(() => expect(result.current.data).toEqual(article), { timeout: 3000 })
+  })
+
   it('should not fetch when entryId is empty', () => {
     const { wrapper } = createQueryWrapper()
 

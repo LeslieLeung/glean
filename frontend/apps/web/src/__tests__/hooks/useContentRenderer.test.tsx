@@ -45,6 +45,19 @@ describe('useContentRenderer security hardening', () => {
     )
   })
 
+  it('keeps responsive images intact and lets wide tables scroll', () => {
+    const html =
+      '<picture><source srcset="large.png 2x"><img src="small.png"></picture>' +
+      '<table><caption>Reference</caption><tbody><tr><td>Cell</td></tr></tbody></table>'
+    const { container } = render(<TestReader html={html} />)
+
+    expect(container.querySelector('a.glean-lg-item > picture > source')).not.toBeNull()
+    expect(container.querySelector('a.glean-lg-item > picture > img')).not.toBeNull()
+    expect(container.querySelector('.article-table-scroll > table > caption')?.textContent).toBe(
+      'Reference'
+    )
+  })
+
   it('does not wrap SVG data images in lightGallery anchors', () => {
     const html = '<img src="data:image/svg+xml;base64,PHN2Zz4=" alt="bad">'
     const { container } = render(<TestReader html={html} />)

@@ -100,7 +100,13 @@ export class ApiClient {
         // Log error (but not for 304 Not Modified, which is a normal caching response)
         const status = error.response?.status
         if (status !== 304) {
-          logger.error(`API Error: ${status || 'Network Error'} ${originalRequest?.url}`, error)
+          const message = `API Error: ${status || 'Network Error'} ${originalRequest?.url}`
+          if (originalRequest?.url === '/auth/me/password') {
+            // The Axios error includes the request body and its password hashes.
+            logger.error(message)
+          } else {
+            logger.error(message, error)
+          }
         }
 
         // Let internal refresh calls surface directly to coordinateTokenRefresh without eagerly wiping shared tokens.

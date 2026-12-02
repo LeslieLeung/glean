@@ -26,6 +26,7 @@ from glean_core.schemas import (
     UserResponse,
     UserUpdate,
 )
+from glean_core.schemas.auth import ChangePasswordRequest
 from glean_core.services import AuthService, TypedConfigService, UserService
 
 from ..dependencies import (
@@ -204,6 +205,7 @@ async def _consume_oidc_auth_context(redis: ArqRedis, state: str) -> tuple[str, 
 
 _REGISTER_RATE_LIMIT = 5
 _LOGIN_RATE_LIMIT = 10
+_CHANGE_PASSWORD_RATE_LIMIT = 5
 _REFRESH_RATE_LIMIT = 30
 _AUTH_RATE_LIMIT_WINDOW_SECONDS = 60
 _OIDC_STATE_COOKIE_NAME = "glean_oidc_state"
@@ -486,6 +488,37 @@ async def update_me(
         Updated user profile data.
     """
     return await user_service.update_user(current_user.id, data)
+
+
+@router.post("/me/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    request: Request,
+    data: ChangePasswordRequest,
+    current_user: Annotated[UserResponse, Depends(get_current_user)],
+    user_service: Annotated[UserService, Depends(get_user_service)],
+    redis: Annotated[ArqRedis, Depends(get_redis_pool)],
+) -> None:
+    """Change the authenticated user's local password."""
+    from glean_core.config import auth_provider_config
+
+    if not auth_provider_config.local_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Local password is unavailable"
+        )
+
+    await enforce_rate_limit(
+        redis,
+        request,
+        RedisKeys.auth_rate_limit("change_password", current_user.id),
+        limit=_CHANGE_PASSWORD_RATE_LIMIT,
+        window_seconds=_AUTH_RATE_LIMIT_WINDOW_SECONDS,
+    )
+    try:
+        await user_service.change_password(current_user.id, data)
+    except PermissionError as error:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(error)) from None
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from None
 
 
 # OAuth/OIDC endpoints

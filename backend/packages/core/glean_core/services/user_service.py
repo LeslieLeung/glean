@@ -7,8 +7,9 @@ Handles user profile management and settings.
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from glean_core.auth.password import hash_password_async
+from glean_core.auth.password import hash_password_async, verify_password_async
 from glean_core.schemas import UserResponse, UserUpdate
+from glean_core.schemas.auth import ChangePasswordRequest
 from glean_core.schemas.user import UserCreate
 from glean_database.models import User
 
@@ -102,3 +103,23 @@ class UserService:
         await self.session.refresh(user)
 
         return UserResponse.model_validate(user)
+
+    async def change_password(self, user_id: str, request: ChangePasswordRequest) -> None:
+        """Verify and replace the local password under a row lock."""
+        stmt = (
+            select(User)
+            .where(User.id == user_id, User.is_active.is_(True))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        user = (await self.session.execute(stmt)).scalar_one_or_none()
+        if not user or not user.password_hash:
+            raise PermissionError("Local password is unavailable")
+
+        if not await verify_password_async(
+            request.current_password.get_secret_value(), user.password_hash
+        ):
+            raise ValueError("Current password is incorrect")
+
+        user.password_hash = await hash_password_async(request.new_password.get_secret_value())
+        await self.session.commit()

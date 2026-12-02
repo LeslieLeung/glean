@@ -255,6 +255,8 @@ def create_app(
     )
 
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        if request.url.path.endswith("/auth/me/password"):
+            return JSONResponse(status_code=422, content={"detail": "Invalid password input"})
         for error in exc.errors():
             if "article_fetch_rules" in error["loc"]:
                 # A model-level validation error's input includes the entire rules object.

@@ -246,10 +246,41 @@ async def test_batch_generate_uses_provider_batch_api() -> None:
         embedding_client=embedding_client,
         vector_client=vector_client,
     )
-    service._store_embedding = AsyncMock(return_value=None)  # type: ignore[method-assign]
+    service._store_embedding = AsyncMock(return_value=True)  # type: ignore[method-assign]
 
     result = await service.batch_generate(limit=1, chunk_size=1)
 
     assert result == {"processed": 1, "failed": 0}
     embedding_client.generate_embeddings_batch_acquired.assert_awaited_once()
     embedding_client.generate_embedding.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_article_completion_prevents_inflight_excerpt_vector_write() -> None:
+    session = AsyncMock(spec=AsyncSession)
+    embedding_client = AsyncMock(spec=EmbeddingClient)
+    vector_client = AsyncMock()
+    entry = MagicMock(spec=Entry)
+    entry.id = "entry-1"
+    entry.title = "Article"
+    entry.content = "Original excerpt"
+    entry.summary = None
+    entry.embedding_status = "pending"
+    entry.feed_id = "feed-1"
+    entry.created_at = None
+    entry.published_at = None
+    entry.author = None
+
+    selected = MagicMock()
+    selected.scalar_one_or_none.return_value = entry
+    changed = MagicMock()
+    changed.scalar_one_or_none.return_value = None
+    session.execute.side_effect = [selected, MagicMock(), changed]
+    embedding_client.generate_embedding.return_value = ([0.1, 0.2], {})
+    service = EmbeddingService(session, embedding_client, vector_client)
+
+    assert not await service.generate_embedding(entry.id)
+    locked_query = session.execute.await_args_list[-1].args[0].compile()
+    assert "entries.content IS NOT DISTINCT FROM" in str(locked_query)
+    assert "Original excerpt" in locked_query.params.values()
+    vector_client.insert_entry_embedding.assert_not_awaited()

@@ -72,6 +72,7 @@
     "tryChangingFilter": "尝试更改筛选条件或添加更多订阅"
   },
   "article": {
+    "fetchingFulltext": "正在获取原文…",
     "noContent": "没有可用内容",
     "viewOriginal": "查看原文",
     "back": "返回",

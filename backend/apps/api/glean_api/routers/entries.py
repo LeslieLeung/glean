@@ -124,7 +124,7 @@ async def get_entry(
         HTTPException: If entry not found or user not subscribed to feed.
     """
     try:
-        return await entry_service.get_entry(str(entry_id), current_user.id)
+        return await entry_service.get_entry(str(entry_id), current_user.id, fetch_fulltext=True)
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from None
 

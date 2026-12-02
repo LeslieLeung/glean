@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useTranslation } from '@glean/i18n'
-import { toSafeImageUrl } from '../../lib/html'
+import { FeedIcon } from '../FeedIcon'
 import {
   Button,
   buttonVariants,
@@ -700,16 +700,7 @@ function SidebarFeedItem({
           onClick={onClick}
           className="touch-target-none flex h-5 min-w-0 flex-1 items-center gap-3"
         >
-          {toSafeImageUrl(subscription.feed.icon_url) ? (
-            <img
-              src={toSafeImageUrl(subscription.feed.icon_url)}
-              alt=""
-              className="h-4 w-4 shrink-0 rounded object-cover"
-              draggable={false}
-            />
-          ) : (
-            <div className="bg-muted h-4 w-4 shrink-0 rounded" />
-          )}
+          <FeedIcon src={subscription.feed.icon_url} className="size-4 rounded" />
           <span className="min-w-0 flex-1 truncate text-left">
             {subscription.custom_title || subscription.feed.title || subscription.feed.url}
           </span>

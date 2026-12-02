@@ -2,8 +2,7 @@ import type { ReactNode } from 'react'
 import { useTranslation } from '@glean/i18n'
 import type { EntryWithState } from '@glean/types'
 import { cn } from '@glean/ui'
-import { Rss } from 'lucide-react'
-import { toSafeImageUrl } from '../lib/html'
+import { FeedIcon } from './FeedIcon'
 import { ClassificationBadge } from './ClassificationBadge'
 import { ReadingDate } from './ReadingDate'
 
@@ -25,17 +24,9 @@ export function SmartEntryByline({
         !compact && 'sm:text-sm'
       )}
     >
-      {compact &&
-        (toSafeImageUrl(entry.feed_icon_url) ? (
-          <img
-            src={toSafeImageUrl(entry.feed_icon_url)}
-            alt=""
-            loading="lazy"
-            className="size-3.5 shrink-0 rounded-sm object-cover"
-          />
-        ) : (
-          <Rss className="size-3.5 shrink-0" aria-hidden="true" />
-        ))}
+      {compact && (
+        <FeedIcon src={entry.feed_icon_url} className="size-3.5 rounded-sm" loading="lazy" />
+      )}
       <span className="min-w-0 flex-1 truncate" title={author ? `${source} · ${author}` : source}>
         <span className="text-foreground font-medium">{source}</span>
         {author && (

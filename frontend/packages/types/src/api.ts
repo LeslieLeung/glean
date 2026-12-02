@@ -54,6 +54,12 @@ export interface RegisterRequest {
   name: string
 }
 
+/** Change an existing local password */
+export interface ChangePasswordRequest {
+  current_password: string
+  new_password: string
+}
+
 /** Refresh token request */
 export interface RefreshTokenRequest {
   refresh_token: string

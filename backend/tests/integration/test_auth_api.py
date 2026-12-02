@@ -1,7 +1,12 @@
 """Integration tests for authentication API endpoints."""
 
+from hashlib import sha256
+
 import pytest
 from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from glean_database.models import User
 
 
 class TestAuthRegister:
@@ -189,6 +194,99 @@ class TestAuthProviders:
 
         assert response.status_code == 200
         assert response.json() == {"oidc_enabled": False}
+
+
+class TestProfileUpdates:
+    @pytest.mark.asyncio
+    async def test_rename_preserves_provider_username(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_user: User,
+    ) -> None:
+        test_user.username = "provider-handle"
+        await db_session.commit()
+
+        response = await client.patch(
+            "/api/auth/me", json={"name": "  新名称  "}, headers=auth_headers
+        )
+
+        assert response.status_code == 200
+        assert response.json()["name"] == "新名称"
+        assert response.json()["username"] == "provider-handle"
+        assert (await client.get("/api/auth/me", headers=auth_headers)).json()["name"] == "新名称"
+
+        response = await client.patch("/api/auth/me", json={"name": "  "}, headers=auth_headers)
+        assert response.status_code == 422
+
+    @pytest.mark.asyncio
+    async def test_changed_password_works_for_login(self, client: AsyncClient) -> None:
+        email = "change-password@example.com"
+        current = sha256(b"original-password").hexdigest()
+        new = sha256(b"replacement-password").hexdigest()
+        response = await client.post(
+            "/api/auth/register", json={"email": email, "name": "Reader", "password": current}
+        )
+        assert response.status_code == 201
+        data = response.json()
+        assert data["user"]["has_local_password"] is True
+        headers = {"Authorization": f"Bearer {data['tokens']['access_token']}"}
+
+        response = await client.post(
+            "/api/auth/me/password",
+            headers=headers,
+            json={"current_password": new, "new_password": new},
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "Current password is incorrect"
+
+        response = await client.post(
+            "/api/auth/me/password",
+            headers=headers,
+            json={"current_password": current, "new_password": new},
+        )
+        assert response.status_code == 204
+        assert (
+            await client.post("/api/auth/login", json={"email": email, "password": current})
+        ).status_code == 401
+        assert (
+            await client.post("/api/auth/login", json={"email": email, "password": new})
+        ).status_code == 200
+
+    @pytest.mark.asyncio
+    async def test_password_change_requires_local_credentials(
+        self,
+        client: AsyncClient,
+        auth_headers: dict[str, str],
+        db_session: AsyncSession,
+        test_user: User,
+    ) -> None:
+        test_user.password_hash = None
+        test_user.primary_auth_provider = "oidc"
+        await db_session.commit()
+
+        response = await client.get("/api/auth/me", headers=auth_headers)
+        assert response.json()["has_local_password"] is False
+
+        passwords = {"current_password": "old-password", "new_password": "new-password"}
+        assert (await client.post("/api/auth/me/password", json=passwords)).status_code == 401
+        response = await client.post("/api/auth/me/password", headers=auth_headers, json=passwords)
+        assert response.status_code == 403
+        await db_session.refresh(test_user)
+        assert test_user.password_hash is None
+
+    @pytest.mark.asyncio
+    async def test_password_validation_redacts_credentials(
+        self, client: AsyncClient, auth_headers: dict[str, str]
+    ) -> None:
+        response = await client.post(
+            "/api/auth/me/password",
+            headers=auth_headers,
+            json={"current_password": "a" * 73, "new_password": "secret"},
+        )
+        assert response.status_code == 422
+        assert response.json() == {"detail": "Invalid password input"}
 
 
 class TestAuthLogout:

@@ -66,6 +66,26 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Extract Firecrawl Local metadata
+        id: firecrawl-meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}-firecrawl-local
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}-{{prerelease}}
+
+      - name: Build and push Firecrawl Local image
+        uses: docker/build-push-action@v7
+        with:
+          context: ./backend/firecrawl_local
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.firecrawl-meta.outputs.tags }}
+          labels: ${{ steps.firecrawl-meta.outputs.labels }}
+          cache-from: type=gha,scope=firecrawl-local
+          cache-to: type=gha,mode=max,scope=firecrawl-local
+
   build-web:
     name: Build Web Frontend Image (Pre-release)
     runs-on: ubuntu-latest

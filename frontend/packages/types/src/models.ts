@@ -26,6 +26,7 @@ export interface User {
   avatar_url: string | null
   is_active: boolean
   is_verified: boolean
+  has_local_password?: boolean
   primary_auth_provider?: string | null // Authentication provider (local, oidc, etc.)
   settings: UserSettings | null
   created_at: string
@@ -102,6 +103,7 @@ export interface Entry {
 
 /** Entry with user state */
 export interface EntryWithState extends Entry {
+  fulltext_pending?: boolean | null
   is_read: boolean
   is_liked: boolean | null // true = liked, false = disliked, null = no feedback
   read_later: boolean
