@@ -78,19 +78,26 @@ export const useServerConfigStore = create<ServerConfigState>((set, get) => ({
     set({ isSwitching: true })
     try {
       const changed = previousUrl !== null && previousUrl !== normalized
-      if (changed) {
-        await tokenStorage.clearTokens()
+      const persistServerUrl = async () => {
+        if (changed) {
+          await tokenStorage.clearTokens()
+        }
+
+        const saved = await bridge.setApiUrl(normalized)
+        if (!saved) {
+          return { saved: false, changed: false, normalized }
+        }
+        apiClient.setApiUrlCache(normalized)
+        return { saved: true, changed, normalized }
       }
 
-      const saved = await bridge.setApiUrl(normalized)
-      if (!saved) {
-        return { saved: false, changed: false, normalized }
+      const result = changed
+        ? await apiClient.withServerSwitch(persistServerUrl)
+        : await persistServerUrl()
+      if (result.saved) {
+        set({ apiUrl: normalized, isInitialized: true, isConfigured: true })
       }
-
-      apiClient.setApiUrlCache(normalized)
-      set({ apiUrl: normalized, isInitialized: true, isConfigured: true })
-
-      return { saved: true, changed, normalized }
+      return result
     } finally {
       set({ isSwitching: false })
     }
