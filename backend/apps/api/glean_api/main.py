@@ -255,7 +255,7 @@ def create_app(
     )
 
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
-        if request.url.path.endswith("/auth/me/password"):
+        if request.url.path.endswith(("/auth/me/password", "/reset-password")):
             return JSONResponse(status_code=422, content={"detail": "Invalid password input"})
         for error in exc.errors():
             if "article_fetch_rules" in error["loc"]:

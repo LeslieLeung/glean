@@ -2,6 +2,8 @@
 Admin API endpoint tests.
 """
 
+from hashlib import sha256
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
@@ -14,6 +16,7 @@ from glean_database.models import (
     User,
     VectorCleanupPending,
 )
+from glean_database.models.admin import AdminRole, AdminUser
 
 
 @pytest.mark.asyncio
@@ -149,6 +152,91 @@ class TestAdminUsers:
         )
 
         assert response.status_code == 404
+
+    async def test_reset_user_password(
+        self, client: AsyncClient, admin_headers: dict[str, str], test_user: User
+    ) -> None:
+        password = sha256(b"NewPassword123!").hexdigest()
+        response = await client.post(
+            f"/api/admin/users/{test_user.id}/reset-password",
+            headers=admin_headers,
+            json={"password": password},
+        )
+        assert response.status_code == 204
+
+        old_login = await client.post(
+            "/api/auth/login", json={"email": test_user.email, "password": "TestPass123"}
+        )
+        assert old_login.status_code == 401
+        new_login = await client.post(
+            "/api/auth/login", json={"email": test_user.email, "password": password}
+        )
+        assert new_login.status_code == 200
+        assert new_login.json()["user"]["id"] == test_user.id
+
+    async def test_reset_user_password_requires_super_admin(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        admin_headers: dict[str, str],
+        auth_headers: dict[str, str],
+        admin_user: AdminUser,
+        test_user: User,
+    ) -> None:
+        admin_user.role = AdminRole.ADMIN
+        await db_session.commit()
+        url = f"/api/admin/users/{test_user.id}/reset-password"
+        payload = {"password": "NewPassword123!"}
+        for headers, expected_status in [({}, 401), (auth_headers, 403), (admin_headers, 403)]:
+            response = await client.post(url, headers=headers, json=payload)
+            assert response.status_code == expected_status
+
+    async def test_reset_password_preserves_oidc_only_account(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        admin_headers: dict[str, str],
+        test_user: User,
+    ) -> None:
+        test_user.password_hash = None
+        test_user.primary_auth_provider = "oidc"
+        await db_session.commit()
+
+        response = await client.post(
+            f"/api/admin/users/{test_user.id}/reset-password",
+            headers=admin_headers,
+            json={"password": "NewPassword123!"},
+        )
+        assert response.status_code == 409
+        await db_session.refresh(test_user)
+        assert test_user.password_hash is None
+
+        users = await client.get("/api/admin/users", headers=admin_headers)
+        assert users.status_code == 200
+        user = next(item for item in users.json()["items"] if item["id"] == test_user.id)
+        assert user["has_local_password"] is False
+
+    async def test_reset_password_user_not_found(
+        self, client: AsyncClient, admin_headers: dict[str, str]
+    ) -> None:
+        response = await client.post(
+            "/api/admin/users/00000000-0000-0000-0000-000000000000/reset-password",
+            headers=admin_headers,
+            json={"password": "NewPassword123!"},
+        )
+        assert response.status_code == 404
+
+    @pytest.mark.parametrize("password", ["short", "密" * 25])
+    async def test_reset_password_invalid_input_is_redacted(
+        self, client: AsyncClient, admin_headers: dict[str, str], test_user: User, password: str
+    ) -> None:
+        response = await client.post(
+            f"/api/admin/users/{test_user.id}/reset-password",
+            headers=admin_headers,
+            json={"password": password},
+        )
+        assert response.status_code == 422
+        assert response.json() == {"detail": "Invalid password input"}
 
 
 @pytest.mark.asyncio

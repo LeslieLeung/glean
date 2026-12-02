@@ -203,6 +203,19 @@ class AdminService:
         await self.session.refresh(user)
         return user
 
+    async def reset_user_password(self, user_id: str, password: str) -> bool:
+        """Replace an existing local password while serializing password changes."""
+        stmt = select(User).where(User.id == user_id).with_for_update()
+        user = (await self.session.execute(stmt)).scalar_one_or_none()
+        if user is None:
+            return False
+        if not user.has_local_password:
+            raise PermissionError("Local password is unavailable")
+
+        user.password_hash = await hash_password_async(password)
+        await self.session.commit()
+        return True
+
     async def get_dashboard_stats(self) -> dict[str, int]:
         """
         Get dashboard statistics.
