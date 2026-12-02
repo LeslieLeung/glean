@@ -236,9 +236,10 @@ class FeedIngestService:
             else cfg.default_author
         )
 
-        existing = await self.session.scalar(
-            select(Entry).where(Entry.feed_id == feed.id, Entry.guid == guid)
-        )
+        existing_stmt = select(Entry).where(Entry.feed_id == feed.id, Entry.guid == guid)
+        if payload.upsert:
+            existing_stmt = existing_stmt.with_for_update()
+        existing = await self.session.scalar(existing_stmt)
         if existing is not None:
             if not payload.upsert:
                 return (

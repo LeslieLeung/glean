@@ -824,3 +824,97 @@ async def test_bulk_reclassify_and_jev_worker_preserve_virtual_feed_opt_out(
     classify_mock.assert_not_awaited()
     await db_session.refresh(vf_skipped_entry)
     assert vf_skipped_entry.classification_status == "skipped"
+
+
+@pytest.mark.asyncio
+async def test_classify_entry_discards_stale_result_after_inflight_upsert(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An in-flight classification must not overwrite an entry replaced via upsert."""
+    from glean_core.schemas.systemone import (
+        ContentClassification,
+        EntryClassification,
+        SystemOneConfig,
+    )
+    from glean_core.services import TypedConfigService
+    from glean_worker.tasks import jev_classification
+
+    @asynccontextmanager
+    async def session_context():
+        yield db_session
+        await db_session.commit()
+
+    await TypedConfigService(db_session).set(
+        SystemOneConfig,
+        SystemOneConfig(
+            enabled=True,
+            provider="jev",
+            provider_api_keys={"jev": "sk-test-key"},
+        ),
+    )
+    await db_session.commit()
+
+    created = await client.post(
+        "/api/feeds/virtual",
+        headers=auth_headers,
+        json={"title": "Inflight Classify Feed", "ingest_config": {"skip_classification": False}},
+    )
+    assert created.status_code == 201
+    feed_id = created.json()["feed_id"]
+
+    tok_resp = await client.post(
+        "/api/tokens",
+        headers=auth_headers,
+        json={"name": "Inflight Tok", "scopes": ["feeds:ingest"], "scoped_feed_ids": [feed_id]},
+    )
+    assert tok_resp.status_code == 201
+    ingest_headers = {"Authorization": f"Bearer {tok_resp.json()['token']}"}
+
+    first = await client.post(
+        f"/api/ingest/feeds/{feed_id}/entries",
+        headers=ingest_headers,
+        json={
+            "external_id": "inflight-1",
+            "title": "Original Ad Copy",
+            "content": "<p>Buy widgets now</p>",
+        },
+    )
+    assert first.status_code == 201
+    entry_id = first.json()["entry_id"]
+
+    async def fake_classify(_config, _text, _title, _url):
+        # Replace the entry while classification is in flight
+        replaced = await client.post(
+            f"/api/ingest/feeds/{feed_id}/entries",
+            headers=ingest_headers,
+            json={
+                "external_id": "inflight-1",
+                "title": "Replacement Research Brief",
+                "content": "<p>Updated technical analysis</p>",
+                "upsert": True,
+            },
+        )
+        assert replaced.status_code == 200
+        return EntryClassification(
+            label="ai",
+            score=0.95,
+            model_id="jev-test",
+            provider="jev",
+            content=ContentClassification(label="ad", name="Advertisement", confidence=0.99),
+        )
+
+    monkeypatch.setattr(jev_classification, "get_session_context", session_context)
+    monkeypatch.setattr(jev_classification, "classify_text", fake_classify)
+
+    outcome = await jev_classification.classify_entry({}, entry_id)
+    assert outcome == {"status": "stale"}
+
+    entry = await db_session.get(Entry, entry_id)
+    assert entry is not None
+    assert entry.title == "Replacement Research Brief"
+    assert entry.classification_status == "pending"
+    assert entry.classification_result is None
+    assert entry.classified_at is None

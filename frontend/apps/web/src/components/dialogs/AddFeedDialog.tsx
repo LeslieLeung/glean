@@ -43,6 +43,7 @@ import {
   useUpdateVirtualFeed,
 } from '../../hooks/useSubscriptions'
 import { useFolderStore } from '../../stores/folderStore'
+import { useServerConfigStore } from '../../stores/serverConfigStore'
 import { flattenFeedFolders } from '../../utils/feedFolders'
 import { apiErrorMessage } from '../../utils/apiError'
 
@@ -103,7 +104,7 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
     existingConfig?.auto_fetch_fulltext ?? false
   )
   const [copiedField, setCopiedField] = useState<string | null>(null)
-  const [electronApiUrl, setElectronApiUrl] = useState<string | null>(null)
+  const desktopServerUrl = useServerConfigStore((state) => state.apiUrl)
 
   const discover = useDiscoverFeed()
   const update = useUpdateSubscription()
@@ -127,27 +128,6 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
   useEffect(() => {
     void fetchFolders('feed')
   }, [fetchFolders])
-
-  useEffect(() => {
-    if (!isEditingVirtual) return
-    if (!window.electronAPI?.isElectron || !window.electronAPI.getApiUrl) return
-
-    let active = true
-    window.electronAPI
-      .getApiUrl()
-      .then((configuredUrl) => {
-        if (active && configuredUrl) {
-          setElectronApiUrl(configuredUrl)
-        }
-      })
-      .catch(() => {
-        // Fallback to window.location.origin when available
-      })
-
-    return () => {
-      active = false
-    }
-  }, [isEditingVirtual])
 
   const copyText = async (field: string, value: string) => {
     try {
@@ -284,7 +264,7 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
 
   const fallbackOrigin =
     window.location.origin && window.location.origin !== 'null' ? window.location.origin : ''
-  const serverBaseUrl = (electronApiUrl || fallbackOrigin).replace(/\/+$/, '')
+  const serverBaseUrl = (desktopServerUrl || fallbackOrigin).replace(/\/+$/, '')
   const ingestEndpoint = subscription
     ? `${serverBaseUrl}/api/ingest/feeds/${subscription.feed_id}/entries`
     : ''

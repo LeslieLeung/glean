@@ -485,3 +485,89 @@ async def test_rebuild_preserves_virtual_feed_embedding_opt_out(pipeline: dict[s
                 delete(Feed).where(Feed.id.in_([opted_out_feed_id, opted_in_feed_id]))
             )
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_orphan_embeddings_deletes_skipped_and_keeps_reenabled_in_pgvector(
+    pipeline: dict[str, Any],
+) -> None:
+    """Cleanup holds Entry FOR UPDATE across pgvector delete without touching re-enabled rows."""
+    from glean_database.models import FeedSourceType, VectorCleanupPending, virtual_feed_url
+    from glean_worker.tasks.subscription_cleanup import cleanup_orphan_embeddings
+
+    feed_id = str(uuid4())
+    skipped_entry_id = str(uuid4())
+    reenabled_entry_id = str(uuid4())
+
+    async with pipeline["sessions"]() as session:
+        session.add(
+            Feed(
+                id=feed_id,
+                url=virtual_feed_url(feed_id),
+                source_type=FeedSourceType.VIRTUAL.value,
+                title="Cleanup Serialization Feed",
+                ingest_config={"enable_embedding": False},
+            )
+        )
+        await session.flush()
+        session.add_all(
+            [
+                Entry(
+                    id=skipped_entry_id,
+                    feed_id=feed_id,
+                    url=f"https://example.com/{skipped_entry_id}",
+                    title="Skipped Entry",
+                    embedding_status="skipped",
+                ),
+                Entry(
+                    id=reenabled_entry_id,
+                    feed_id=feed_id,
+                    url=f"https://example.com/{reenabled_entry_id}",
+                    title="Re-enabled Entry",
+                    embedding_status="done",
+                ),
+                VectorCleanupPending(entry_id=skipped_entry_id, feed_id=feed_id),
+                VectorCleanupPending(entry_id=reenabled_entry_id, feed_id=feed_id),
+            ]
+        )
+        await session.commit()
+
+    client: PgVectorClient = pipeline["client"]
+    await client.insert_entry_embedding(
+        entry_id=skipped_entry_id,
+        embedding=[1.0, 0.0, 0.0],
+        feed_id=feed_id,
+        published_at=None,
+        language="en",
+        word_count=10,
+        author="",
+    )
+    await client.insert_entry_embedding(
+        entry_id=reenabled_entry_id,
+        embedding=[0.0, 1.0, 0.0],
+        feed_id=feed_id,
+        published_at=None,
+        language="en",
+        word_count=10,
+        author="",
+    )
+
+    try:
+        result = await cleanup_orphan_embeddings(
+            {"vector_client": client},
+            feed_id,
+            [skipped_entry_id, reenabled_entry_id],
+        )
+        assert result == {"success": True, "feed_id": feed_id, "deleted": 1, "failed": 0}
+
+        vectors = await client.batch_get_entry_embeddings([skipped_entry_id, reenabled_entry_id])
+        assert skipped_entry_id not in vectors
+        assert reenabled_entry_id in vectors
+
+        async with pipeline["sessions"]() as session:
+            assert await session.get(VectorCleanupPending, skipped_entry_id) is None
+            assert await session.get(VectorCleanupPending, reenabled_entry_id) is None
+    finally:
+        async with pipeline["sessions"]() as session:
+            await session.execute(delete(Feed).where(Feed.id == feed_id))
+            await session.commit()

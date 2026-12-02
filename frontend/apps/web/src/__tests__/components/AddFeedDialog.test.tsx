@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
 import { FeedStatus, type Subscription } from '@glean/types'
 import { EditFeedDialog } from '@/components/dialogs/AddFeedDialog'
+import { useServerConfigStore } from '@/stores/serverConfigStore'
 import { createQueryWrapper } from '../helpers/queryWrapper'
 
 vi.mock('@glean/api-client', () => ({
@@ -64,22 +65,16 @@ const virtualSubscription: Subscription = {
 describe('EditFeedDialog virtual feed ingest endpoint', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    Reflect.deleteProperty(window, 'electronAPI')
+    useServerConfigStore.setState({ apiUrl: null })
   })
 
   afterEach(() => {
     cleanup()
-    Reflect.deleteProperty(window, 'electronAPI')
+    useServerConfigStore.setState({ apiUrl: null })
   })
 
-  it('uses configured Electron API URL when running in desktop app', async () => {
-    Object.defineProperty(window, 'electronAPI', {
-      value: {
-        isElectron: true,
-        getApiUrl: vi.fn().mockResolvedValue('https://glean.desktop.example/'),
-      },
-      configurable: true,
-    })
+  it('uses configured desktop server URL when running in desktop app', async () => {
+    useServerConfigStore.setState({ apiUrl: 'https://glean.desktop.example/' })
 
     const { wrapper } = createQueryWrapper()
     render(<EditFeedDialog subscription={virtualSubscription} onClose={vi.fn()} />, {

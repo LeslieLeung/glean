@@ -46,16 +46,6 @@ async def cleanup_orphan_embeddings(
     try:
         async with get_session_context() as session:
             config = await TypedConfigService(session).get(EmbeddingConfig)
-            active_entry_ids = set(
-                (
-                    await session.scalars(
-                        select(Entry.id).where(
-                            Entry.id.in_(entry_ids),
-                            Entry.embedding_status != "skipped",
-                        )
-                    )
-                ).all()
-            )
         if not is_active_vector_backend(
             config.vector_backend,
             config.vector_store_fingerprint,
@@ -89,12 +79,32 @@ async def cleanup_orphan_embeddings(
 
     deleted_count = 0
     failed_count = 0
-    target_entry_ids = [entry_id for entry_id in entry_ids if entry_id not in active_entry_ids]
 
-    for entry_id in target_entry_ids:
+    for entry_id in entry_ids:
         try:
-            await vector_client.delete_entry_embedding(entry_id)
-            deleted_count += 1
+            async with get_session_context() as session:
+                # Hold a row lock on the Entry (if present) across the vector
+                # deletion so concurrent upserts (re-enabling embedding) and
+                # EmbeddingService._store_embedding (FOR KEY SHARE) serialize
+                # strictly with this cleanup rather than racing a stale snapshot.
+                entry = await session.scalar(
+                    select(Entry).where(Entry.id == entry_id).with_for_update()
+                )
+                if entry is not None and entry.embedding_status != "skipped":
+                    await session.execute(
+                        delete(VectorCleanupPending).where(
+                            VectorCleanupPending.entry_id == entry_id
+                        )
+                    )
+                    await session.commit()
+                    continue
+
+                await vector_client.delete_entry_embedding(entry_id)
+                await session.execute(
+                    delete(VectorCleanupPending).where(VectorCleanupPending.entry_id == entry_id)
+                )
+                await session.commit()
+                deleted_count += 1
         except Exception as e:
             logger.warning(f"Failed to delete embedding for entry {entry_id}: {e}")
             failed_count += 1
@@ -105,12 +115,6 @@ async def cleanup_orphan_embeddings(
 
     if failed_count:
         raise Retry(defer=30)
-
-    async with get_session_context() as session:
-        await session.execute(
-            delete(VectorCleanupPending).where(VectorCleanupPending.entry_id.in_(entry_ids))
-        )
-        await session.commit()
 
     return {
         "success": failed_count == 0,
