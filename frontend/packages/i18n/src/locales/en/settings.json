@@ -147,12 +147,13 @@
   },
   "apiTokens": {
     "title": "API Tokens",
-    "desc": "Create API tokens for the browser extension and MCP clients",
-    "description": "Use API tokens to connect the Glean browser extension or an MCP client.",
+    "desc": "Manage API tokens for RSS clients, MCP integrations, and the browser extension",
+    "listTitle": "Active Tokens",
+    "description": "Create long-lived tokens to connect third-party RSS apps (FreshRSS / Fever), MCP AI assistants, and the Glean browser extension.",
     "createToken": "Create Token",
-    "createDescription": "Create a new API token for the browser extension or an MCP client.",
+    "createDescription": "Create a new API token for RSS readers, MCP clients, or the browser extension.",
     "tokenName": "Token Name",
-    "tokenNamePlaceholder": "Glean Browser Extension",
+    "tokenNamePlaceholder": "e.g. Reeder iOS, Claude Desktop, Browser Extension",
     "expiresIn": "Expires In",
     "expiration": {
       "never": "Never expires",
@@ -163,25 +164,86 @@
     "create": "Create",
     "tokenCreated": "Token Created",
     "copyWarning": "Make sure to copy your token now. You won't be able to see it again!",
-    "copied": "Copied to clipboard!",
+    "copied": "Copied",
+    "copy": "Copy",
     "noTokens": "No API tokens yet",
+    "noTokensDesc": "Create a token to connect RSS apps, AI assistants, or the browser extension to your Glean account.",
+    "columns": {
+      "token": "Token",
+      "lastUsed": "Last Used",
+      "expiration": "Expiration",
+      "actions": "Actions"
+    },
     "lastUsed": "Last used {{time}}",
+    "neverUsed": "Never used",
     "expiresAt": "Expires {{date}}",
+    "expired": "Expired",
     "neverExpires": "Never expires",
     "loadError": "Failed to load API tokens",
+    "retry": "Retry",
     "revokeTitle": "Revoke Token",
-    "revokeDescription": "Are you sure you want to revoke the token \"{{name}}\"? This action cannot be undone.",
+    "revokeDescription": "Are you sure you want to revoke the token \"{{name}}\"? Clients using this token will lose access immediately.",
     "revoke": "Revoke",
-    "mcpGuide": {
-      "title": "How to use with MCP",
-      "description": "Add your API token to your MCP client configuration to enable AI assistants to search and retrieve articles from your subscriptions.",
-      "configTitle": "Claude Desktop Configuration",
-      "urlNote": "Tip: When using Docker deployment, the URL in the configuration above can be used directly (it's automatically filled with your current domain). Self-hosted users should ensure nginx is configured to proxy the /mcp path.",
-      "tools": "Available tools:",
-      "toolSearch": "Search articles by keyword",
-      "toolGet": "Get full article details",
-      "toolList": "List articles by date range",
-      "toolSubs": "List your subscriptions"
+    "revokeAriaLabel": "Revoke token {{name}}",
+    "guides": {
+      "title": "Connection Guides",
+      "description": "Select a use case below to copy your server endpoint and set up your client with an API token.",
+      "tabs": {
+        "mcp": "MCP",
+        "freshrss": "FreshRSS",
+        "fever": "Fever",
+        "extension": "Browser Extension"
+      },
+      "fields": {
+        "serverUrl": "Server URL",
+        "username": "Username / Email",
+        "usernameAccountIdHint": "Your account has no email, so use your account ID as the login name.",
+        "password": "Password",
+        "apiKey": "API Key",
+        "passwordTokenHint": "Use any API token created above (starts with glean_)",
+        "serviceType": "Service / Protocol"
+      },
+      "mcp": {
+        "title": "MCP (AI Assistants)",
+        "description": "Connect AI assistants such as Claude Desktop, Cursor, or other MCP-compatible clients to search and read your subscribed articles.",
+        "configTitle": "Client Configuration (JSON)",
+        "urlNote": "Tip: The Server URL is auto-filled from your current Glean server. For self-hosted deployments behind a reverse proxy, make sure the /mcp path is forwarded to the API.",
+        "tools": "Available tools",
+        "toolSearch": "Search articles by keyword",
+        "toolGet": "Get full article details",
+        "toolList": "List articles by date range",
+        "toolSubs": "List your subscriptions"
+      },
+      "freshrss": {
+        "title": "FreshRSS / Google Reader API",
+        "description": "Sync subscriptions, folders, Smart recommendations, read state, and bookmarks with third-party RSS apps that support FreshRSS or Google Reader.",
+        "serviceTypeValue": "FreshRSS / Google Reader",
+        "clients": "Compatible apps: NetNewsWire, Reeder, Read You, FeedMe, Unread, NewsFlash",
+        "stepsTitle": "Setup steps",
+        "step1": "Add a new FreshRSS (or Google Reader) account in your RSS client.",
+        "step2": "Paste the Server URL and Username shown above.",
+        "step3": "Enter an API token created above as the Password and sign in.",
+        "note": "Your Smart recommendations are synced as a Smart feed and folder alongside your regular subscriptions."
+      },
+      "fever": {
+        "title": "Fever API",
+        "description": "Connect RSS clients that support the Fever v3 synchronization API using your account login and an API token.",
+        "clients": "Compatible apps: Reeder, Unread, Fiery Feeds, ReadKit, FeedMe",
+        "stepsTitle": "Setup steps",
+        "step1": "Add a new Fever account in your RSS client.",
+        "step2": "Paste the Server URL and Email / Username shown above.",
+        "step3": "Enter an API token created above as the Password. Your client calculates the Fever API key automatically.",
+        "note": "Smart recommendations appear under the Smart group. Note that tokens created before Fever support was enabled must be recreated to work with Fever."
+      },
+      "extension": {
+        "title": "Glean Browser Extension",
+        "description": "Save web pages to Bookmarks or discover and subscribe to RSS feeds directly from Chrome or Firefox.",
+        "stepsTitle": "Setup steps",
+        "step1": "Open the Glean browser extension settings.",
+        "step2": "Paste the Server URL shown above and enter an API token as the API Key.",
+        "step3": "Click \"Connect and save\" and grant host access to start bookmarking and subscribing.",
+        "note": "Use HTTPS when connecting to a remote Glean instance. Your API key stays stored locally in the browser."
+      }
     }
   },
   "version": "Glean v{{version}}"
