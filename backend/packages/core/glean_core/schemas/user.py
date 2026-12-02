@@ -6,10 +6,10 @@ Request and response models for user-related operations.
 
 import json
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints, field_validator
 
 
 class UserBase(BaseModel):
@@ -30,6 +30,7 @@ class UserResponse(UserBase):
     avatar_url: str | None = None
     is_active: bool
     is_verified: bool
+    has_local_password: bool = False
     settings: dict[str, Any] | None = None
     created_at: datetime
     last_login_at: datetime | None = None
@@ -46,11 +47,21 @@ class UserCreate(BaseModel):
 class UserUpdate(BaseModel):
     """User update request."""
 
-    name: str | None = Field(None, max_length=100)
+    name: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+        | None
+    ) = None
     username: str | None = Field(None, max_length=100)
     phone: str | None = Field(None, max_length=50)
     avatar_url: str | None = Field(None, max_length=2048)
     settings: dict[str, Any] | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        if value is not None and "\0" in value:
+            raise ValueError("Name cannot contain a null character")
+        return value
 
     @field_validator("avatar_url")
     @classmethod

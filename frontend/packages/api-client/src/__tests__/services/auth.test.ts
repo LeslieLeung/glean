@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { AuthService } from '../../services/auth'
+import { hashPassword } from '../../crypto'
 import { createMockClient } from '../helpers'
 
 vi.mock('../../crypto', () => ({
@@ -54,6 +55,24 @@ describe('AuthService', () => {
       password: 'hashed-password',
     })
     expect(result).toEqual(authResponse)
+  })
+
+  it('should hash both passwords before changing the password', async () => {
+    vi.mocked(hashPassword)
+      .mockResolvedValueOnce('current-hash')
+      .mockResolvedValueOnce('new-hash')
+
+    await service.changePassword({
+      current_password: 'current-password',
+      new_password: 'new-password',
+    })
+
+    expect(hashPassword).toHaveBeenNthCalledWith(1, 'current-password')
+    expect(hashPassword).toHaveBeenNthCalledWith(2, 'new-password')
+    expect(mockClient.post).toHaveBeenCalledWith('/auth/me/password', {
+      current_password: 'current-hash',
+      new_password: 'new-hash',
+    })
   })
 
   it('should refresh token', async () => {

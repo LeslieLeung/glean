@@ -26,6 +26,7 @@ export interface User {
   avatar_url: string | null
   is_active: boolean
   is_verified: boolean
+  has_local_password?: boolean
   primary_auth_provider?: string | null // Authentication provider (local, oidc, etc.)
   settings: UserSettings | null
   created_at: string
