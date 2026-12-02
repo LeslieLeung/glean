@@ -537,3 +537,141 @@ class TestMCPVirtualFeedsAndScopes:
             if db_user is not None:
                 await mcp_db_session.delete(db_user)
             await mcp_db_session.commit()
+
+
+@pytest.mark.asyncio
+async def test_upsert_clears_stale_classification_and_embedding_metadata(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+) -> None:
+    """Upserting an entry must clear previous classification and embedding metadata."""
+    created = await client.post(
+        "/api/feeds/virtual",
+        headers=auth_headers,
+        json={"title": "Classifier Reset Feed", "ingest_config": {"skip_classification": False}},
+    )
+    assert created.status_code == 201
+    feed_id = created.json()["feed_id"]
+
+    tok_resp = await client.post(
+        "/api/tokens",
+        headers=auth_headers,
+        json={"name": "Upsert Tok", "scopes": ["feeds:ingest"], "scoped_feed_ids": [feed_id]},
+    )
+    assert tok_resp.status_code == 201
+    ingest_headers = {"Authorization": f"Bearer {tok_resp.json()['token']}"}
+
+    first = await client.post(
+        f"/api/ingest/feeds/{feed_id}/entries",
+        headers=ingest_headers,
+        json={
+            "external_id": "classified-1",
+            "title": "Old Promo",
+            "content": "<p>Buy now</p>",
+        },
+    )
+    assert first.status_code == 201
+    entry_id = first.json()["entry_id"]
+
+    entry = await db_session.get(Entry, entry_id)
+    assert entry is not None
+    entry.classification_status = "done"
+    entry.classification_result = {"content": {"label": "advertisement", "confidence": 0.99}}
+    entry.classified_at = datetime.now(UTC)
+    entry.embedding_status = "done"
+    entry.embedding_at = datetime.now(UTC)
+    entry.word_count = 42
+    await db_session.commit()
+
+    # Disable classification for the feed, then replace the entry via upsert
+    patch_resp = await client.patch(
+        f"/api/feeds/virtual/{feed_id}",
+        headers=auth_headers,
+        json={"ingest_config": {"skip_classification": True, "enable_embedding": False}},
+    )
+    assert patch_resp.status_code == 200
+
+    updated = await client.post(
+        f"/api/ingest/feeds/{feed_id}/entries",
+        headers=ingest_headers,
+        json={
+            "external_id": "classified-1",
+            "title": "Replacement Briefing",
+            "content": "<p>Important operational report</p>",
+            "upsert": True,
+        },
+    )
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "updated"
+
+    await db_session.refresh(entry)
+    assert entry.classification_status == "skipped"
+    assert entry.classification_result is None
+    assert entry.classified_at is None
+    assert entry.embedding_status == "skipped"
+    assert entry.embedding_at is None
+    assert entry.word_count is None
+
+
+@pytest.mark.asyncio
+async def test_fetch_public_article_preserves_virtual_feed_embedding_opt_out(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    test_mock_redis,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Public fulltext extraction must not reset or queue opted-out virtual feed entries."""
+    from glean_worker.tasks import article_fetch
+
+    @asynccontextmanager
+    async def session_context():
+        yield db_session
+        await db_session.commit()
+
+    created = await client.post(
+        "/api/feeds/virtual",
+        headers=auth_headers,
+        json={
+            "title": "No Embed Fulltext Feed",
+            "ingest_config": {"enable_embedding": False, "auto_fetch_fulltext": True},
+        },
+    )
+    assert created.status_code == 201
+    feed_id = created.json()["feed_id"]
+
+    tok_resp = await client.post(
+        "/api/tokens",
+        headers=auth_headers,
+        json={"name": "Fulltext Tok", "scopes": ["feeds:ingest"], "scoped_feed_ids": [feed_id]},
+    )
+    assert tok_resp.status_code == 201
+    ingest_headers = {"Authorization": f"Bearer {tok_resp.json()['token']}"}
+
+    pushed = await client.post(
+        f"/api/ingest/feeds/{feed_id}/entries",
+        headers=ingest_headers,
+        json={
+            "external_id": "link-only-1",
+            "title": "Link Story",
+            "url": "https://example.com/virtual-fulltext",
+        },
+    )
+    assert pushed.status_code == 201
+    entry_id = pushed.json()["entry_id"]
+
+    test_mock_redis.enqueued_jobs.clear()
+    monkeypatch.setenv("GLEAN_FIRECRAWL_URL", "http://firecrawl:3002")
+    monkeypatch.setattr(article_fetch, "get_session_context", session_context)
+    fulltext = "<p>Extracted full article body that is much longer than the empty initial body.</p>"
+    monkeypatch.setattr(article_fetch, "fetch_firecrawl_article", AsyncMock(return_value=fulltext))
+
+    await article_fetch.fetch_public_article({"redis": test_mock_redis}, entry_id)
+
+    entry = await db_session.get(Entry, entry_id)
+    assert entry is not None
+    assert entry.content == fulltext
+    assert entry.fulltext_source == "firecrawl"
+    assert entry.embedding_status == "skipped"
+    assert not any(job[0] == "generate_entry_embedding" for job in test_mock_redis.enqueued_jobs)

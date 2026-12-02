@@ -8,7 +8,17 @@ from datetime import datetime
 from enum import Enum
 from typing import Any
 
-from sqlalchemy import JSON, BigInteger, DateTime, ForeignKey, Identity, Integer, String
+from sqlalchemy import (
+    JSON,
+    BigInteger,
+    DateTime,
+    ForeignKey,
+    Identity,
+    Integer,
+    Select,
+    String,
+    select,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, generate_uuid
@@ -110,4 +120,21 @@ class Feed(Base, TimestampMixin):
     entries = relationship("Entry", back_populates="feed", cascade="all, delete-orphan")
     subscriptions = relationship(
         "Subscription", back_populates="feed", cascade="all, delete-orphan"
+    )
+
+    @property
+    def embedding_enabled(self) -> bool:
+        """Return whether entries belonging to this feed should be embedded."""
+        if self.source_type == FeedSourceType.VIRTUAL.value and isinstance(
+            self.ingest_config, dict
+        ):
+            return self.ingest_config.get("enable_embedding", True) is not False
+        return True
+
+
+def embedding_opted_out_feed_ids_stmt() -> Select[tuple[str]]:
+    """Return a subquery of virtual feed IDs that explicitly disabled embedding."""
+    return select(Feed.id).where(
+        Feed.source_type == FeedSourceType.VIRTUAL.value,
+        Feed.ingest_config["enable_embedding"].as_string() == "false",
     )

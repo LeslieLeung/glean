@@ -103,6 +103,7 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
     existingConfig?.auto_fetch_fulltext ?? false
   )
   const [copiedField, setCopiedField] = useState<string | null>(null)
+  const [electronApiUrl, setElectronApiUrl] = useState<string | null>(null)
 
   const discover = useDiscoverFeed()
   const update = useUpdateSubscription()
@@ -126,6 +127,27 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
   useEffect(() => {
     void fetchFolders('feed')
   }, [fetchFolders])
+
+  useEffect(() => {
+    if (!isEditingVirtual) return
+    if (!window.electronAPI?.isElectron || !window.electronAPI.getApiUrl) return
+
+    let active = true
+    window.electronAPI
+      .getApiUrl()
+      .then((configuredUrl) => {
+        if (active && configuredUrl) {
+          setElectronApiUrl(configuredUrl)
+        }
+      })
+      .catch(() => {
+        // Fallback to window.location.origin when available
+      })
+
+    return () => {
+      active = false
+    }
+  }, [isEditingVirtual])
 
   const copyText = async (field: string, value: string) => {
     try {
@@ -260,8 +282,11 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
     }
   }
 
+  const fallbackOrigin =
+    window.location.origin && window.location.origin !== 'null' ? window.location.origin : ''
+  const serverBaseUrl = (electronApiUrl || fallbackOrigin).replace(/\/+$/, '')
   const ingestEndpoint = subscription
-    ? `${window.location.origin.replace(/\/+$/, '')}/api/ingest/feeds/${subscription.feed_id}/entries`
+    ? `${serverBaseUrl}/api/ingest/feeds/${subscription.feed_id}/entries`
     : ''
 
   return (

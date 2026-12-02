@@ -735,9 +735,14 @@ class AdminService:
 
     async def requeue_failed_embeddings(self) -> int:
         """Return failed articles to the durable pending queue."""
+        from glean_database.models import embedding_opted_out_feed_ids_stmt
+
         result = await self.session.execute(
             update(Entry)
-            .where(Entry.embedding_status == "failed")
+            .where(
+                Entry.embedding_status == "failed",
+                Entry.feed_id.not_in(embedding_opted_out_feed_ids_stmt()),
+            )
             .values(embedding_status="pending", embedding_error=None)
         )
         await self.session.commit()

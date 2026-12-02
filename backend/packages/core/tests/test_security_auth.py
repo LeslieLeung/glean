@@ -138,9 +138,11 @@ class TestServiceIsolationAndTokens:
         db_session.add(user)
         await db_session.commit()
 
+        from glean_core.services.api_token_service import MAX_ACTIVE_TOKENS_PER_USER
+
         service = APITokenService(db_session)
         last_plain = ""
-        for idx in range(20):
+        for idx in range(MAX_ACTIVE_TOKENS_PER_USER):
             res = await service.create_token(user_id=user.id, name=f"tok-{idx}")
             assert res.token.startswith("glean_")
             last_plain = res.token
@@ -148,7 +150,9 @@ class TestServiceIsolationAndTokens:
         assert await service.verify_token(last_plain) is not None
 
         with pytest.raises(ValueError, match="Maximum"):
-            await service.create_token(user_id=user.id, name="tok-21")
+            await service.create_token(
+                user_id=user.id, name=f"tok-{MAX_ACTIVE_TOKENS_PER_USER + 1}"
+            )
 
         # Deactivating user invalidates token verification immediately
         user.is_active = False

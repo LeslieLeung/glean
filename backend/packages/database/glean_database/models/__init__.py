@@ -16,7 +16,14 @@ from .bookmark import Bookmark
 from .bookmark_knowledge import BookmarkAnnotation, BookmarkNote
 from .entry import Entry
 from .entry_embedding import EntryEmbedding
-from .feed import VIRTUAL_FEED_URL_PREFIX, Feed, FeedSourceType, FeedStatus, virtual_feed_url
+from .feed import (
+    VIRTUAL_FEED_URL_PREFIX,
+    Feed,
+    FeedSourceType,
+    FeedStatus,
+    embedding_opted_out_feed_ids_stmt,
+    virtual_feed_url,
+)
 from .folder import Folder, FolderType
 from .junction import BookmarkFolder, BookmarkTag, UserEntryTag
 from .reader_recommendation import ReaderRecommendation, ReaderSmartScan
@@ -41,6 +48,7 @@ __all__ = [
     "FeedStatus",
     "VIRTUAL_FEED_URL_PREFIX",
     "virtual_feed_url",
+    "embedding_opted_out_feed_ids_stmt",
     "Entry",
     "EntryEmbedding",
     "Subscription",

@@ -160,10 +160,10 @@ class EmbeddingService:
             )
             return False
 
-        # Skip if already processed
+        # Skip if already processed or opted out
         if entry.embedding_status == "done":
             return True
-        if entry.embedding_status == "processing":
+        if entry.embedding_status in ("processing", "skipped"):
             return False
 
         # Update status to processing

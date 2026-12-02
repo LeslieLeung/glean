@@ -391,3 +391,97 @@ async def test_maintenance_resumes_a_legacy_article_circuit_breaker(pipeline):
         assert config.status == VectorizationStatus.IDLE
         assert config.last_error is None
         assert config.error_count == 0
+
+
+@pytest.mark.asyncio
+async def test_rebuild_preserves_virtual_feed_embedding_opt_out(pipeline: dict[str, Any]) -> None:
+    """Embedding rebuild must keep opted-out virtual feed entries skipped."""
+    from glean_database.models import FeedSourceType, virtual_feed_url
+    from glean_worker.tasks.embedding_rebuild import rebuild_embeddings
+
+    opted_out_feed_id = str(uuid4())
+    opted_in_feed_id = str(uuid4())
+    rss_entry_id = str(uuid4())
+    opted_out_entry_id = str(uuid4())
+    opted_in_entry_id = str(uuid4())
+
+    async with pipeline["sessions"]() as session:
+        session.add_all(
+            [
+                Feed(
+                    id=opted_out_feed_id,
+                    url=virtual_feed_url(opted_out_feed_id),
+                    source_type=FeedSourceType.VIRTUAL.value,
+                    title="Opted Out Virtual Feed",
+                    ingest_config={"enable_embedding": False},
+                ),
+                Feed(
+                    id=opted_in_feed_id,
+                    url=virtual_feed_url(opted_in_feed_id),
+                    source_type=FeedSourceType.VIRTUAL.value,
+                    title="Opted In Virtual Feed",
+                    ingest_config={"enable_embedding": True},
+                ),
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                Entry(
+                    id=rss_entry_id,
+                    feed_id=pipeline["feed_id"],
+                    url=f"https://example.com/{rss_entry_id}",
+                    title="RSS Article",
+                    embedding_status="done",
+                ),
+                Entry(
+                    id=opted_out_entry_id,
+                    feed_id=opted_out_feed_id,
+                    url=f"https://example.com/{opted_out_entry_id}",
+                    title="Private Agent Log",
+                    embedding_status="skipped",
+                ),
+                Entry(
+                    id=opted_in_entry_id,
+                    feed_id=opted_in_feed_id,
+                    url=f"https://example.com/{opted_in_entry_id}",
+                    title="Searchable Agent Note",
+                    embedding_status="done",
+                ),
+            ]
+        )
+        await TypedConfigService(session).update(
+            EmbeddingConfig,
+            status=VectorizationStatus.VALIDATING,
+            target_vector_backend="pgvector",
+            target_vector_store_fingerprint=pipeline["config"].vector_store_fingerprint,
+            target_model_fingerprint=pipeline["config"].model_fingerprint,
+        )
+        await session.commit()
+
+    try:
+        config = pipeline["config"]
+        result = await rebuild_embeddings(
+            {"vector_client": pipeline["client"], "redis": pipeline["redis"]},
+            expected_version=config.version,
+        )
+        assert result["success"] is True
+        assert result["queued_entries"] == 2
+
+        async with pipeline["sessions"]() as session:
+            rows = await session.execute(
+                select(Entry.id, Entry.embedding_status).where(
+                    Entry.id.in_([rss_entry_id, opted_out_entry_id, opted_in_entry_id])
+                )
+            )
+            assert dict(rows.all()) == {
+                rss_entry_id: "pending",
+                opted_out_entry_id: "skipped",
+                opted_in_entry_id: "pending",
+            }
+    finally:
+        async with pipeline["sessions"]() as session:
+            await session.execute(
+                delete(Feed).where(Feed.id.in_([opted_out_feed_id, opted_in_feed_id]))
+            )
+            await session.commit()

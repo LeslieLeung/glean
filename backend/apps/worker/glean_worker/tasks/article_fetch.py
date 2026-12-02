@@ -52,10 +52,15 @@ async def fetch_public_article(ctx: dict[str, Any], entry_id: str) -> None:
         entry = await session.get(Entry, entry_id, with_for_update=True)
         if entry is None or entry.url != row.url or entry.fulltext_source is not None:
             return
+        feed = await session.get(Feed, entry.feed_id)
+        embedding_enabled = feed.embedding_enabled if feed is not None else True
         if await asyncio.to_thread(improves_article, candidate, entry.content or entry.summary):
             entry.content = candidate
-            regenerate_embedding = entry.embedding_status != "pending"
-            entry.embedding_status = "pending"
+            if embedding_enabled:
+                regenerate_embedding = entry.embedding_status != "pending"
+                entry.embedding_status = "pending"
+            else:
+                entry.embedding_status = "skipped"
             entry.embedding_error = None
             entry.embedding_at = None
             entry.word_count = None

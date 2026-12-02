@@ -252,8 +252,12 @@ class FeedIngestService:
             existing.published_at = published_at
             existing.embedding_status = "pending" if cfg.enable_embedding else "skipped"
             existing.embedding_error = None
+            existing.embedding_at = None
+            existing.word_count = None
             existing.classification_status = "skipped" if cfg.skip_classification else "pending"
             existing.classification_error = None
+            existing.classification_result = None
+            existing.classified_at = None
 
             if feed.last_entry_at is None or published_at > feed.last_entry_at:
                 feed.last_entry_at = published_at
