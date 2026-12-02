@@ -9,6 +9,7 @@ import math
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -649,10 +650,14 @@ class FeedService:
                     await APITokenService(self.session).prune_feed_from_tokens(
                         feed.owner_user_id, feed.id
                     )
-                self.session.add_all(
-                    VectorCleanupPending(entry_id=entry_id, feed_id=feed_id)
-                    for entry_id in entry_ids
-                )
+                if entry_ids:
+                    await self.session.execute(
+                        pg_insert(VectorCleanupPending)
+                        .values(
+                            [{"entry_id": entry_id, "feed_id": feed_id} for entry_id in entry_ids]
+                        )
+                        .on_conflict_do_nothing(index_elements=[VectorCleanupPending.entry_id])
+                    )
                 await self.session.delete(feed)
                 return feed_id, entry_ids
 

@@ -918,3 +918,75 @@ async def test_classify_entry_discards_stale_result_after_inflight_upsert(
     assert entry.classification_status == "pending"
     assert entry.classification_result is None
     assert entry.classified_at is None
+
+
+@pytest.mark.asyncio
+async def test_deleting_virtual_feed_tolerates_already_staged_vector_cleanup(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    auth_headers: dict[str, str],
+    admin_headers: dict[str, str],
+) -> None:
+    """User and admin feed deletions must succeed when entries already have pending vector cleanup."""
+    from glean_database.models import VectorCleanupPending
+
+    async def _create_feed_with_staged_cleanup(title: str) -> tuple[str, str, str]:
+        created = await client.post(
+            "/api/feeds/virtual",
+            headers=auth_headers,
+            json={"title": title, "ingest_config": {"enable_embedding": True}},
+        )
+        assert created.status_code == 201
+        sub_id = created.json()["id"]
+        feed_id = created.json()["feed_id"]
+
+        tok_resp = await client.post(
+            "/api/tokens",
+            headers=auth_headers,
+            json={"name": f"{title} Tok", "scopes": ["feeds:ingest"], "scoped_feed_ids": [feed_id]},
+        )
+        assert tok_resp.status_code == 201
+        ingest_headers = {"Authorization": f"Bearer {tok_resp.json()['token']}"}
+
+        first = await client.post(
+            f"/api/ingest/feeds/{feed_id}/entries",
+            headers=ingest_headers,
+            json={"external_id": "staged-1", "title": "Initial", "content": "<p>Body</p>"},
+        )
+        assert first.status_code == 201
+        entry_id = first.json()["entry_id"]
+
+        patch = await client.patch(
+            f"/api/feeds/virtual/{feed_id}",
+            headers=auth_headers,
+            json={"ingest_config": {"enable_embedding": False}},
+        )
+        assert patch.status_code == 200
+
+        upserted = await client.post(
+            f"/api/ingest/feeds/{feed_id}/entries",
+            headers=ingest_headers,
+            json={
+                "external_id": "staged-1",
+                "title": "Updated",
+                "content": "<p>New Body</p>",
+                "upsert": True,
+            },
+        )
+        assert upserted.status_code == 200
+        assert await db_session.get(VectorCleanupPending, entry_id) is not None
+        return sub_id, feed_id, entry_id
+
+    sub_id_1, feed_id_1, entry_id_1 = await _create_feed_with_staged_cleanup("User Delete Feed")
+    del_user_resp = await client.delete(f"/api/feeds/{sub_id_1}", headers=auth_headers)
+    assert del_user_resp.status_code == 204
+    db_session.expire_all()
+    assert await db_session.get(Feed, feed_id_1) is None
+    assert await db_session.get(VectorCleanupPending, entry_id_1) is not None
+
+    _, feed_id_2, entry_id_2 = await _create_feed_with_staged_cleanup("Admin Delete Feed")
+    del_admin_resp = await client.delete(f"/api/admin/feeds/{feed_id_2}", headers=admin_headers)
+    assert del_admin_resp.status_code == 204
+    db_session.expire_all()
+    assert await db_session.get(Feed, feed_id_2) is None
+    assert await db_session.get(VectorCleanupPending, entry_id_2) is not None

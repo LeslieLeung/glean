@@ -571,3 +571,50 @@ async def test_cleanup_orphan_embeddings_deletes_skipped_and_keeps_reenabled_in_
         async with pipeline["sessions"]() as session:
             await session.execute(delete(Feed).where(Feed.id == feed_id))
             await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_embedding_completion_discards_stale_vector_when_only_title_changes(
+    pipeline: dict[str, Any],
+) -> None:
+    """Changing only title/summary while an embed is in flight must fence the stale write."""
+    entry_id = str(uuid4())
+    async with pipeline["sessions"]() as session:
+        session.add(
+            Entry(
+                id=entry_id,
+                feed_id=pipeline["feed_id"],
+                url=f"https://example.com/{entry_id}",
+                title="Original Title",
+                content="<p>Unchanged content</p>",
+                summary="Original summary",
+                embedding_status="pending",
+            )
+        )
+        await session.commit()
+
+    async def replace_title_inflight(_text: str) -> tuple[list[float], dict[str, Any]]:
+        async with pipeline["sessions"]() as session:
+            row = await session.get(Entry, entry_id)
+            assert row is not None
+            # Simulate upsert changing only title + a newer worker claiming it
+            row.title = "Replaced Title"
+            row.embedding_status = "processing"
+            await session.commit()
+        return [1.0, 0.0, 0.0], {}
+
+    pipeline["provider"].generate_embedding.side_effect = replace_title_inflight
+
+    result = await generate_entry_embedding(
+        {"vector_client": pipeline["client"], "redis": pipeline["redis"]},
+        entry_id,
+    )
+    assert result == {"success": False, "entry_id": entry_id}
+
+    vectors = await pipeline["client"].batch_get_entry_embeddings([entry_id])
+    assert entry_id not in vectors
+    async with pipeline["sessions"]() as session:
+        row = await session.get(Entry, entry_id)
+        assert row is not None
+        assert row.title == "Replaced Title"
+        assert row.embedding_status == "processing"
