@@ -1,4 +1,4 @@
-FROM rust:1.99-trixie AS build
+FROM rust:1.100-trixie AS build
 
 ENV CARGO_PROFILE_RELEASE_LTO=false \
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
