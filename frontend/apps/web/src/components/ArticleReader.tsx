@@ -220,7 +220,7 @@ export function ArticleReader({
   )
 
   return (
-    <div className="bg-background relative flex min-w-0 flex-1 flex-col overflow-hidden">
+    <div className="bg-sky-soft relative flex min-w-0 flex-1 flex-col overflow-hidden">
       {bookmarkMutation.isError && (
         <p role="alert" className="text-destructive p-2">
           {t('bookmarks:library.failed')}
@@ -521,7 +521,7 @@ export function ArticleReader({
  */
 export function ArticleReaderSkeleton() {
   return (
-    <div className="bg-background flex min-w-0 flex-1 flex-col overflow-hidden">
+    <div className="bg-sky-soft flex min-w-0 flex-1 flex-col overflow-hidden">
       {/* Header */}
       <div className="border-border bg-card border-b px-6 py-4">
         <div className="mb-3 flex items-start justify-between gap-4">

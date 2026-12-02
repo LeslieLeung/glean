@@ -78,7 +78,7 @@ export function SidebarBookmarksSection({
         <div className="mb-1 flex items-center justify-between md:mb-2">
           <button
             onClick={onToggleBookmarkSection}
-            className="text-muted-foreground/60 hover:text-muted-foreground flex items-center gap-1 px-2 text-[10px] font-semibold tracking-wider uppercase transition-colors md:px-3 md:text-xs"
+            className="text-muted-foreground hover:text-foreground flex items-center gap-1 px-2 text-[10px] font-semibold tracking-wider uppercase transition-colors md:px-3 md:text-xs"
             aria-label={
               isBookmarkSectionExpanded
                 ? t('sidebar.collapseBookmarks')
@@ -95,7 +95,7 @@ export function SidebarBookmarksSection({
           <div className="flex items-center gap-1">
             <button
               onClick={() => onCreateFolder(null)}
-              className="text-muted-foreground/60 hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
+              className="text-muted-foreground hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
               title={t('actions.createFolder')}
               aria-label={t('actions.createFolder')}
             >

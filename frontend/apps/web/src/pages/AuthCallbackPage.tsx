@@ -75,7 +75,7 @@ export default function AuthCallbackPage() {
 
   if (error) {
     return (
-      <div className="bg-background flex min-h-screen items-center justify-center">
+      <div className="bg-sky flex min-h-screen items-center justify-center">
         <div className="text-center">
           <h1 className="text-destructive mb-2 text-2xl font-bold">Authentication Failed</h1>
           <p className="text-muted-foreground mb-4">{error}</p>
@@ -86,7 +86,7 @@ export default function AuthCallbackPage() {
   }
 
   return (
-    <div className="bg-background flex min-h-screen items-center justify-center">
+    <div className="bg-sky flex min-h-screen items-center justify-center">
       <div className="text-center">
         <div className="border-primary mx-auto mb-4 h-12 w-12 animate-spin rounded-full border-b-2" />
         <p className="text-muted-foreground">Completing authentication...</p>

@@ -194,7 +194,7 @@ export default function SubscriptionsPage() {
   )
 
   return (
-    <div className="bg-background min-h-full p-4 sm:p-6 lg:p-8">
+    <div className="min-h-full p-4 sm:p-6 lg:p-8">
       <div className="mx-auto max-w-5xl">
         {/* Header */}
         <div className="mb-6 sm:mb-8">
@@ -664,7 +664,7 @@ function SubscriptionRow({
         <Badge
           variant={hasError ? 'destructive' : 'secondary'}
           size="sm"
-          className={hasError ? '' : 'bg-green-500/10 text-green-600'}
+          className={hasError ? '' : 'bg-success/10 text-success'}
         >
           {hasError ? t('manageSubscriptions.error') : t('manageSubscriptions.active')}
         </Badge>

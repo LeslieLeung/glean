@@ -51,7 +51,7 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="bg-background relative flex min-h-screen items-center justify-center overflow-x-hidden overflow-y-auto px-4 py-8">
+    <div className="bg-sky relative flex min-h-screen items-center justify-center overflow-x-hidden overflow-y-auto px-4 py-8">
       <div data-tauri-drag-region className="fixed inset-x-0 top-0 z-20 h-10" />
       {/* Background decorations */}
       <div className="bg-pattern absolute inset-0" />
@@ -62,8 +62,8 @@ export default function LoginPage() {
       <div
         className="absolute inset-0 opacity-[0.02]"
         style={{
-          backgroundImage: `linear-gradient(hsl(var(--foreground)) 1px, transparent 1px),
-                           linear-gradient(90deg, hsl(var(--foreground)) 1px, transparent 1px)`,
+          backgroundImage: `linear-gradient(var(--foreground) 1px, transparent 1px),
+                           linear-gradient(90deg, var(--foreground) 1px, transparent 1px)`,
           backgroundSize: '60px 60px',
         }}
       />

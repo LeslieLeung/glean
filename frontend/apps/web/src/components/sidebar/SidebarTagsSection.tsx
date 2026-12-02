@@ -37,7 +37,7 @@ export function SidebarTagsSection({
         <div className="mb-1 flex items-center justify-between md:mb-2">
           <button
             onClick={onToggleTagSection}
-            className="text-muted-foreground/60 hover:text-muted-foreground flex items-center gap-1 px-2 text-[10px] font-semibold tracking-wider uppercase transition-colors md:px-3 md:text-xs"
+            className="text-muted-foreground hover:text-foreground flex items-center gap-1 px-2 text-[10px] font-semibold tracking-wider uppercase transition-colors md:px-3 md:text-xs"
             aria-label={isTagSectionExpanded ? 'Collapse tags section' : 'Expand tags section'}
           >
             <ChevronRight
@@ -47,7 +47,7 @@ export function SidebarTagsSection({
           </button>
           <button
             onClick={onCreateTag}
-            className="text-muted-foreground/60 hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
+            className="text-muted-foreground hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
             title={t('sidebar.tags')}
             aria-label="Create new tag"
           >
@@ -99,7 +99,7 @@ export function SidebarTagsSection({
           )}
 
           {(isSidebarOpen || isMobileSidebarOpen) && tags.length === 0 && (
-            <p className="text-muted-foreground/60 px-4 py-1.5 text-xs md:px-5 md:py-2">
+            <p className="text-muted-foreground px-4 py-1.5 text-xs md:px-5 md:py-2">
               {t('common.noTagsYet')}
             </p>
           )}

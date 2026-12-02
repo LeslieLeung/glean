@@ -37,6 +37,14 @@ declare const chrome: ExtensionAPI
 export const extension = typeof browser === 'undefined' ? chrome : browser
 export const message = (key: string) => extension.i18n.getMessage(key)
 
+const systemTheme = matchMedia('(prefers-color-scheme: dark)')
+const applySystemTheme = () => {
+  document.documentElement.dataset.theme = systemTheme.matches ? 'dark' : 'light'
+}
+
+applySystemTheme()
+systemTheme.addEventListener('change', applySystemTheme)
+
 export function localize() {
   document.documentElement.lang = extension.i18n.getUILanguage()
   for (const node of document.querySelectorAll<HTMLElement>('[data-message]')) {

@@ -131,7 +131,7 @@ export function ServerSetupPage() {
   }
 
   return (
-    <div className="bg-background relative flex min-h-screen items-center justify-center overflow-hidden px-4">
+    <div className="bg-sky relative flex min-h-screen items-center justify-center overflow-hidden px-4">
       {/* Drag region for frameless/overlay title bar on macOS */}
       <div data-tauri-drag-region className="fixed inset-x-0 top-0 z-20 h-10" />
 

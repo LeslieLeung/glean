@@ -55,6 +55,7 @@ if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         source = Path(directory) / "extension"
         copytree(APP / "src", source, ignore=ignore_patterns("*.ts"))
+        copy2(APP.parents[1] / "packages" / "ui" / "src" / "palette.css", source)
         run(
             [
                 "pnpm",

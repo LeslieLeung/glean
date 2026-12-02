@@ -97,9 +97,9 @@ export function Layout() {
   ]
 
   return (
-    <div className="bg-background flex h-screen">
+    <div className="bg-sky-soft flex h-screen">
       {/* Sidebar */}
-      <aside className="border-border bg-card w-64 flex-shrink-0 border-r">
+      <aside className="border-sidebar-border bg-sky w-64 flex-shrink-0 border-r">
         {/* Logo */}
         <div className="border-border flex items-center justify-between border-b p-4">
           <Link to="/dashboard" className="flex items-center gap-3">

@@ -135,7 +135,7 @@ function ConfigFieldRow({
         >
           {isCopied ? (
             <>
-              <Check className="text-green-600 dark:text-green-500" />
+              <Check className="text-success" />
               <span>{copiedLabel}</span>
             </>
           ) : (
@@ -603,7 +603,7 @@ export function APITokensTab() {
                 >
                   {copiedKey === 'mcp-config' ? (
                     <>
-                      <Check className="text-green-600 dark:text-green-500" />
+                      <Check className="text-success" />
                       <span>{copiedLabel}</span>
                     </>
                   ) : (
@@ -865,7 +865,7 @@ export function APITokensTab() {
                 >
                   {copiedKey === 'created-token' ? (
                     <>
-                      <Check className="text-green-600 dark:text-green-500" />
+                      <Check className="text-success" />
                       <span>{copiedLabel}</span>
                     </>
                   ) : (

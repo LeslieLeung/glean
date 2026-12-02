@@ -39,7 +39,7 @@ export function PreferenceButtons({
           aria-pressed={isLiked === true}
           disabled={isPending}
           className={`action-btn action-btn-mobile transition-colors ${
-            isLiked === true ? 'text-red-500' : 'text-muted-foreground'
+            isLiked === true ? 'text-destructive' : 'text-muted-foreground'
           } ${isPending ? 'cursor-not-allowed opacity-50' : ''}`}
         >
           <Heart className={`h-5 w-5 ${isLiked === true ? 'fill-current' : ''}`} />
@@ -73,7 +73,7 @@ export function PreferenceButtons({
         className={cn(
           'action-btn',
           !showLabels && 'pointer-coarse:size-11',
-          isLiked === true ? 'text-red-500' : 'text-muted-foreground'
+          isLiked === true ? 'text-destructive' : 'text-muted-foreground'
         )}
         title={showLabels ? undefined : t('actions.like')}
         aria-label={showLabels ? undefined : t('actions.like')}

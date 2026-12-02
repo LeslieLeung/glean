@@ -79,7 +79,7 @@ export default function RegisterPage() {
   ]
 
   return (
-    <div className="bg-background relative flex min-h-screen overflow-x-hidden overflow-y-auto">
+    <div className="bg-sky relative flex min-h-screen overflow-x-hidden overflow-y-auto">
       <div data-tauri-drag-region className="fixed inset-x-0 top-0 z-20 h-10" />
       {/* Left side - Form */}
       <div className="relative flex flex-1 items-center justify-center px-4 py-12">
@@ -253,7 +253,7 @@ export default function RegisterPage() {
                 &quot;{t('register.testimonial.quote')}&quot;
               </p>
               <div className="mt-4 flex items-center gap-3">
-                <div className="from-primary-400 to-primary-600 h-10 w-10 rounded-full bg-gradient-to-br" />
+                <div className="from-primary to-primary/85 h-10 w-10 rounded-full bg-gradient-to-br" />
                 <div>
                   <p className="text-foreground text-sm font-medium">
                     {t('register.testimonial.author')}

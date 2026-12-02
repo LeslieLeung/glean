@@ -389,7 +389,7 @@ export function Layout() {
 
   return (
     <div
-      className="app-shell bg-background relative flex h-screen flex-col overflow-hidden supports-[height:100dvh]:h-dvh md:flex-row"
+      className="app-shell bg-sky-soft relative flex h-screen flex-col overflow-hidden supports-[height:100dvh]:h-dvh md:flex-row"
       data-mac-electron={isMacDesktop ? '' : undefined}
     >
       <header className="app-mobile-header border-border bg-card flex h-14 shrink-0 items-center justify-between gap-2 border-b px-4 md:hidden">
@@ -427,7 +427,7 @@ export function Layout() {
       {/* Sidebar */}
       <aside
         ref={sidebarRef}
-        className={`app-sidebar border-border bg-card absolute inset-y-0 left-0 z-50 flex max-w-full flex-col border-r transition-[translate] duration-300 ease-out md:relative md:z-10 ${isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isResizing ? 'sidebar-no-transition' : 'sidebar-transition'} `}
+        className={`app-sidebar border-sidebar-border bg-sky absolute inset-y-0 left-0 z-50 flex max-w-full flex-col border-r transition-[translate] duration-300 ease-out md:relative md:z-10 ${isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isResizing ? 'sidebar-no-transition' : 'sidebar-transition'} `}
         style={{
           width: (() => {
             if (isMobileSidebarOpen) return '288px'
@@ -585,7 +585,7 @@ export function Layout() {
       </aside>
 
       {/* Main content */}
-      <main className="bg-background min-h-0 min-w-0 flex-1 overflow-auto">
+      <main className="min-h-0 min-w-0 flex-1 overflow-auto">
         <div key={location.pathname} className="page-transition h-full">
           <Outlet />
           <BookmarkFeedback />

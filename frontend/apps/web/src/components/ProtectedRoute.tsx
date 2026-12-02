@@ -31,7 +31,7 @@ export function ProtectedRoute({ children }: ProtectedRouteProps) {
   if (isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center">
-        <div className="text-gray-600">{t('actions.loading')}</div>
+        <div className="text-muted-foreground">{t('actions.loading')}</div>
       </div>
     )
   }

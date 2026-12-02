@@ -63,6 +63,7 @@ export default function SettingsPage() {
   const sectionId = searchParams.get('section')
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const isWideLayout = useMediaQuery('(min-width: 64rem)')
+  const systemPrefersDark = useMediaQuery('(prefers-color-scheme: dark)')
   const { user, updateSettings, isLoading } = useAuthStore()
   const { theme, setTheme } = useThemeStore()
   const { language, setLanguage } = useLanguageStore()
@@ -188,7 +189,7 @@ export default function SettingsPage() {
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium shadow-sm ring-1 transition-all ${
                 user?.is_active
-                  ? 'bg-green-500/10 text-green-600 ring-green-500/20 hover:bg-green-500/20'
+                  ? 'bg-success/10 text-success ring-success/20 hover:bg-success/20'
                   : 'bg-destructive/10 text-destructive ring-destructive/20 hover:bg-destructive/20'
               }`}
             >
@@ -323,7 +324,7 @@ export default function SettingsPage() {
       </div>
 
       {saveSuccess && (
-        <div className="animate-fade-in flex items-center gap-2 rounded-lg bg-green-500/10 px-4 py-3 text-sm text-green-600 ring-1 ring-green-500/20">
+        <div className="animate-fade-in bg-success/10 text-success ring-success/20 flex items-center gap-2 rounded-lg px-4 py-3 text-sm ring-1">
           <CheckCircle className="h-4 w-4" />
           {t('readLater.settingsSaved')}
         </div>
@@ -338,36 +339,18 @@ export default function SettingsPage() {
         icon: Moon,
         label: t('appearance.themes.night'),
         description: t('appearance.themes.nightDesc'),
-        preview: {
-          bg: 'bg-slate-950',
-          card: 'bg-slate-900',
-          primary: 'bg-amber-500',
-          text: 'bg-slate-100',
-        },
       },
       {
         value: 'light' as const,
         icon: Sun,
         label: t('appearance.themes.day'),
         description: t('appearance.themes.dayDesc'),
-        preview: {
-          bg: 'bg-slate-50',
-          card: 'bg-white',
-          primary: 'bg-amber-500',
-          text: 'bg-slate-900',
-        },
       },
       {
         value: 'system' as const,
         icon: Monitor,
         label: t('appearance.themes.auto'),
         description: t('appearance.themes.autoDesc'),
-        preview: {
-          bg: 'bg-gradient-to-br from-slate-950 to-slate-50',
-          card: 'bg-gradient-to-br from-slate-900 to-white',
-          primary: 'bg-amber-500',
-          text: 'bg-gradient-to-br from-slate-100 to-slate-900',
-        },
       },
     ]
 
@@ -378,7 +361,7 @@ export default function SettingsPage() {
             {t('appearance.chooseTheme')}
           </Label>
           <div className="stagger-children grid w-full grid-cols-3 gap-2 md:gap-6">
-            {themeOptions.map(({ value, icon: Icon, label, description, preview }, index) => (
+            {themeOptions.map(({ value, icon: Icon, label, description }, index) => (
               <button
                 key={value}
                 onClick={() => setTheme(value)}
@@ -398,29 +381,28 @@ export default function SettingsPage() {
                 )}
 
                 {/* Theme preview with color blocks */}
-                <div className="ring-border/50 relative h-16 w-full overflow-hidden rounded-lg shadow-sm ring-1 md:h-24 md:rounded-xl">
-                  {/* Background */}
-                  <div className={`absolute inset-0 ${preview.bg}`} />
-
-                  {/* Card overlay */}
-                  <div className="absolute inset-x-2 top-2 bottom-2 flex flex-col gap-1 md:inset-x-3 md:top-3 md:bottom-3 md:gap-1.5">
-                    <div
-                      className={`h-5 rounded-md md:h-8 md:rounded-lg ${preview.card} shadow-sm`}
-                    />
-                    <div className="flex flex-1 gap-1 md:gap-1.5">
-                      <div
-                        className={`flex-1 rounded-sm md:rounded-md ${preview.card} shadow-sm`}
-                      />
-                      <div
-                        className={`w-1/3 rounded-sm md:rounded-md ${preview.primary} shadow-sm`}
-                      />
+                <div
+                  aria-hidden="true"
+                  className="ring-border/50 relative h-16 w-full overflow-hidden rounded-lg shadow-sm ring-1 md:h-24 md:rounded-xl"
+                >
+                  <div
+                    className="bg-sky absolute inset-0"
+                    data-theme={value === 'system' ? (systemPrefersDark ? 'dark' : 'light') : value}
+                  >
+                    {/* Card overlay */}
+                    <div className="absolute inset-x-2 top-2 bottom-2 flex flex-col gap-1 md:inset-x-3 md:top-3 md:bottom-3 md:gap-1.5">
+                      <div className="bg-card h-5 rounded-md shadow-sm md:h-8 md:rounded-lg" />
+                      <div className="flex flex-1 gap-1 md:gap-1.5">
+                        <div className="bg-card flex-1 rounded-sm shadow-sm md:rounded-md" />
+                        <div className="bg-primary w-1/3 rounded-sm shadow-sm md:rounded-md" />
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Text indicator dots */}
-                  <div className="absolute top-3 left-3 hidden gap-1 md:flex">
-                    <div className={`h-1.5 w-8 rounded-full ${preview.text} opacity-40`} />
-                    <div className={`h-1.5 w-4 rounded-full ${preview.text} opacity-30`} />
+                    {/* Text indicator dots */}
+                    <div className="absolute top-3 left-3 hidden gap-1 md:flex">
+                      <div className="bg-foreground/40 h-1.5 w-8 rounded-full" />
+                      <div className="bg-foreground/30 h-1.5 w-4 rounded-full" />
+                    </div>
                   </div>
                 </div>
 
@@ -512,10 +494,7 @@ export default function SettingsPage() {
 
   if (!isWideLayout) {
     return (
-      <div
-        className="bg-background flex h-full min-h-0 flex-col"
-        data-settings-detail={section ? '' : undefined}
-      >
+      <div className="flex h-full min-h-0 flex-col" data-settings-detail={section ? '' : undefined}>
         {section && (
           <header className="border-border bg-card flex shrink-0 items-center gap-2 border-b px-3 py-1.5">
             <button
@@ -579,7 +558,7 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="bg-background flex h-full flex-col p-8">
+    <div className="flex h-full flex-col p-8">
       <div className="mb-2 flex items-center gap-4">
         <div className="from-primary/20 to-primary/5 ring-primary/20 flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br ring-1">
           <User className="text-primary h-6 w-6" />
