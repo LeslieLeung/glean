@@ -72,7 +72,7 @@ export function ApiConfigDialog({ children, onSaved }: ApiConfigDialogProps) {
   const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
-  const { apiUrl: currentServerUrl, saveServerUrl } = useServerConfigStore()
+  const { apiUrl: currentServerUrl, isAuthenticating, saveServerUrl } = useServerConfigStore()
   const { isAuthenticated, setUser } = useAuthStore()
 
   const [open, setOpen] = useState(false)
@@ -328,7 +328,7 @@ export function ApiConfigDialog({ children, onSaved }: ApiConfigDialogProps) {
             )}
             {t('config.testConnection')}
           </Button>
-          <Button onClick={handleSave} disabled={isSaving || !hasChanges}>
+          <Button onClick={handleSave} disabled={isSaving || isAuthenticating || !hasChanges}>
             {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {t('config.saveAndReload')}
           </Button>

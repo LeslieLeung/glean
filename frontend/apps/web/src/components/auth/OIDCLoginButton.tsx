@@ -43,7 +43,14 @@ function ServerOIDCLoginButton() {
     }
   }, [])
 
+  const authenticationBusy = useServerConfigStore(
+    (state) => state.isSwitching || state.isAuthenticating
+  )
+
   const handleOIDCLogin = async () => {
+    const finishAuthentication = useServerConfigStore.getState().beginAuthentication()
+    if (!finishAuthentication) return
+
     try {
       setLoading(true)
       setErrorMessage('')
@@ -99,6 +106,8 @@ function ServerOIDCLoginButton() {
       logger.error('Failed to initiate OIDC login', { error })
       setErrorMessage(apiErrorMessage(error) || t('errors.networkError'))
       setLoading(false)
+    } finally {
+      finishAuthentication()
     }
   }
 
@@ -114,7 +123,12 @@ function ServerOIDCLoginButton() {
           <span className="bg-card text-muted-foreground px-2">{t('sso.orContinue')}</span>
         </div>
       </div>
-      <Button variant="outline" onClick={handleOIDCLogin} disabled={loading} className="w-full">
+      <Button
+        variant="outline"
+        onClick={handleOIDCLogin}
+        disabled={loading || authenticationBusy}
+        className="w-full"
+      >
         {loading ? (
           <span>{t('sso.redirecting')}</span>
         ) : (

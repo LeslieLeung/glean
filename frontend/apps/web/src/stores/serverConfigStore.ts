@@ -15,6 +15,9 @@ interface ServerConfigState {
   /** True in web mode, or in desktop mode once a valid apiUrl has been saved */
   isConfigured: boolean
 
+  isAuthenticating: boolean
+  isSwitching: boolean
+  beginAuthentication: () => (() => void) | null
   initialize: () => Promise<void>
   saveServerUrl: (
     rawUrl: string
@@ -25,6 +28,16 @@ export const useServerConfigStore = create<ServerConfigState>((set, get) => ({
   apiUrl: null,
   isInitialized: false,
   isConfigured: false,
+  isAuthenticating: false,
+  isSwitching: false,
+
+  beginAuthentication: () => {
+    const { apiUrl, isAuthenticating, isSwitching } = get()
+    if (isSwitching || isAuthenticating) return null
+    if (!apiUrl) return () => {}
+    set({ isAuthenticating: true })
+    return () => set({ isAuthenticating: false })
+  },
 
   initialize: async () => {
     const bridge = getDesktopBridge()
@@ -57,20 +70,29 @@ export const useServerConfigStore = create<ServerConfigState>((set, get) => ({
       return { saved: false, changed: false, normalized }
     }
 
-    const previousUrl = get().apiUrl
-    const saved = await bridge.setApiUrl(normalized)
-    if (!saved) {
+    const { apiUrl: previousUrl, isAuthenticating, isSwitching } = get()
+    if (isAuthenticating || isSwitching) {
       return { saved: false, changed: false, normalized }
     }
 
-    const changed = previousUrl !== null && previousUrl !== normalized
-    if (changed) {
-      await tokenStorage.clearTokens()
+    set({ isSwitching: true })
+    try {
+      const changed = previousUrl !== null && previousUrl !== normalized
+      if (changed) {
+        await tokenStorage.clearTokens()
+      }
+
+      const saved = await bridge.setApiUrl(normalized)
+      if (!saved) {
+        return { saved: false, changed: false, normalized }
+      }
+
+      apiClient.setApiUrlCache(normalized)
+      set({ apiUrl: normalized, isInitialized: true, isConfigured: true })
+
+      return { saved: true, changed, normalized }
+    } finally {
+      set({ isSwitching: false })
     }
-
-    apiClient.setApiUrlCache(normalized)
-    set({ apiUrl: normalized, isInitialized: true, isConfigured: true })
-
-    return { saved: true, changed, normalized }
   },
 }))

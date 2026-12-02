@@ -1,9 +1,11 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { registerDesktopBridge, type DesktopBridge } from '@glean/api-client'
+import { authService, registerDesktopBridge, type DesktopBridge } from '@glean/api-client'
 import { ServerSetupPage } from '../../components/ServerSetupPage'
 import { useServerConfigStore } from '../../stores/serverConfigStore'
+import { useAuthStore } from '../../stores/authStore'
+import { createMockTokenResponse, createMockUser } from '../helpers/mockData'
 
 vi.mock('@glean/i18n', () => ({
   useTranslation: () => ({
@@ -38,7 +40,11 @@ function createMockBridge(overrides: Partial<DesktopBridge> = {}): DesktopBridge
 }
 
 describe('ServerSetupPage & serverConfigStore', () => {
-  afterEach(cleanup)
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    useAuthStore.setState(useAuthStore.getInitialState())
+  })
 
   beforeEach(() => {
     vi.clearAllMocks()
@@ -47,6 +53,8 @@ describe('ServerSetupPage & serverConfigStore', () => {
       apiUrl: null,
       isInitialized: false,
       isConfigured: false,
+      isAuthenticating: false,
+      isSwitching: false,
     })
   })
 
@@ -138,5 +146,59 @@ describe('ServerSetupPage & serverConfigStore', () => {
       normalized: 'https://new.example.com',
     })
     expect(bridge.clearTokens).toHaveBeenCalled()
+  })
+
+  it('blocks switching until an in-progress login finishes saving both tokens', async () => {
+    const bridge = createMockBridge({
+      getApiUrl: vi.fn().mockResolvedValue('https://old.example.com'),
+    })
+    registerDesktopBridge(bridge)
+    const config = useServerConfigStore.getState()
+    await config.initialize()
+
+    let finishLogin!: () => void
+    const loginResponse = new Promise<void>((resolve) => {
+      finishLogin = resolve
+    })
+    let finishTokenWrite!: () => void
+    const tokenWrite = new Promise<boolean>((resolve) => {
+      finishTokenWrite = () => resolve(true)
+    })
+    vi.mocked(bridge.setRefreshToken).mockReturnValueOnce(tokenWrite)
+    vi.spyOn(authService, 'login').mockImplementation(async () => {
+      await loginResponse
+      return { user: createMockUser(), tokens: createMockTokenResponse() }
+    })
+
+    const login = useAuthStore.getState().login('test@example.com', 'password')
+    const newUrl = 'https://new.example.com'
+    expect(await config.saveServerUrl(newUrl)).toMatchObject({ saved: false })
+    finishLogin()
+    await waitFor(() => expect(bridge.setRefreshToken).toHaveBeenCalled())
+    expect(await config.saveServerUrl(newUrl)).toMatchObject({ saved: false })
+    expect(bridge.setApiUrl).not.toHaveBeenCalled()
+    expect(bridge.clearTokens).not.toHaveBeenCalled()
+
+    finishTokenWrite()
+    await login
+    expect(await config.saveServerUrl(newUrl)).toMatchObject({ saved: true, changed: true })
+    expect(bridge.clearTokens).toHaveBeenCalledBefore(vi.mocked(bridge.setApiUrl))
+  })
+
+  it('keeps the configured server if the old credentials cannot be cleared', async () => {
+    const bridge = createMockBridge({
+      getApiUrl: vi.fn().mockResolvedValue('https://old.example.com'),
+      clearTokens: vi.fn().mockResolvedValue(false),
+    })
+    registerDesktopBridge(bridge)
+    const config = useServerConfigStore.getState()
+    await config.initialize()
+
+    await expect(config.saveServerUrl('https://new.example.com')).rejects.toThrow(
+      'Failed to clear desktop tokens'
+    )
+    expect(bridge.setApiUrl).not.toHaveBeenCalled()
+    expect(useServerConfigStore.getState().apiUrl).toBe('https://old.example.com')
+    expect(useServerConfigStore.getState().isSwitching).toBe(false)
   })
 })

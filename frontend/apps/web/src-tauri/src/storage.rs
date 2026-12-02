@@ -1,4 +1,5 @@
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -17,6 +18,32 @@ struct AppConfig {
 struct FallbackCredentials {
     access_token: Option<String>,
     refresh_token: Option<String>,
+    #[serde(default)]
+    ignore_access_keyring: bool,
+    #[serde(default)]
+    ignore_refresh_keyring: bool,
+}
+
+#[derive(Clone, Copy)]
+enum TokenKind {
+    Access,
+    Refresh,
+}
+
+impl TokenKind {
+    fn account(self) -> &'static str {
+        match self {
+            Self::Access => ACCESS_TOKEN_ACCOUNT,
+            Self::Refresh => REFRESH_TOKEN_ACCOUNT,
+        }
+    }
+
+    fn slot(self, creds: &mut FallbackCredentials) -> (&mut Option<String>, &mut bool) {
+        match self {
+            Self::Access => (&mut creds.access_token, &mut creds.ignore_access_keyring),
+            Self::Refresh => (&mut creds.refresh_token, &mut creds.ignore_refresh_keyring),
+        }
+    }
 }
 
 /// Manages persistent desktop configuration and secure token storage.
@@ -63,27 +90,15 @@ impl DesktopStorage {
     }
 
     fn write_secure_file(path: &Path, contents: &str) -> Result<(), String> {
-        #[cfg(unix)]
-        {
-            use std::io::Write;
-            use std::os::unix::fs::OpenOptionsExt;
-
-            let mut file = fs::OpenOptions::new()
-                .create(true)
-                .write(true)
-                .truncate(true)
-                .mode(0o600)
-                .open(path)
-                .map_err(|e| format!("Failed to open file {:?}: {e}", path))?;
-            file.write_all(contents.as_bytes())
-                .map_err(|e| format!("Failed to write file {:?}: {e}", path))?;
-            Ok(())
-        }
-
-        #[cfg(not(unix))]
-        {
-            fs::write(path, contents).map_err(|e| format!("Failed to write file {:?}: {e}", path))
-        }
+        let dir = path.parent().expect("desktop storage path has a parent");
+        let mut file = tempfile::NamedTempFile::new_in(dir)
+            .map_err(|e| format!("Failed to create temporary storage file: {e}"))?;
+        file.write_all(contents.as_bytes())
+            .and_then(|()| file.as_file().sync_all())
+            .map_err(|e| format!("Failed to write storage file: {e}"))?;
+        file.persist(path)
+            .map_err(|e| format!("Failed to replace storage file: {e}"))?;
+        Ok(())
     }
 
     fn read_config_unlocked(&self) -> AppConfig {
@@ -98,7 +113,7 @@ impl DesktopStorage {
         self.ensure_dir()?;
         let serialized = serde_json::to_string_pretty(config)
             .map_err(|e| format!("Failed to serialize config: {e}"))?;
-        fs::write(self.config_path(), serialized).map_err(|e| format!("Failed to save config: {e}"))
+        Self::write_secure_file(&self.config_path(), &serialized)
     }
 
     fn read_fallback_creds_unlocked(&self) -> FallbackCredentials {
@@ -161,69 +176,60 @@ impl DesktopStorage {
         }
     }
 
-    pub fn get_access_token(&self) -> Option<String> {
+    fn get_token(&self, kind: TokenKind) -> Option<String> {
         let _guard = self.lock.lock().ok()?;
-        if let Ok(token) = self.keyring_get(ACCESS_TOKEN_ACCOUNT) {
-            if token.is_some() {
-                return token;
+        let mut creds = self.read_fallback_creds_unlocked();
+        let (fallback, ignore_keyring) = kind.slot(&mut creds);
+        if !*ignore_keyring {
+            if let Ok(Some(token)) = self.keyring_get(kind.account()) {
+                return Some(token);
             }
         }
-        self.read_fallback_creds_unlocked().access_token
+        fallback.take()
+    }
+
+    fn set_token(&self, kind: TokenKind, token: Option<String>) -> Result<(), String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "Storage lock poisoned".to_string())?;
+        let mut creds = self.read_fallback_creds_unlocked();
+        let (fallback, ignore_keyring) = kind.slot(&mut creds);
+        match token {
+            Some(token) if self.keyring_set(kind.account(), Some(&token)).is_ok() => {
+                *fallback = None;
+                *ignore_keyring = false;
+                self.write_fallback_creds_unlocked(&creds)
+            }
+            Some(token) => {
+                *fallback = Some(token);
+                *ignore_keyring = true;
+                self.write_fallback_creds_unlocked(&creds)
+            }
+            None => {
+                *fallback = None;
+                *ignore_keyring = true;
+                self.write_fallback_creds_unlocked(&creds)?;
+                let _ = self.keyring_set(kind.account(), None);
+                Ok(())
+            }
+        }
+    }
+
+    pub fn get_access_token(&self) -> Option<String> {
+        self.get_token(TokenKind::Access)
     }
 
     pub fn get_refresh_token(&self) -> Option<String> {
-        let _guard = self.lock.lock().ok()?;
-        if let Ok(token) = self.keyring_get(REFRESH_TOKEN_ACCOUNT) {
-            if token.is_some() {
-                return token;
-            }
-        }
-        self.read_fallback_creds_unlocked().refresh_token
+        self.get_token(TokenKind::Refresh)
     }
 
     pub fn set_access_token(&self, token: Option<String>) -> Result<(), String> {
-        let _guard = self
-            .lock
-            .lock()
-            .map_err(|_| "Storage lock poisoned".to_string())?;
-        if self
-            .keyring_set(ACCESS_TOKEN_ACCOUNT, token.as_deref())
-            .is_ok()
-        {
-            // Keep fallback clean if keyring succeeded
-            let mut creds = self.read_fallback_creds_unlocked();
-            if creds.access_token.is_some() {
-                creds.access_token = None;
-                let _ = self.write_fallback_creds_unlocked(&creds);
-            }
-            return Ok(());
-        }
-
-        let mut creds = self.read_fallback_creds_unlocked();
-        creds.access_token = token;
-        self.write_fallback_creds_unlocked(&creds)
+        self.set_token(TokenKind::Access, token)
     }
 
     pub fn set_refresh_token(&self, token: Option<String>) -> Result<(), String> {
-        let _guard = self
-            .lock
-            .lock()
-            .map_err(|_| "Storage lock poisoned".to_string())?;
-        if self
-            .keyring_set(REFRESH_TOKEN_ACCOUNT, token.as_deref())
-            .is_ok()
-        {
-            let mut creds = self.read_fallback_creds_unlocked();
-            if creds.refresh_token.is_some() {
-                creds.refresh_token = None;
-                let _ = self.write_fallback_creds_unlocked(&creds);
-            }
-            return Ok(());
-        }
-
-        let mut creds = self.read_fallback_creds_unlocked();
-        creds.refresh_token = token;
-        self.write_fallback_creds_unlocked(&creds)
+        self.set_token(TokenKind::Refresh, token)
     }
 
     pub fn clear_tokens(&self) -> Result<(), String> {
@@ -231,14 +237,16 @@ impl DesktopStorage {
             .lock
             .lock()
             .map_err(|_| "Storage lock poisoned".to_string())?;
+
+        // Persist the cleared state before attempting to delete from a keyring
+        // that may be temporarily locked or unavailable.
+        self.write_fallback_creds_unlocked(&FallbackCredentials {
+            ignore_access_keyring: true,
+            ignore_refresh_keyring: true,
+            ..FallbackCredentials::default()
+        })?;
         let _ = self.keyring_set(ACCESS_TOKEN_ACCOUNT, None);
         let _ = self.keyring_set(REFRESH_TOKEN_ACCOUNT, None);
-
-        let creds_path = self.credentials_path();
-        if creds_path.exists() {
-            fs::remove_file(&creds_path)
-                .map_err(|e| format!("Failed to remove fallback credentials: {e}"))?;
-        }
         Ok(())
     }
 }
@@ -286,6 +294,10 @@ mod tests {
         assert_eq!(storage.get_refresh_token().as_deref(), Some("refresh-456"));
 
         storage.clear_tokens().unwrap();
+        let storage = DesktopStorage::new_without_keyring(dir.path().to_path_buf());
+        let cleared = storage.read_fallback_creds_unlocked();
+        assert!(cleared.ignore_access_keyring);
+        assert!(cleared.ignore_refresh_keyring);
         assert_eq!(storage.get_access_token(), None);
         assert_eq!(storage.get_refresh_token(), None);
     }

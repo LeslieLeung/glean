@@ -20,7 +20,7 @@ function formatServerDisplay(apiUrl: string | null): string {
  */
 export function DesktopServerBadge() {
   const { t } = useTranslation('auth')
-  const { apiUrl } = useServerConfigStore()
+  const { apiUrl, isAuthenticating } = useServerConfigStore()
 
   if (!isDesktopApp()) {
     return null
@@ -39,6 +39,7 @@ export function DesktopServerBadge() {
       <ApiConfigDialog>
         <button
           type="button"
+          disabled={isAuthenticating}
           className="text-primary hover:text-primary/80 shrink-0 font-medium transition-colors"
         >
           {t('config.changeServer')}

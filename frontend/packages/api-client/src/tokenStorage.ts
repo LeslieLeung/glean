@@ -67,7 +67,7 @@ class TokenStorage {
   async clearTokens(): Promise<void> {
     const bridge = getDesktopBridge()
     if (bridge) {
-      await bridge.clearTokens()
+      if (!(await bridge.clearTokens())) throw new Error('Failed to clear desktop tokens')
       return
     }
     localStorage.removeItem('access_token')
