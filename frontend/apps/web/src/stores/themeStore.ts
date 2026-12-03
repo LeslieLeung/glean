@@ -117,7 +117,7 @@ export const useThemeStore = create<ThemeState>()(
       },
       toggleTheme: () => {
         const current = get().theme
-        const themes: Theme[] = ['dark', 'light', 'system', 'morning-haze', 'midnight']
+        const themes: Theme[] = ['dark', 'light', 'system']
         const currentIndex = themes.indexOf(current)
         const newTheme = themes[(currentIndex + 1) % themes.length]
         get().setTheme(newTheme)
