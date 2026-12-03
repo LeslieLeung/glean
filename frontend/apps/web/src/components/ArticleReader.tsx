@@ -229,7 +229,7 @@ export function ArticleReader({
       {/* Mobile Header - auto-hide on scroll */}
       {isMobile && (
         <div
-          className={`border-border bg-card/95 absolute inset-x-0 top-0 z-10 border-b backdrop-blur-sm transition-transform duration-300 ${
+          className={`border-border bg-reader-toolbar/95 absolute inset-x-0 top-0 z-10 border-b backdrop-blur-sm transition-transform duration-300 ${
             barsVisible || backLabel ? 'translate-y-0' : '-translate-y-full'
           }`}
         >
@@ -262,7 +262,7 @@ export function ArticleReader({
 
       {/* Desktop Header */}
       {!isMobile && (
-        <div className="border-border bg-card border-b px-6 py-4">
+        <div className="border-border bg-reader-toolbar border-b px-6 py-4">
           <div className="mb-3 flex items-start justify-between gap-4">
             <div className="flex min-w-0 items-start gap-2">
               {backLabel && onClose && (
@@ -327,7 +327,7 @@ export function ArticleReader({
               render={(props) => (
                 <a {...props} href={safeEntryUrl} target="_blank" rel="noopener noreferrer" />
               )}
-              className="action-btn action-btn-external text-muted-foreground"
+              className="action-btn action-btn-external text-muted-foreground morning-haze:bg-reader-control"
             >
               <ExternalLink className="h-4 w-4" />
               <span>{t('actions.openOriginal')}</span>
@@ -446,7 +446,7 @@ export function ArticleReader({
       {/* Mobile Bottom Action Bar - auto-hide on scroll */}
       {isMobile && (
         <div
-          className={`border-border bg-card/95 safe-bottom absolute inset-x-0 bottom-0 z-10 border-t backdrop-blur-sm transition-transform duration-300 ${
+          className={`border-border bg-reader-toolbar/95 safe-bottom absolute inset-x-0 bottom-0 z-10 border-t backdrop-blur-sm transition-transform duration-300 ${
             barsVisible ? 'translate-y-0' : 'translate-y-full'
           }`}
         >
@@ -523,7 +523,7 @@ export function ArticleReaderSkeleton() {
   return (
     <div className="bg-sky-soft flex min-w-0 flex-1 flex-col overflow-hidden">
       {/* Header */}
-      <div className="border-border bg-card border-b px-6 py-4">
+      <div className="border-border bg-reader-toolbar border-b px-6 py-4">
         <div className="mb-3 flex items-start justify-between gap-4">
           {/* Title skeleton */}
           <div className="flex-1 space-y-2">

@@ -392,7 +392,7 @@ export function Layout() {
       className="app-shell bg-sky-soft relative flex h-screen flex-col overflow-hidden supports-[height:100dvh]:h-dvh md:flex-row"
       data-mac-electron={isMacDesktop ? '' : undefined}
     >
-      <header className="app-mobile-header border-border bg-card flex h-14 shrink-0 items-center justify-between gap-2 border-b px-4 md:hidden">
+      <header className="app-mobile-header border-border bg-reader-toolbar flex h-14 shrink-0 items-center justify-between gap-2 border-b px-4 md:hidden">
         <button
           onClick={() => setIsMobileSidebarOpen(true)}
           className="text-muted-foreground hover:bg-accent hover:text-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors"
@@ -467,7 +467,7 @@ export function Layout() {
           <button
             type="button"
             onClick={() => setIsSidebarOpen(!isSidebarOpen)}
-            className="touch-target-none border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground hidden h-6 w-6 shrink-0 items-center justify-center rounded-full border shadow-sm transition-colors md:flex"
+            className="touch-target-none border-border bg-card text-muted-foreground morning-haze:bg-reader-track hover:bg-accent hover:text-foreground hidden h-6 w-6 shrink-0 items-center justify-center rounded-full border shadow-sm transition-colors md:flex"
             aria-label={isSidebarOpen ? 'Collapse sidebar' : 'Expand sidebar'}
           >
             <ChevronLeft

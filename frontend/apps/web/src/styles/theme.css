@@ -1,8 +1,12 @@
 @import './palette.css';
 
+@custom-variant morning-haze (&:where([data-palette='morning-haze'] *));
 @custom-variant dark (&:where(:root:not([data-theme='light']) *));
 
 @theme inline {
+  --color-reader-toolbar: var(--reader-toolbar, var(--card));
+  --color-reader-control: var(--reader-control, var(--background));
+  --color-reader-track: var(--reader-track);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-primary: var(--primary);

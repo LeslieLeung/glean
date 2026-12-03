@@ -763,7 +763,12 @@ export default function ReaderPage() {
             }}
           >
             {/* Filters */}
-            <div className={cn('border-border bg-card border-b', !isSmartFeed && 'px-3 py-2')}>
+            <div
+              className={cn(
+                'border-border bg-reader-toolbar border-b',
+                !isSmartFeed && 'px-3 py-2'
+              )}
+            >
               {isGlobalSmart ? (
                 <SmartHeader
                   layout={smartLayout}
@@ -785,7 +790,7 @@ export default function ReaderPage() {
               ) : (
                 <div className="flex items-center gap-2">
                   {/* Filter tabs */}
-                  <div className="bg-muted/50 @container flex min-w-0 flex-1 items-center gap-1 rounded-lg p-1">
+                  <div className="bg-muted/50 morning-haze:bg-reader-track @container flex min-w-0 flex-1 items-center gap-1 rounded-lg p-1">
                     <FilterTab
                       active={filterType === 'all'}
                       onClick={() => handleFilterChange('all')}
@@ -1004,7 +1009,7 @@ export default function ReaderPage() {
           }}
         >
           {isSmartFeed && !selectedEntry && (
-            <div className="border-border bg-card border-b px-4 py-2">
+            <div className="border-border bg-reader-toolbar border-b px-4 py-2">
               <Button variant="ghost" size="sm" onClick={handleCloseEntry}>
                 <ArrowLeft data-icon="inline-start" />
                 {t('smart.backToFeed')}
@@ -1467,7 +1472,7 @@ function FilterTab({
       onClick={onClick}
       className={`flex min-w-0 flex-1 items-center justify-center overflow-hidden rounded-md px-2 py-1 text-xs font-medium transition-all duration-200 ${
         active
-          ? 'bg-background text-foreground shadow-sm'
+          ? 'bg-reader-control text-foreground shadow-sm'
           : 'text-muted-foreground hover:text-foreground'
       }`}
     >

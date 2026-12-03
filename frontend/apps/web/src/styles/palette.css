@@ -150,6 +150,10 @@
   --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
 
+  --reader-toolbar: #bdd4e9;
+  --reader-control: #cbdff0;
+  --reader-track: #b0c9e2;
+
   --sky-1: #8fb8e0;
   --sky-2: #bfd6ec;
   --sky-3: #e8eef3;
