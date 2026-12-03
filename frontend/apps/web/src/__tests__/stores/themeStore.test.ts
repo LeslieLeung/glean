@@ -3,7 +3,7 @@ import { useThemeStore, initializeTheme } from '@/stores/themeStore'
 
 describe('themeStore', () => {
   beforeEach(() => {
-    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
     vi.clearAllMocks()
     localStorage.clear()
     // Reset store to defaults
@@ -137,7 +137,7 @@ describe('themeStore', () => {
 
     it('uses each saved palette in Auto and observes system changes only in Auto', () => {
       const media = Object.assign(new EventTarget(), { matches: false })
-      vi.spyOn(window, 'matchMedia').mockReturnValue(media as unknown as MediaQueryList)
+      vi.stubGlobal('matchMedia', () => media)
       localStorage.setItem(
         'glean-theme',
         JSON.stringify({
@@ -160,6 +160,7 @@ describe('themeStore', () => {
     })
 
     it('should default to system when no stored theme', () => {
+      localStorage.clear()
       initializeTheme()
 
       // System theme with our mock matchMedia (returns false for dark) = light
