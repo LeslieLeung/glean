@@ -427,7 +427,7 @@ export function Layout() {
       {/* Sidebar */}
       <aside
         ref={sidebarRef}
-        className={`app-sidebar border-sidebar-border bg-sky absolute inset-y-0 left-0 z-50 flex max-w-full flex-col border-r transition-[translate] duration-300 ease-out md:relative md:z-10 ${isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isResizing ? 'sidebar-no-transition' : 'sidebar-transition'} `}
+        className={`app-sidebar border-sidebar-border bg-sky morning-haze:bg-sky-soft md:morning-haze:bg-none md:morning-haze:bg-transparent absolute inset-y-0 left-0 z-50 flex max-w-full flex-col border-r transition-[translate] duration-300 ease-out md:relative md:z-10 ${isMobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 ${isResizing ? 'sidebar-no-transition' : 'sidebar-transition'} `}
         style={{
           width: (() => {
             if (isMobileSidebarOpen) return '288px'
