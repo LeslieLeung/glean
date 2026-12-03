@@ -1,6 +1,6 @@
 .markdown-editor:focus-within {
-  border-color: var(--ring);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ring) 20%, transparent);
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 20%, transparent);
 }
 /* The rounded container owns focus styling, including the global focus-visible ring. */
 .markdown-editor .tiptap:focus,

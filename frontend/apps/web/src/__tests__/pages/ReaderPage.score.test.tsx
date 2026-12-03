@@ -100,8 +100,8 @@ describe('ReaderPage preference score badge', () => {
     const high = screen.getByTitle('Recommendation score: 82')
     const mid = screen.getByTitle('Recommendation score: 55')
     const low = screen.getByTitle('Recommendation score: 41')
-    expect(high).toHaveClass('text-green-500')
-    expect(mid).toHaveClass('text-amber-500')
+    expect(high).toHaveClass('text-success')
+    expect(mid).toHaveClass('text-warning')
     expect(low).toHaveClass('text-muted-foreground')
 
     fireEvent.click(screen.getByText('High match'))

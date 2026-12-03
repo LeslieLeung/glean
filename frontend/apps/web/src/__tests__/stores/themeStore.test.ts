@@ -3,12 +3,19 @@ import { useThemeStore, initializeTheme } from '@/stores/themeStore'
 
 describe('themeStore', () => {
   beforeEach(() => {
+    vi.unstubAllGlobals()
     vi.clearAllMocks()
     localStorage.clear()
     // Reset store to defaults
-    useThemeStore.setState({ theme: 'system', resolvedTheme: 'dark' })
+    useThemeStore.setState({
+      theme: 'system',
+      resolvedTheme: 'dark',
+      lightPalette: 'classic',
+      darkPalette: 'classic',
+    })
     // Reset document state
     document.documentElement.removeAttribute('data-theme')
+    document.documentElement.removeAttribute('data-palette')
     document.body.classList.remove('theme-transitioning')
   })
 
@@ -55,6 +62,27 @@ describe('themeStore', () => {
       expect(document.documentElement.getAttribute('data-theme')).toBeNull()
     })
 
+    it('applies Morning Haze as a light palette and restores the original light mode', () => {
+      useThemeStore.getState().setTheme('light')
+      useThemeStore.getState().setLightPalette('morning-haze')
+      expect(document.documentElement.dataset.theme).toBe('light')
+      expect(document.documentElement.dataset.palette).toBe('morning-haze')
+
+      useThemeStore.getState().setLightPalette('classic')
+      expect(document.documentElement.dataset.theme).toBe('light')
+      expect(document.documentElement.dataset.palette).toBeUndefined()
+    })
+
+    it('applies Midnight as a dark palette and restores the original dark mode', () => {
+      useThemeStore.getState().setTheme('dark')
+      useThemeStore.getState().setDarkPalette('midnight')
+      expect(document.documentElement.dataset.theme).toBeUndefined()
+      expect(document.documentElement.dataset.palette).toBe('midnight')
+
+      useThemeStore.getState().setDarkPalette('classic')
+      expect(document.documentElement.dataset.palette).toBeUndefined()
+    })
+
     it('should add theme-transitioning class during animation', () => {
       useThemeStore.getState().setTheme('light')
       expect(document.body.classList.contains('theme-transitioning')).toBe(true)
@@ -96,7 +124,43 @@ describe('themeStore', () => {
       expect(document.documentElement.getAttribute('data-theme')).toBe('light')
     })
 
+    it('restores a previously selected sky palette', () => {
+      localStorage.setItem('glean-theme', JSON.stringify({ state: { theme: 'midnight' } }))
+      initializeTheme()
+      expect(document.documentElement.dataset.palette).toBe('midnight')
+      expect(useThemeStore.getState()).toMatchObject({
+        theme: 'dark',
+        lightPalette: 'classic',
+        darkPalette: 'midnight',
+      })
+    })
+
+    it('uses each saved palette in Auto and observes system changes only in Auto', () => {
+      const media = Object.assign(new EventTarget(), { matches: false })
+      vi.stubGlobal('matchMedia', () => media)
+      localStorage.setItem(
+        'glean-theme',
+        JSON.stringify({
+          version: 1,
+          state: { theme: 'system', lightPalette: 'morning-haze', darkPalette: 'midnight' },
+        })
+      )
+      initializeTheme()
+      expect(document.documentElement.dataset.palette).toBe('morning-haze')
+
+      media.matches = true
+      media.dispatchEvent(new Event('change'))
+      expect(document.documentElement.dataset.palette).toBe('midnight')
+
+      useThemeStore.getState().setTheme('light')
+      expect(document.documentElement.dataset.palette).toBe('morning-haze')
+      media.dispatchEvent(new Event('change'))
+      expect(document.documentElement.dataset.palette).toBe('morning-haze')
+      expect(useThemeStore.getState().darkPalette).toBe('midnight')
+    })
+
     it('should default to system when no stored theme', () => {
+      localStorage.clear()
       initializeTheme()
 
       // System theme with our mock matchMedia (returns false for dark) = light

@@ -129,7 +129,7 @@ export function SidebarFeedsSection({
         <div className="mb-1 flex items-center justify-between md:mb-2">
           <button
             onClick={onToggleFeedsSection}
-            className="text-muted-foreground/60 hover:text-muted-foreground flex items-center gap-1 px-2 text-[10px] font-semibold tracking-wider uppercase transition-colors md:px-3 md:text-xs"
+            className="text-muted-foreground hover:text-foreground flex items-center gap-1 px-2 text-[10px] font-semibold tracking-wider uppercase transition-colors md:px-3 md:text-xs"
             aria-label={isFeedsSectionExpanded ? 'Collapse feeds section' : 'Expand feeds section'}
           >
             <ChevronRight
@@ -142,7 +142,7 @@ export function SidebarFeedsSection({
           <div className="flex items-center gap-1">
             <button
               onClick={onAddFeed}
-              className="text-muted-foreground/60 hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
+              className="text-muted-foreground hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
               title={t('actions.addFeed')}
               aria-label={t('actions.addFeed')}
             >
@@ -150,7 +150,7 @@ export function SidebarFeedsSection({
             </button>
             <button
               onClick={() => onCreateFolder(null)}
-              className="text-muted-foreground/60 hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
+              className="text-muted-foreground hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
               title={t('actions.createFolder')}
               aria-label={t('actions.createFolder')}
             >
@@ -158,7 +158,7 @@ export function SidebarFeedsSection({
             </button>
             <Menu>
               <MenuTrigger
-                className="text-muted-foreground/60 hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
+                className="text-muted-foreground hover:bg-accent hover:text-foreground rounded p-1 transition-colors"
                 aria-label="Feed management menu"
               >
                 <MoreHorizontal className="h-4 w-4" />
@@ -545,7 +545,7 @@ function SidebarFolderItem({
           ))}
 
           {subscriptions.length === 0 && folder.children.length === 0 && (
-            <p className="text-muted-foreground/60 px-3 py-2 text-xs">{t('common.emptyFolder')}</p>
+            <p className="text-muted-foreground px-3 py-2 text-xs">{t('common.emptyFolder')}</p>
           )}
         </div>
       )}

@@ -58,17 +58,15 @@
   },
   "appearance": {
     "title": "外观",
-    "desc": "选择浅色、深色或跟随系统主题",
-    "theme": "主题",
-    "chooseTheme": "选择您的主题",
-    "themes": {
-      "night": "夜间",
-      "nightDesc": "深色主题，适合舒适阅读",
-      "day": "白天",
-      "dayDesc": "浅色主题，适合日间使用",
-      "auto": "自动",
-      "autoDesc": "跟随系统偏好"
-    }
+    "desc": "选择显示模式，并为亮色和暗色分别选择配色",
+    "mode": "显示模式",
+    "light": "亮色",
+    "dark": "暗色",
+    "auto": "自动",
+    "autoHelp": "跟随系统，并使用下方为对应模式选择的配色。",
+    "lightPalette": "亮色配色",
+    "darkPalette": "暗色配色",
+    "classic": "经典"
   },
   "reading": {
     "desc": "设置文章日期、键盘导航和分类标签",

@@ -733,10 +733,10 @@ export default function ReaderPage() {
             aria-hidden={isSmartFeedReading || undefined}
             className={cn(
               'relative flex min-w-0 flex-col',
-              isSmartFeed ? 'bg-background flex-1' : 'border-border bg-card/50 border-r',
+              isSmartFeed ? 'flex-1' : 'border-border border-r',
               isSmartFeedReading && 'invisible',
               isMobile && !isSmartFeed
-                ? `absolute inset-0 z-10 w-full ${
+                ? `bg-sky-soft absolute inset-0 z-10 w-full ${
                     isExitingEntryList
                       ? 'entry-list-transition-exit'
                       : isEnteringEntryList
@@ -763,7 +763,12 @@ export default function ReaderPage() {
             }}
           >
             {/* Filters */}
-            <div className={cn('border-border bg-card border-b', !isSmartFeed && 'px-3 py-2')}>
+            <div
+              className={cn(
+                'border-border bg-reader-toolbar border-b',
+                !isSmartFeed && 'px-3 py-2'
+              )}
+            >
               {isGlobalSmart ? (
                 <SmartHeader
                   layout={smartLayout}
@@ -785,7 +790,7 @@ export default function ReaderPage() {
               ) : (
                 <div className="flex items-center gap-2">
                   {/* Filter tabs */}
-                  <div className="bg-muted/50 @container flex min-w-0 flex-1 items-center gap-1 rounded-lg p-1">
+                  <div className="bg-muted/50 morning-haze:bg-reader-track @container flex min-w-0 flex-1 items-center gap-1 rounded-lg p-1">
                     <FilterTab
                       active={filterType === 'all'}
                       onClick={() => handleFilterChange('all')}
@@ -1004,7 +1009,7 @@ export default function ReaderPage() {
           }}
         >
           {isSmartFeed && !selectedEntry && (
-            <div className="border-border bg-card border-b px-4 py-2">
+            <div className="border-border bg-reader-toolbar border-b px-4 py-2">
               <Button variant="ghost" size="sm" onClick={handleCloseEntry}>
                 <ArrowLeft data-icon="inline-start" />
                 {t('smart.backToFeed')}
@@ -1023,7 +1028,7 @@ export default function ReaderPage() {
               onToggleFullscreen={() => setIsFullscreen(!isFullscreen)}
             />
           ) : isSmartFeed ? (
-            <div className="bg-background flex flex-1 items-center justify-center px-4 text-center">
+            <div className="bg-sky-soft flex flex-1 items-center justify-center px-4 text-center">
               <p className="text-muted-foreground">{t('article.noContent')}</p>
             </div>
           ) : isMobile ? (
@@ -1034,7 +1039,7 @@ export default function ReaderPage() {
               </Button>
             </div>
           ) : (
-            <div className="bg-background flex min-w-0 flex-1 flex-col items-center justify-center">
+            <div className="flex min-w-0 flex-1 flex-col items-center justify-center">
               <div className="text-center">
                 <div className="bg-muted mb-4 inline-flex h-20 w-20 items-center justify-center rounded-2xl">
                   <BookOpen className="text-muted-foreground h-10 w-10" />
@@ -1166,9 +1171,9 @@ function EntryPreferenceScore({
       className={cn(
         'flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-medium tabular-nums',
         score >= 70
-          ? 'bg-green-500/10 text-green-500'
+          ? 'bg-success/10 text-success'
           : score >= 50
-            ? 'bg-amber-500/10 text-amber-500'
+            ? 'bg-warning/10 text-warning'
             : 'bg-muted text-muted-foreground'
       )}
       title={title}
@@ -1205,7 +1210,7 @@ function EntryListItem({
   const showReadLater = entry.read_later && !showReadLaterRemaining
   const status = (entry.is_liked != null || showReadLater || remainingTime) && (
     <>
-      {entry.is_liked === true && <Heart className="size-3.5 fill-current text-red-500" />}
+      {entry.is_liked === true && <Heart className="text-destructive size-3.5 fill-current" />}
       {entry.is_liked === false && (
         <ThumbsDown className="text-muted-foreground size-3.5 fill-current" />
       )}
@@ -1289,7 +1294,7 @@ function EntryListItem({
                     'line-clamp-2 text-sm',
                     smart
                       ? 'text-muted-foreground leading-5 wrap-anywhere'
-                      : 'text-muted-foreground/70 leading-relaxed'
+                      : 'text-muted-foreground leading-relaxed'
                   )}
                 >
                   {summary}
@@ -1304,7 +1309,7 @@ function EntryListItem({
                 status={status}
               />
             ) : (
-              <div className="text-muted-foreground/80 flex flex-wrap items-center gap-2 text-xs">
+              <div className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
                 {entry.author && <span className="max-w-[120px] truncate">{entry.author}</span>}
                 {entry.author && entry.published_at && (
                   <span className="text-muted-foreground/40">·</span>
@@ -1467,7 +1472,7 @@ function FilterTab({
       onClick={onClick}
       className={`flex min-w-0 flex-1 items-center justify-center overflow-hidden rounded-md px-2 py-1 text-xs font-medium transition-all duration-200 ${
         active
-          ? 'bg-background text-foreground shadow-sm'
+          ? 'bg-reader-control text-foreground shadow-sm'
           : 'text-muted-foreground hover:text-foreground'
       }`}
     >

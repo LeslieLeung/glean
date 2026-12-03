@@ -43,7 +43,7 @@ export function SidebarUserSection({
         <div className="bg-muted/50 rounded-lg p-2.5 md:p-3">
           <div className="flex items-center justify-between gap-2.5 md:gap-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5 md:gap-3">
-              <div className="from-primary-400 to-primary-600 text-primary-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-medium shadow-md md:h-10 md:w-10">
+              <div className="from-primary to-primary/85 text-primary-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br text-sm font-medium shadow-md md:h-10 md:w-10">
                 {avatarInitial}
               </div>
               <div className="min-w-0 flex-1">
@@ -66,7 +66,7 @@ export function SidebarUserSection({
         </div>
       ) : (
         <div className="flex flex-col items-center gap-2">
-          <div className="from-primary-400 to-primary-600 text-primary-foreground flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br font-medium shadow-md">
+          <div className="from-primary to-primary/85 text-primary-foreground flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br font-medium shadow-md">
             {avatarInitial}
           </div>
           <Button

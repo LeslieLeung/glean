@@ -1,151 +1,30 @@
 @import 'tailwindcss';
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
+@import './theme.css';
 @plugin '@tailwindcss/typography';
 
 @source '../../../../packages/ui/src/**/*.{js,ts,jsx,tsx}';
 
 @theme inline {
-  /* Colors - using var() for theme-aware values */
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-
-  --color-primary-50: #fffbeb;
-  --color-primary-100: #fef3c7;
-  --color-primary-200: #fde68a;
-  --color-primary-300: #fcd34d;
-  --color-primary-400: #fbbf24;
-  --color-primary-500: #f59e0b;
-  --color-primary-600: #d97706;
-  --color-primary-700: #b45309;
-  --color-primary: var(--primary);
-    --color-primary-foreground: var(--primary-foreground);
-
-  --color-muted: var(--muted);
-    --color-muted-foreground: var(--muted-foreground);
-
-  --color-card: var(--card);
-    --color-card-foreground: var(--card-foreground);
-
-  --color-border: var(--border);
-    --color-input: var(--input);
-    --color-ring: var(--ring);
-
-  --color-destructive: var(--destructive);
-    --color-destructive-foreground: var(--destructive-foreground);
-
-  --color-accent: var(--accent);
-    --color-accent-foreground: var(--accent-foreground);
-
-  /* Secondary color palette - Teal */
-  --color-secondary: var(--secondary);
-    --color-secondary-foreground: var(--secondary-foreground);
-
-  /* Popover colors for dialogs */
-  --color-popover: var(--popover);
-    --color-popover-foreground: var(--popover-foreground);
-
-    /* Sidebar colors for COSS UI sidebar component */
-    --color-sidebar: var(--sidebar);
-    --color-sidebar-foreground: var(--sidebar-foreground);
-    --color-sidebar-accent: var(--sidebar-accent);
-    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-    --color-sidebar-border: var(--sidebar-border);
-    --color-sidebar-ring: var(--sidebar-ring);
-
-    /* Info/Warning/Success colors */
-    --color-info: var(--info);
-    --color-info-foreground: var(--info-foreground);
-    --color-success: var(--success);
-    --color-success-foreground: var(--success-foreground);
-    --color-warning: var(--warning);
-    --color-warning-foreground: var(--warning-foreground);
-
-  /* Radius - slightly larger for softer feel */
   --radius-sm: calc(var(--radius) - 4px);
-    --radius-md: calc(var(--radius) - 2px);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) + 4px);
-
-  /* Shadows */
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
   --shadow-xs: 0 1px 2px 0 rgb(0 0 0 / 0.05);
-  --shadow-glow: 0 0 20px -5px var(--color-primary);
+  --shadow-glow: 0 0 20px -5px var(--primary);
+  --animate-skeleton: skeleton 2s -1s infinite linear;
+
+  @keyframes skeleton {
+    to {
+      background-position: -200% 0;
+    }
+  }
 }
 
-/* Dark theme - Default (warm amber dark) */
 :root {
   --radius: 0.625rem;
-    --background: hsl(220 20% 10%);
-    --foreground: hsl(45 30% 96%);
-    --primary: hsl(38 92% 50%);
-    --primary-foreground: hsl(220 20% 10%);
-    --secondary: hsl(174 72% 40%);
-    --secondary-foreground: hsl(220 20% 10%);
-    --muted: hsl(220 15% 18%);
-    --muted-foreground: hsl(220 10% 60%);
-    --card: hsl(220 18% 13%);
-    --card-foreground: hsl(45 30% 96%);
-    --accent: hsl(220 15% 20%);
-    --accent-foreground: hsl(45 30% 96%);
-    --border: hsl(220 15% 20%);
-    --input: hsl(220 15% 22%);
-    --ring: hsl(38 92% 50%);
-    --destructive: hsl(0 72% 51%);
-    --destructive-foreground: hsl(0 0% 100%);
-    --popover: hsl(220 18% 15%);
-    --popover-foreground: hsl(45 30% 96%);
-    /* Info/Warning/Success for alerts */
-  --info: hsl(199 89% 48%);
-    --info-foreground: hsl(199 89% 30%);
-    --success: hsl(142 76% 36%);
-    --success-foreground: hsl(142 76% 24%);
-    --warning: hsl(38 92% 50%);
-    --warning-foreground: hsl(38 92% 32%);
-    /* Sidebar colors - same as card for dark theme */
-    --sidebar: hsl(220 18% 13%);
-    --sidebar-foreground: hsl(45 30% 96%);
-    --sidebar-accent: hsl(220 15% 20%);
-    --sidebar-accent-foreground: hsl(45 30% 96%);
-    --sidebar-border: hsl(220 15% 20%);
-    --sidebar-ring: hsl(38 92% 50%);
-  }
-/* Light theme */
-[data-theme="light"] {
-  --background: hsl(45 30% 97%);
-    --foreground: hsl(220 20% 15%);
-    --primary: hsl(38 92% 42%);
-    --primary-foreground: hsl(0 0% 100%);
-    --secondary: hsl(174 72% 32%);
-    --secondary-foreground: hsl(0 0% 100%);
-    --muted: hsl(45 20% 92%);
-    --muted-foreground: hsl(220 15% 40%);
-    --card: hsl(0 0% 100%);
-    --card-foreground: hsl(220 20% 15%);
-    --accent: hsl(45 30% 94%);
-    --accent-foreground: hsl(220 20% 15%);
-    --border: hsl(45 15% 82%);
-    --input: hsl(45 15% 88%);
-    --ring: hsl(38 92% 42%);
-    --destructive: hsl(0 72% 45%);
-    --destructive-foreground: hsl(0 0% 100%);
-    --popover: hsl(0 0% 100%);
-    --popover-foreground: hsl(220 20% 15%);
-    /* Info/Warning/Success for alerts */
-    --info: hsl(199 89% 35%);
-    --info-foreground: hsl(199 89% 25%);
-    --success: hsl(142 76% 28%);
-    --success-foreground: hsl(142 76% 18%);
-    --warning: hsl(38 92% 42%);
-    --warning-foreground: hsl(38 92% 28%);
-    /* Sidebar colors for light theme */
-    --sidebar: hsl(45 25% 96%);
-    --sidebar-foreground: hsl(220 20% 15%);
-    --sidebar-accent: hsl(45 30% 90%);
-    --sidebar-accent-foreground: hsl(220 20% 15%);
-    --sidebar-border: hsl(45 15% 82%);
-    --sidebar-ring: hsl(38 92% 42%);
-  }
+}
 
   /* Base styles */
   html {
@@ -251,12 +130,12 @@ body {
     font-family: 'Crimson Pro', Georgia, serif;
   }
 
-                                                                                                                                /* Prose customization for reading pane - Dark theme default */
+                                                                                                                                /* Prose customization for the reading pane */
   .prose {
     font-family: 'Crimson Pro', Georgia, serif;
     font-size: 1.125rem;
     line-height: 1.8;
-      color: hsl(45 20% 88%);
+      color: var(--foreground);
       letter-spacing: 0.01em;
     }
 
@@ -265,11 +144,11 @@ body {
     .prose ul,
     .prose ol,
     .prose span:not([class*="hljs"]) {
-      color: hsl(45 18% 85%);
+      color: var(--foreground);
     }
 
     .prose li::marker {
-      color: hsl(38 85% 58%);
+      color: var(--primary);
   }
 
   .prose h1,
@@ -278,7 +157,7 @@ body {
   .prose h4 {
     font-family: 'DM Sans', system-ui, sans-serif;
     font-weight: 600;
-    color: hsl(45 25% 94%);
+    color: var(--foreground);
       letter-spacing: -0.01em;
     }
 
@@ -301,21 +180,21 @@ body {
   }
 
   .prose a {
-    color: hsl(38 88% 60%);
+    color: var(--primary);
     text-decoration: underline;
     text-underline-offset: 3px;
       text-decoration-thickness: 1px;
-      text-decoration-color: hsl(38 88% 60% / 0.4);
+      text-decoration-color: color-mix(in srgb, var(--primary) 40%, transparent);
       transition: all 0.2s ease;
   }
 
   .prose a:hover {
-    text-decoration-color: hsl(38 88% 60%);
+    text-decoration-color: var(--primary);
   }
 
   .prose blockquote {
-    border-left: 4px solid hsl(38 85% 55%);
-      background: hsl(220 15% 14%);
+    border-left: 4px solid var(--primary);
+      background: var(--muted);
     border-radius: 0 0.5rem 0.5rem 0;
     padding: 1rem 1.5rem;
     margin: 1.5rem 0;
@@ -323,7 +202,7 @@ body {
     }
 
     .prose blockquote p {
-      color: hsl(45 15% 78%);
+      color: var(--foreground);
   }
 
   .prose code {
@@ -347,71 +226,17 @@ body {
     }
 
     .prose hr {
-      border-color: hsl(220 12% 22%);
+      border-color: var(--border);
       margin: 2rem 0;
     }
 
     .prose strong {
-      color: hsl(45 22% 92%);
+      color: var(--foreground);
       font-weight: 600;
     }
 
     .prose em {
-      color: hsl(45 18% 85%);
-    }
-
-    /* Light theme prose overrides */
-    [data-theme="light"] .prose {
-      color: hsl(220 20% 22%);
-    }
-
-    [data-theme="light"] .prose p,
-    [data-theme="light"] .prose li,
-    [data-theme="light"] .prose ul,
-    [data-theme="light"] .prose ol,
-    [data-theme="light"] .prose span:not([class*="hljs"]) {
-      color: hsl(220 18% 28%);
-    }
-
-    [data-theme="light"] .prose li::marker {
-      color: hsl(38 80% 42%);
-    }
-
-    [data-theme="light"] .prose h1,
-    [data-theme="light"] .prose h2,
-    [data-theme="light"] .prose h3,
-    [data-theme="light"] .prose h4 {
-      color: hsl(220 22% 15%);
-    }
-
-    [data-theme="light"] .prose a {
-      color: hsl(38 85% 38%);
-      text-decoration-color: hsl(38 85% 38% / 0.4);
-    }
-
-    [data-theme="light"] .prose a:hover {
-      text-decoration-color: hsl(38 85% 38%);
-    }
-
-    [data-theme="light"] .prose blockquote {
-      border-left-color: hsl(38 80% 48%);
-      background: hsl(45 25% 95%);
-    }
-
-    [data-theme="light"] .prose blockquote p {
-      color: hsl(220 15% 35%);
-    }
-
-    [data-theme="light"] .prose hr {
-      border-color: hsl(45 15% 85%);
-    }
-
-    [data-theme="light"] .prose strong {
-      color: hsl(220 22% 18%);
-    }
-
-    [data-theme="light"] .prose em {
-      color: hsl(220 18% 28%);
+      color: var(--foreground);
     }
 
     [data-theme="light"] .prose img {
@@ -552,7 +377,7 @@ body {
   /* Focus ring customization */
   *:focus-visible {
     outline: none;
-    box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--ring);
+    box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--primary);
   }
 
         /* Exclude input elements inside Input component - they have their own focus styling */
@@ -587,13 +412,13 @@ body {
   }
 
   /* ==========================================================================
-                                                                                                                                                                                                                                                                 Custom Highlight.js Theme - Glean Amber Dark (Default)
-     A warm dark theme with amber accents for code syntax highlighting
+                                                                                                                                                                                                                                                                 Custom Highlight.js Theme (Default)
+     Syntax highlighting for the dark theme
      ========================================================================== */
 
   .hljs {
-    background: hsl(220 20% 11%);
-      color: hsl(45 15% 82%);
+    background: var(--muted);
+      color: var(--foreground);
     padding: 1.25rem;
     border-radius: 0.5rem;
     font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Consolas, monospace;
@@ -605,16 +430,16 @@ body {
                                                                                                                                 /* Comments - subtle but readable */
   .hljs-comment,
   .hljs-quote {
-    color: hsl(220 8% 52%);
+    color: var(--muted-foreground);
     font-style: italic;
   }
 
-  /* Keywords, built-ins - Amber primary */
+  /* Keywords and built-ins */
   .hljs-keyword,
   .hljs-selector-tag,
   .hljs-built_in,
   .hljs-name {
-    color: hsl(38 92% 62%);
+    color: var(--primary);
     font-weight: 500;
   }
 
@@ -702,7 +527,7 @@ body {
   /* Symbol, bullet */
   .hljs-symbol,
   .hljs-bullet {
-    color: hsl(38 85% 62%);
+    color: var(--primary);
   }
 
   /* Class, function parameter names */
@@ -719,7 +544,7 @@ body {
 
   /* Subst - inline expressions */
   .hljs-subst {
-    color: hsl(45 15% 82%);
+    color: var(--foreground);
   }
 
   /* Formula - math expressions */
@@ -731,37 +556,37 @@ body {
   .hljs-ln-numbers {
     user-select: none;
     text-align: right;
-    color: hsl(220 8% 42%);
-      border-right: 1px solid hsl(220 12% 22%);
+    color: var(--muted-foreground);
+      border-right: 1px solid var(--border);
     padding-right: 0.75rem;
     margin-right: 0.75rem;
   }
 
                                                                                                                                 /* Prose code block enhancements - Dark theme */
   .prose pre {
-    background: hsl(220 20% 11%) !important;
-      border: 1px solid hsl(220 12% 18%);
+    background: var(--muted) !important;
+      border: 1px solid var(--accent);
     box-shadow:
-      inset 0 1px 0 hsl(220 12% 14%),
+      inset 0 1px 0 var(--card),
         0 4px 16px -4px hsl(0 0% 0% / 0.35);
   }
 
   .prose pre code {
     background: transparent;
-    color: hsl(45 15% 82%);
+    color: var(--foreground);
     padding: 0;
     font-size: 0.875rem;
   }
 
                                                                                                                                 /* Inline code styling - Dark theme */
                                                                                                                                 .prose :not(pre)>code {
-      background: hsl(220 12% 18%);
-        color: hsl(38 85% 68%);
+      background: var(--accent);
+        color: var(--primary);
     padding: 0.2em 0.4em;
     border-radius: 0.25rem;
     font-size: 0.85em;
     font-family: 'JetBrains Mono', 'Fira Code', 'SF Mono', Consolas, monospace;
-    border: 1px solid hsl(220 12% 24%);
+    border: 1px solid var(--border);
   }
 
   /* Code block container in prose */
@@ -770,17 +595,17 @@ body {
   }
 
   .prose pre::-webkit-scrollbar-track {
-    background: hsl(220 12% 14%);
+    background: var(--card);
     border-radius: 3px;
   }
 
   .prose pre::-webkit-scrollbar-thumb {
-    background: hsl(220 8% 32%);
+    background: var(--input);
     border-radius: 3px;
   }
 
   .prose pre::-webkit-scrollbar-thumb:hover {
-    background: hsl(220 8% 42%);
+    background: var(--muted-foreground);
   }
 
   /* ==========================================================================
@@ -789,14 +614,14 @@ body {
      ========================================================================== */
 
   [data-theme="light"] .hljs {
-    background: hsl(45 25% 96%);
-      color: hsl(220 25% 22%);
+    background: var(--muted);
+      color: var(--foreground);
   }
 
                                                                                                                                 /* Comments - visible gray with good contrast */
   [data-theme="light"] .hljs-comment,
   [data-theme="light"] .hljs-quote {
-    color: hsl(220 10% 48%);
+    color: var(--muted-foreground);
     font-style: italic;
   }
 
@@ -805,7 +630,7 @@ body {
   [data-theme="light"] .hljs-selector-tag,
   [data-theme="light"] .hljs-built_in,
   [data-theme="light"] .hljs-name {
-    color: hsl(230 75% 42%);
+    color: var(--primary);
     font-weight: 500;
   }
 
@@ -888,32 +713,32 @@ body {
 
   /* Line numbers styling for light theme */
   [data-theme="light"] .hljs-ln-numbers {
-    color: hsl(220 10% 58%);
-      border-right-color: hsl(45 15% 85%);
+    color: var(--muted-foreground);
+      border-right-color: var(--border);
   }
 
   /* Prose code block enhancements for light theme */
   [data-theme="light"] .prose pre {
-    background: hsl(45 25% 96%) !important;
-      border: 1px solid hsl(45 15% 88%);
+    background: var(--muted) !important;
+      border: 1px solid var(--border);
       box-shadow: 0 2px 8px -2px hsl(0 0% 0% / 0.06);
     }
 
   [data-theme="light"] .prose pre,
   [data-theme="light"] .prose pre code {
-    color: hsl(220 25% 22%);
+    color: var(--foreground);
   }
 
   /* Inline code styling for light theme */
                                                                                                                                 [data-theme="light"] .prose :not(pre)>code {
-      background: hsl(45 20% 94%);
-        color: hsl(230 70% 40%);
-        border: 1px solid hsl(45 15% 88%);
+      background: var(--accent);
+        color: var(--primary);
+        border: 1px solid var(--border);
       }
 
       /* Light theme code block scrollbar */
       [data-theme="light"] .prose pre::-webkit-scrollbar-track {
-        background: hsl(45 15% 92%);
+        background: var(--card);
       }
 
       [data-theme="light"] .prose pre::-webkit-scrollbar-thumb {
@@ -953,33 +778,6 @@ body {
   [data-theme="light"] .card-hover:hover {
     box-shadow: 0 8px 30px -8px hsl(0 0% 0% / 0.12);
     }
-
-  /* Light theme blockquote - improved readability */
-  [data-theme="light"] .prose blockquote {
-    background: hsl(45 25% 95%);
-      border-left-color: hsl(38 85% 45%);
-  }
-
-  [data-theme="light"] .prose blockquote p {
-    color: var(--foreground);
-    opacity: 1;
-  }
-
-  /* Light theme list items - improved readability */
-  [data-theme="light"] .prose li {
-    color: var(--foreground);
-  }
-
-  [data-theme="light"] .prose li::marker {
-    color: hsl(38 75% 42%);
-  }
-
-  /* Light theme general text elements */
-  [data-theme="light"] .prose p,
-  [data-theme="light"] .prose ul,
-  [data-theme="light"] .prose ol {
-    color: var(--foreground);
-  }
 
 /* ==========================================================================
    Scrollbar Utilities
@@ -1460,7 +1258,7 @@ body {
 }
 
 .article-outline-mark:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--ring);
+  box-shadow: inset 0 0 0 2px var(--primary);
 }
 
 .article-outline-track {
@@ -1759,75 +1557,6 @@ body {
   width: 120%;
   height: 120%;
   opacity: 1;
-}
-
-@theme inline {
-  --animate-skeleton: skeleton 2s -1s infinite linear;
-  --color-warning-foreground: var(--warning-foreground);
-  --color-warning: var(--warning);
-  --color-success-foreground: var(--success-foreground);
-  --color-success: var(--success);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-secondary: var(--secondary);
-  --color-ring: var(--ring);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-primary: var(--primary);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-popover: var(--popover);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted: var(--muted);
-  --color-input: var(--input);
-  --color-info-foreground: var(--info-foreground);
-  --color-info: var(--info);
-  --color-foreground: var(--foreground);
-  --color-destructive-foreground: var(--destructive-foreground);
-  --color-destructive: var(--destructive);
-  --color-card-foreground: var(--card-foreground);
-  --color-card: var(--card);
-  --color-border: var(--border);
-  --color-background: var(--background);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-accent: var(--accent);
-
-  @keyframes skeleton {
-    to {
-      background-position: -200% 0;
-    }
-  }
-
-  @keyframes skeleton {
-    to {
-      background-position: -200% 0;
-    }
-  }
-}
-
-.dark {
-  --accent: --alpha(var(--color-white) / 6%);
-  --accent-foreground: var(--color-zinc-200);
-  --background: color-mix(in srgb, var(--color-zinc-950) 98%, var(--color-white));
-  --border: --alpha(var(--color-white) / 12%);
-  --card: color-mix(in srgb, var(--background) 98%, var(--color-white));
-  --card-foreground: var(--color-zinc-200);
-  --destructive: var(--color-red-500);
-  --destructive-foreground: var(--color-red-400);
-  --foreground: var(--color-zinc-200);
-  --info: var(--color-blue-500);
-  --info-foreground: var(--color-blue-400);
-  --input: --alpha(var(--color-white) / 12%);
-  --muted: --alpha(var(--color-white) / 6%);
-  --muted-foreground: color-mix(in srgb, var(--color-zinc-500) 90%, var(--color-white));
-  --popover: color-mix(in srgb, var(--background) 96%, var(--color-white));
-  --popover-foreground: var(--color-zinc-200);
-  --primary: var(--color-zinc-200);
-  --primary-foreground: var(--color-zinc-800);
-  --ring: var(--color-zinc-500);
-  --secondary: --alpha(var(--color-white) / 6%);
-  --secondary-foreground: var(--color-zinc-200);
-  --success: var(--color-emerald-500);
-  --success-foreground: var(--color-emerald-400);
-  --warning: var(--color-amber-500);
-  --warning-foreground: var(--color-amber-400);
 }
 
 @layer base {

@@ -19,7 +19,7 @@ COPY turbo.json ./
 RUN pnpm install --frozen-lockfile
 
 # Build the web app
-RUN pnpm --filter=@glean/web build
+RUN pnpm --filter=@glean/web build && chmod -R a+rX /app/apps/web/dist
 
 # Production stage (unprivileged non-root nginx listening on 8080)
 FROM nginxinc/nginx-unprivileged:alpine
@@ -28,7 +28,7 @@ FROM nginxinc/nginx-unprivileged:alpine
 COPY --from=builder /app/apps/web/dist /usr/share/nginx/html
 
 # Copy nginx configuration
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chmod=644 apps/web/nginx.conf /etc/nginx/conf.d/default.conf
 
 EXPOSE 8080
 
