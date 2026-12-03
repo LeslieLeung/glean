@@ -15,32 +15,44 @@ export default function DashboardPage() {
       title: t('dashboard.cards.totalUsers'),
       value: stats?.total_users,
       icon: Users,
+      color: 'text-primary-500',
+      bgColor: 'bg-primary-50 dark:bg-primary-900/20',
     },
     {
       title: t('dashboard.cards.activeUsers'),
       value: stats?.active_users,
       icon: Activity,
+      color: 'text-green-500',
+      bgColor: 'bg-green-50 dark:bg-green-900/20',
       description: t('dashboard.cards.last7Days'),
     },
     {
       title: t('dashboard.cards.totalFeeds'),
       value: stats?.total_feeds,
       icon: Rss,
+      color: 'text-blue-500',
+      bgColor: 'bg-blue-50 dark:bg-blue-900/20',
     },
     {
       title: t('dashboard.cards.totalEntries'),
       value: stats?.total_entries,
       icon: FileText,
+      color: 'text-purple-500',
+      bgColor: 'bg-purple-50 dark:bg-purple-900/20',
     },
     {
       title: t('dashboard.cards.totalSubscriptions'),
       value: stats?.total_subscriptions,
       icon: BookMarked,
+      color: 'text-orange-500',
+      bgColor: 'bg-orange-50 dark:bg-orange-900/20',
     },
     {
       title: t('dashboard.cards.newUsersToday'),
       value: stats?.new_users_today,
       icon: TrendingUp,
+      color: 'text-teal-500',
+      bgColor: 'bg-teal-50 dark:bg-teal-900/20',
     },
   ]
 
@@ -71,8 +83,10 @@ export default function DashboardPage() {
                     className="border-border bg-card rounded-xl border p-6 shadow-sm transition-shadow hover:shadow-md"
                   >
                     <div className="flex items-center justify-between">
-                      <div className="bg-primary/10 flex h-12 w-12 items-center justify-center rounded-lg">
-                        <Icon className="text-primary h-6 w-6" />
+                      <div
+                        className={`flex h-12 w-12 items-center justify-center rounded-lg ${card.bgColor}`}
+                      >
+                        <Icon className={`h-6 w-6 ${card.color}`} />
                       </div>
                     </div>
                     <div className="mt-4">
@@ -97,8 +111,8 @@ export default function DashboardPage() {
             </h2>
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <div className="flex items-center gap-3">
-                <div className="bg-primary/10 flex h-10 w-10 items-center justify-center rounded-lg">
-                  <TrendingUp className="text-primary h-5 w-5" />
+                <div className="bg-primary-50 dark:bg-primary-900/20 flex h-10 w-10 items-center justify-center rounded-lg">
+                  <TrendingUp className="text-primary-500 h-5 w-5" />
                 </div>
                 <div>
                   <p className="text-foreground text-sm font-medium">
@@ -110,8 +124,8 @@ export default function DashboardPage() {
                 </div>
               </div>
               <div className="flex items-center gap-3">
-                <div className="bg-primary/10 flex h-10 w-10 items-center justify-center rounded-lg">
-                  <FileText className="text-primary h-5 w-5" />
+                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-purple-50 dark:bg-purple-900/20">
+                  <FileText className="h-5 w-5 text-purple-500" />
                 </div>
                 <div>
                   <p className="text-foreground text-sm font-medium">

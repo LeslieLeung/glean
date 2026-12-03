@@ -63,6 +63,8 @@
     "chooseTheme": "Choose your theme",
     "themes": {
       "night": "Night",
+      "morningHazeDesc": "Sky blue fades into a warm white",
+      "midnightDesc": "Ink blue fades into a deep navy",
       "nightDesc": "Dark theme for comfortable reading",
       "day": "Day",
       "dayDesc": "Light theme for daytime use",

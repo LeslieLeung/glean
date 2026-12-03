@@ -352,6 +352,18 @@ export default function SettingsPage() {
         label: t('appearance.themes.auto'),
         description: t('appearance.themes.autoDesc'),
       },
+      {
+        value: 'morning-haze' as const,
+        icon: Sun,
+        label: 'Morning Haze',
+        description: t('appearance.themes.morningHazeDesc'),
+      },
+      {
+        value: 'midnight' as const,
+        icon: Moon,
+        label: 'Midnight',
+        description: t('appearance.themes.midnightDesc'),
+      },
     ]
 
     return (
@@ -360,7 +372,7 @@ export default function SettingsPage() {
           <Label className="text-muted-foreground mb-4 block text-sm font-medium">
             {t('appearance.chooseTheme')}
           </Label>
-          <div className="stagger-children grid w-full grid-cols-3 gap-2 md:gap-6">
+          <div className="stagger-children grid w-full grid-cols-2 gap-2 sm:grid-cols-3 md:gap-6">
             {themeOptions.map(({ value, icon: Icon, label, description }, index) => (
               <button
                 key={value}
@@ -387,7 +399,18 @@ export default function SettingsPage() {
                 >
                   <div
                     className="bg-sky absolute inset-0"
-                    data-theme={value === 'system' ? (systemPrefersDark ? 'dark' : 'light') : value}
+                    data-theme={
+                      value === 'system'
+                        ? systemPrefersDark
+                          ? 'dark'
+                          : 'light'
+                        : value === 'light' || value === 'morning-haze'
+                          ? 'light'
+                          : 'dark'
+                    }
+                    data-palette={
+                      value === 'morning-haze' || value === 'midnight' ? value : undefined
+                    }
                   >
                     {/* Card overlay */}
                     <div className="absolute inset-x-2 top-2 bottom-2 flex flex-col gap-1 md:inset-x-3 md:top-3 md:bottom-3 md:gap-1.5">

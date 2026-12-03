@@ -63,6 +63,8 @@
     "chooseTheme": "选择您的主题",
     "themes": {
       "night": "夜间",
+      "morningHazeDesc": "从雾蓝过渡到暖白的亮色主题",
+      "midnightDesc": "从墨黑过渡到深蓝的暗色主题",
       "nightDesc": "深色主题，适合舒适阅读",
       "day": "白天",
       "dayDesc": "浅色主题，适合日间使用",

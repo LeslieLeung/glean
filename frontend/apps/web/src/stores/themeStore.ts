@@ -1,8 +1,8 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-export type Theme = 'dark' | 'light' | 'system'
-export type ResolvedTheme = 'dark' | 'light'
+export type ResolvedTheme = 'dark' | 'light' | 'morning-haze' | 'midnight'
+export type Theme = ResolvedTheme | 'system'
 
 interface ThemeState {
   theme: Theme
@@ -55,7 +55,13 @@ function applyTheme(resolvedTheme: ResolvedTheme, animate = true) {
     }, 450)
   }
 
-  if (resolvedTheme === 'light') {
+  if (resolvedTheme === 'morning-haze' || resolvedTheme === 'midnight') {
+    root.dataset.palette = resolvedTheme
+  } else {
+    delete root.dataset.palette
+  }
+
+  if (resolvedTheme === 'light' || resolvedTheme === 'morning-haze') {
     root.setAttribute('data-theme', 'light')
   } else {
     root.removeAttribute('data-theme')
@@ -78,7 +84,9 @@ function setupSystemThemeListener(callback: () => void) {
   }
 
   mediaQuery = window.matchMedia('(prefers-color-scheme: dark)')
-  mediaQueryListener = () => callback()
+  mediaQueryListener = () => {
+    if (useThemeStore.getState().theme === 'system') callback()
+  }
   mediaQuery.addEventListener('change', mediaQueryListener)
 }
 
@@ -109,7 +117,7 @@ export const useThemeStore = create<ThemeState>()(
       },
       toggleTheme: () => {
         const current = get().theme
-        const themes: Theme[] = ['dark', 'light', 'system']
+        const themes: Theme[] = ['dark', 'light', 'system', 'morning-haze', 'midnight']
         const currentIndex = themes.indexOf(current)
         const newTheme = themes[(currentIndex + 1) % themes.length]
         get().setTheme(newTheme)

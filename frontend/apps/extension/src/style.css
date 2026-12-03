@@ -1,9 +1,13 @@
-@import './palette.css';
-
 :root {
-  color: var(--foreground);
-  background: var(--sky-soft) var(--background);
-  min-height: 100%;
+  color-scheme: light dark;
+  --surface: light-dark(#fff, #18201e);
+  --text: light-dark(#182723, #e9f3ee);
+  --muted: light-dark(#536a63, #a7beb6);
+  --line: light-dark(#cedbd5, #40534d);
+  --accent: light-dark(#1c6b55, #92d8bd);
+  --accent-text: light-dark(#fff, #122c24);
+  color: var(--text);
+  background: var(--surface);
   font:
     14px/1.5 system-ui,
     sans-serif;
@@ -53,7 +57,7 @@ form,
 }
 
 .page {
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   padding-bottom: 14px;
   margin-bottom: 14px;
 }
@@ -76,13 +80,13 @@ p {
 }
 
 .hint {
-  color: var(--muted-foreground);
+  color: var(--muted);
   overflow-wrap: anywhere;
   font-size: 12px;
 }
 
 #status {
-  color: var(--foreground);
+  color: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -97,17 +101,16 @@ label {
 input,
 button {
   box-sizing: border-box;
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: 6px;
   font: inherit;
   padding: 7px 10px;
-  background: var(--card);
-  color: var(--foreground);
+  background: var(--surface);
+  color: var(--text);
 }
 
 input {
   min-width: 0;
-  border-color: var(--input);
 }
 
 button {
@@ -116,9 +119,9 @@ button {
 }
 
 button[type='submit'] {
-  background: var(--primary);
-  border-color: var(--primary);
-  color: var(--primary-foreground);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-text);
 }
 
 button:disabled {
@@ -127,6 +130,6 @@ button:disabled {
 }
 
 :focus-visible {
-  outline: 2px solid var(--primary);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
 }

@@ -1,0 +1,164 @@
+:root,
+[data-theme='dark'] {
+  color-scheme: dark;
+  --background: hsl(220 20% 10%);
+  --foreground: hsl(45 30% 96%);
+  --primary: hsl(38 92% 50%);
+  --primary-foreground: hsl(220 20% 10%);
+  --secondary: hsl(174 72% 40%);
+  --secondary-foreground: hsl(220 20% 10%);
+  --muted: hsl(220 15% 18%);
+  --muted-foreground: hsl(220 10% 60%);
+  --card: hsl(220 18% 13%);
+  --card-foreground: hsl(45 30% 96%);
+  --accent: hsl(220 15% 20%);
+  --accent-foreground: hsl(45 30% 96%);
+  --border: hsl(220 15% 20%);
+  --input: hsl(220 15% 22%);
+  --ring: hsl(38 92% 50%);
+  --destructive: hsl(0 72% 51%);
+  --destructive-foreground: hsl(0 0% 100%);
+  --popover: hsl(220 18% 15%);
+  --popover-foreground: hsl(45 30% 96%);
+  --info: hsl(199 89% 48%);
+  --info-foreground: hsl(199 89% 30%);
+  --success: hsl(142 76% 36%);
+  --success-foreground: hsl(142 76% 24%);
+  --warning: hsl(38 92% 50%);
+  --warning-foreground: hsl(38 92% 32%);
+  --sidebar: hsl(220 18% 13%);
+  --sidebar-foreground: hsl(45 30% 96%);
+  --sidebar-accent: hsl(220 15% 20%);
+  --sidebar-accent-foreground: hsl(45 30% 96%);
+  --sidebar-border: hsl(220 15% 20%);
+  --sidebar-ring: hsl(38 92% 50%);
+  --sky: none;
+  --sky-soft: none;
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --background: hsl(45 30% 97%);
+  --foreground: hsl(220 20% 15%);
+  --primary: hsl(38 92% 42%);
+  --primary-foreground: hsl(0 0% 100%);
+  --secondary: hsl(174 72% 32%);
+  --secondary-foreground: hsl(0 0% 100%);
+  --muted: hsl(45 20% 92%);
+  --muted-foreground: hsl(220 15% 40%);
+  --card: hsl(0 0% 100%);
+  --card-foreground: hsl(220 20% 15%);
+  --accent: hsl(45 30% 94%);
+  --accent-foreground: hsl(220 20% 15%);
+  --border: hsl(45 15% 82%);
+  --input: hsl(45 15% 88%);
+  --ring: hsl(38 92% 42%);
+  --destructive: hsl(0 72% 45%);
+  --destructive-foreground: hsl(0 0% 100%);
+  --popover: hsl(0 0% 100%);
+  --popover-foreground: hsl(220 20% 15%);
+  --info: hsl(199 89% 35%);
+  --info-foreground: hsl(199 89% 25%);
+  --success: hsl(142 76% 28%);
+  --success-foreground: hsl(142 76% 18%);
+  --warning: hsl(38 92% 42%);
+  --warning-foreground: hsl(38 92% 28%);
+  --sidebar: hsl(45 25% 96%);
+  --sidebar-foreground: hsl(220 20% 15%);
+  --sidebar-accent: hsl(45 30% 90%);
+  --sidebar-accent-foreground: hsl(220 20% 15%);
+  --sidebar-border: hsl(45 15% 82%);
+  --sidebar-ring: hsl(38 92% 42%);
+  --sky: none;
+  --sky-soft: none;
+}
+
+/* Morning Haze (light) and Midnight (dark) from Ercan's Sky Gradient Palettes.
+   https://x.com/ercankeskinx/status/2127653673090359747 */
+[data-palette='midnight'] {
+  color-scheme: dark;
+  --background: #0a1024;
+  --foreground: #e8eef8;
+  --primary: #a3c6f2;
+  --primary-foreground: #0a1024;
+  --secondary: #263a60;
+  --muted: #172541;
+  --muted-foreground: #a9b8d2;
+  --card: #101a31;
+  --accent: #22355e;
+  --border: #2b3d60;
+  --input: #52739e;
+  --popover: #14213f;
+  --sidebar: #14213f;
+  --destructive: #b4384e;
+  --destructive-foreground: #ff9aaa;
+  --info: #9cc3f4;
+  --success: #8bd4b4;
+  --warning: #f1c684;
+  --secondary-foreground: var(--foreground);
+  --ring: var(--primary);
+  --info-foreground: var(--info);
+  --success-foreground: var(--success);
+  --warning-foreground: var(--warning);
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  --sky-1: #04060f;
+  --sky-2: #0a1024;
+  --sky-3: #14213f;
+  --sky-4: #22355e;
+  --sky-veil: rgb(10 16 36 / 20%);
+}
+
+[data-palette='morning-haze'] {
+  color-scheme: light;
+  --background: #e8eef3;
+  --foreground: #1e3048;
+  --primary: #23486e;
+  --primary-foreground: #fffdfa;
+  --secondary: #bfd6ec;
+  --muted: #e1e9f1;
+  --muted-foreground: #30465c;
+  --card: #eef3f8;
+  --accent: #dce8f3;
+  --border: #b6c8da;
+  --input: #627b98;
+  --popover: #f6f8fa;
+  --sidebar: #bfd6ec;
+  --destructive: #ab3045;
+  --destructive-foreground: #92253a;
+  --info: #285785;
+  --success: #20654d;
+  --warning: #794a14;
+  --secondary-foreground: var(--foreground);
+  --ring: var(--primary);
+  --info-foreground: var(--info);
+  --success-foreground: var(--success);
+  --warning-foreground: var(--warning);
+  --card-foreground: var(--foreground);
+  --popover-foreground: var(--foreground);
+  --accent-foreground: var(--foreground);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+
+  --sky-1: #8fb8e0;
+  --sky-2: #bfd6ec;
+  --sky-3: #e8eef3;
+  --sky-4: #f7efe2;
+  --sky-veil: rgb(232 238 243 / 45%);
+}
+
+[data-palette='midnight'],
+[data-palette='morning-haze'] {
+  --sky: linear-gradient(180deg, var(--sky-1), var(--sky-2) 33%, var(--sky-3) 67%, var(--sky-4));
+  --sky-soft: linear-gradient(var(--sky-veil), var(--sky-veil)), var(--sky);
+}

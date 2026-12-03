@@ -68,7 +68,7 @@ function StatusBadge({ status }: { status?: VectorizationStatus }) {
     },
     idle: {
       icon: <CheckCircle className="h-3.5 w-3.5" />,
-      color: 'bg-success/10 text-success',
+      color: 'bg-green-500/10 text-green-500',
       label: t('settings.embedding.status.idle', 'Operational'),
     },
     validating: {
@@ -78,12 +78,12 @@ function StatusBadge({ status }: { status?: VectorizationStatus }) {
     },
     rebuilding: {
       icon: <RefreshCw className="h-3.5 w-3.5 animate-spin" />,
-      color: 'bg-info/10 text-info',
+      color: 'bg-blue-500/10 text-blue-500',
       label: t('settings.embedding.status.rebuilding', 'Rebuilding...'),
     },
     error: {
       icon: <XCircle className="h-3.5 w-3.5" />,
-      color: 'bg-destructive/10 text-destructive',
+      color: 'bg-red-500/10 text-red-500',
       label: t('settings.embedding.status.error', 'Error'),
     },
   }
@@ -421,7 +421,7 @@ export default function SettingsPage() {
                     <Label htmlFor="api_key">
                       {t('admin:settings.embedding.apiKey', 'API Key')}
                       {config?.api_key_set && (
-                        <span className="text-success ml-2 text-xs">
+                        <span className="ml-2 text-xs text-green-500">
                           ({t('admin:settings.embedding.apiKeySet', 'configured')})
                         </span>
                       )}
