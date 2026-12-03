@@ -391,3 +391,230 @@ async def test_maintenance_resumes_a_legacy_article_circuit_breaker(pipeline):
         assert config.status == VectorizationStatus.IDLE
         assert config.last_error is None
         assert config.error_count == 0
+
+
+@pytest.mark.asyncio
+async def test_rebuild_preserves_virtual_feed_embedding_opt_out(pipeline: dict[str, Any]) -> None:
+    """Embedding rebuild must keep opted-out virtual feed entries skipped."""
+    from glean_database.models import FeedSourceType, virtual_feed_url
+    from glean_worker.tasks.embedding_rebuild import rebuild_embeddings
+
+    opted_out_feed_id = str(uuid4())
+    opted_in_feed_id = str(uuid4())
+    rss_entry_id = str(uuid4())
+    opted_out_entry_id = str(uuid4())
+    opted_in_entry_id = str(uuid4())
+
+    async with pipeline["sessions"]() as session:
+        session.add_all(
+            [
+                Feed(
+                    id=opted_out_feed_id,
+                    url=virtual_feed_url(opted_out_feed_id),
+                    source_type=FeedSourceType.VIRTUAL.value,
+                    title="Opted Out Virtual Feed",
+                    ingest_config={"enable_embedding": False},
+                ),
+                Feed(
+                    id=opted_in_feed_id,
+                    url=virtual_feed_url(opted_in_feed_id),
+                    source_type=FeedSourceType.VIRTUAL.value,
+                    title="Opted In Virtual Feed",
+                    ingest_config={"enable_embedding": True},
+                ),
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                Entry(
+                    id=rss_entry_id,
+                    feed_id=pipeline["feed_id"],
+                    url=f"https://example.com/{rss_entry_id}",
+                    title="RSS Article",
+                    embedding_status="done",
+                ),
+                Entry(
+                    id=opted_out_entry_id,
+                    feed_id=opted_out_feed_id,
+                    url=f"https://example.com/{opted_out_entry_id}",
+                    title="Private Agent Log",
+                    embedding_status="skipped",
+                ),
+                Entry(
+                    id=opted_in_entry_id,
+                    feed_id=opted_in_feed_id,
+                    url=f"https://example.com/{opted_in_entry_id}",
+                    title="Searchable Agent Note",
+                    embedding_status="done",
+                ),
+            ]
+        )
+        await TypedConfigService(session).update(
+            EmbeddingConfig,
+            status=VectorizationStatus.VALIDATING,
+            target_vector_backend="pgvector",
+            target_vector_store_fingerprint=pipeline["config"].vector_store_fingerprint,
+            target_model_fingerprint=pipeline["config"].model_fingerprint,
+        )
+        await session.commit()
+
+    try:
+        config = pipeline["config"]
+        result = await rebuild_embeddings(
+            {"vector_client": pipeline["client"], "redis": pipeline["redis"]},
+            expected_version=config.version,
+        )
+        assert result["success"] is True
+        assert result["queued_entries"] == 2
+
+        async with pipeline["sessions"]() as session:
+            rows = await session.execute(
+                select(Entry.id, Entry.embedding_status).where(
+                    Entry.id.in_([rss_entry_id, opted_out_entry_id, opted_in_entry_id])
+                )
+            )
+            assert dict(rows.all()) == {
+                rss_entry_id: "pending",
+                opted_out_entry_id: "skipped",
+                opted_in_entry_id: "pending",
+            }
+    finally:
+        async with pipeline["sessions"]() as session:
+            await session.execute(
+                delete(Feed).where(Feed.id.in_([opted_out_feed_id, opted_in_feed_id]))
+            )
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_orphan_embeddings_deletes_skipped_and_keeps_reenabled_in_pgvector(
+    pipeline: dict[str, Any],
+) -> None:
+    """Cleanup holds Entry FOR UPDATE across pgvector delete without touching re-enabled rows."""
+    from glean_database.models import FeedSourceType, VectorCleanupPending, virtual_feed_url
+    from glean_worker.tasks.subscription_cleanup import cleanup_orphan_embeddings
+
+    feed_id = str(uuid4())
+    skipped_entry_id = str(uuid4())
+    reenabled_entry_id = str(uuid4())
+
+    async with pipeline["sessions"]() as session:
+        session.add(
+            Feed(
+                id=feed_id,
+                url=virtual_feed_url(feed_id),
+                source_type=FeedSourceType.VIRTUAL.value,
+                title="Cleanup Serialization Feed",
+                ingest_config={"enable_embedding": False},
+            )
+        )
+        await session.flush()
+        session.add_all(
+            [
+                Entry(
+                    id=skipped_entry_id,
+                    feed_id=feed_id,
+                    url=f"https://example.com/{skipped_entry_id}",
+                    title="Skipped Entry",
+                    embedding_status="skipped",
+                ),
+                Entry(
+                    id=reenabled_entry_id,
+                    feed_id=feed_id,
+                    url=f"https://example.com/{reenabled_entry_id}",
+                    title="Re-enabled Entry",
+                    embedding_status="done",
+                ),
+                VectorCleanupPending(entry_id=skipped_entry_id, feed_id=feed_id),
+                VectorCleanupPending(entry_id=reenabled_entry_id, feed_id=feed_id),
+            ]
+        )
+        await session.commit()
+
+    client: PgVectorClient = pipeline["client"]
+    await client.insert_entry_embedding(
+        entry_id=skipped_entry_id,
+        embedding=[1.0, 0.0, 0.0],
+        feed_id=feed_id,
+        published_at=None,
+        language="en",
+        word_count=10,
+        author="",
+    )
+    await client.insert_entry_embedding(
+        entry_id=reenabled_entry_id,
+        embedding=[0.0, 1.0, 0.0],
+        feed_id=feed_id,
+        published_at=None,
+        language="en",
+        word_count=10,
+        author="",
+    )
+
+    try:
+        result = await cleanup_orphan_embeddings(
+            {"vector_client": client},
+            feed_id,
+            [skipped_entry_id, reenabled_entry_id],
+        )
+        assert result == {"success": True, "feed_id": feed_id, "deleted": 1, "failed": 0}
+
+        vectors = await client.batch_get_entry_embeddings([skipped_entry_id, reenabled_entry_id])
+        assert skipped_entry_id not in vectors
+        assert reenabled_entry_id in vectors
+
+        async with pipeline["sessions"]() as session:
+            assert await session.get(VectorCleanupPending, skipped_entry_id) is None
+            assert await session.get(VectorCleanupPending, reenabled_entry_id) is None
+    finally:
+        async with pipeline["sessions"]() as session:
+            await session.execute(delete(Feed).where(Feed.id == feed_id))
+            await session.commit()
+
+
+@pytest.mark.asyncio
+async def test_embedding_completion_discards_stale_vector_when_only_title_changes(
+    pipeline: dict[str, Any],
+) -> None:
+    """Changing only title/summary while an embed is in flight must fence the stale write."""
+    entry_id = str(uuid4())
+    async with pipeline["sessions"]() as session:
+        session.add(
+            Entry(
+                id=entry_id,
+                feed_id=pipeline["feed_id"],
+                url=f"https://example.com/{entry_id}",
+                title="Original Title",
+                content="<p>Unchanged content</p>",
+                summary="Original summary",
+                embedding_status="pending",
+            )
+        )
+        await session.commit()
+
+    async def replace_title_inflight(_text: str) -> tuple[list[float], dict[str, Any]]:
+        async with pipeline["sessions"]() as session:
+            row = await session.get(Entry, entry_id)
+            assert row is not None
+            # Simulate upsert changing only title + a newer worker claiming it
+            row.title = "Replaced Title"
+            row.embedding_status = "processing"
+            await session.commit()
+        return [1.0, 0.0, 0.0], {}
+
+    pipeline["provider"].generate_embedding.side_effect = replace_title_inflight
+
+    result = await generate_entry_embedding(
+        {"vector_client": pipeline["client"], "redis": pipeline["redis"]},
+        entry_id,
+    )
+    assert result == {"success": False, "entry_id": entry_id}
+
+    vectors = await pipeline["client"].batch_get_entry_embeddings([entry_id])
+    assert entry_id not in vectors
+    async with pipeline["sessions"]() as session:
+        row = await session.get(Entry, entry_id)
+        assert row is not None
+        assert row.title == "Replaced Title"
+        assert row.embedding_status == "processing"

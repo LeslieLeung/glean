@@ -11,7 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy import CursorResult, case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from glean_core import RedisKeys, get_logger
@@ -21,7 +21,7 @@ from glean_core.schemas.config import (
     VectorizationStatus,
 )
 from glean_core.services import TypedConfigService
-from glean_database.models import Entry, VectorCleanupPending
+from glean_database.models import Entry, VectorCleanupPending, embedding_opted_out_feed_ids_stmt
 from glean_database.session import get_session_context
 from glean_vector.config import (
     embedding_model_fingerprint,
@@ -52,6 +52,7 @@ async def _recover_stuck_entries(session: AsyncSession) -> int:
         Number of entries recovered.
     """
     threshold = datetime.now(UTC) - STUCK_PROCESSING_THRESHOLD
+    opted_out_feed_ids = embedding_opted_out_feed_ids_stmt()
     cursor_result: CursorResult[Any] = await session.execute(  # type: ignore[assignment]
         update(Entry)
         .where(
@@ -59,8 +60,14 @@ async def _recover_stuck_entries(session: AsyncSession) -> int:
             Entry.updated_at < threshold,
         )
         .values(
-            embedding_status="pending",
-            embedding_error="Recovered from stuck processing state",
+            embedding_status=case(
+                (Entry.feed_id.in_(opted_out_feed_ids), "skipped"),
+                else_="pending",
+            ),
+            embedding_error=case(
+                (Entry.feed_id.in_(opted_out_feed_ids), None),
+                else_="Recovered from stuck processing state",
+            ),
         )
     )
     count = cursor_result.rowcount if cursor_result.rowcount else 0

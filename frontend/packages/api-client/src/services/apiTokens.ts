@@ -1,14 +1,16 @@
 import type {
+  APIToken,
   APITokenCreateResponse,
   APITokenListResponse,
   CreateAPITokenRequest,
+  UpdateAPITokenRequest,
 } from '@glean/types'
 import { ApiClient } from '../client'
 
 /**
  * API Tokens service.
  *
- * Handles API token CRUD operations for MCP authentication.
+ * Handles scoped API token CRUD operations.
  */
 export class APITokenService {
   constructor(private client: ApiClient) {}
@@ -26,6 +28,13 @@ export class APITokenService {
    */
   async createToken(data: CreateAPITokenRequest): Promise<APITokenCreateResponse> {
     return this.client.post<APITokenCreateResponse>('/tokens', data)
+  }
+
+  /**
+   * Update an active API token's name, scopes, or virtual feed restrictions.
+   */
+  async updateToken(tokenId: string, data: UpdateAPITokenRequest): Promise<APIToken> {
+    return this.client.patch<APIToken>(`/tokens/${tokenId}`, data)
   }
 
   /**

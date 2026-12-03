@@ -114,6 +114,26 @@ describe('FeedService', () => {
     expect(result).toEqual(sub)
   })
 
+  it('should create a virtual feed', async () => {
+    const sub = { id: 's1', feed_id: 'f1', feed: { id: 'f1', source_type: 'virtual' } }
+    vi.mocked(mockClient.post).mockResolvedValue(sub)
+
+    const result = await service.createVirtualFeed({ title: 'Daily Digest' })
+
+    expect(mockClient.post).toHaveBeenCalledWith('/feeds/virtual', { title: 'Daily Digest' })
+    expect(result).toEqual(sub)
+  })
+
+  it('should update a virtual feed', async () => {
+    const sub = { id: 's1', feed_id: 'f1', feed: { id: 'f1', title: 'Renamed' } }
+    vi.mocked(mockClient.patch).mockResolvedValue(sub)
+
+    const result = await service.updateVirtualFeed('f1', { title: 'Renamed' })
+
+    expect(mockClient.patch).toHaveBeenCalledWith('/feeds/virtual/f1', { title: 'Renamed' })
+    expect(result).toEqual(sub)
+  })
+
   it('should update a subscription', async () => {
     const updated = { id: 's1', custom_title: 'Updated' }
     vi.mocked(mockClient.patch).mockResolvedValue(updated)

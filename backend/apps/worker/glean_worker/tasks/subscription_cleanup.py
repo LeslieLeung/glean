@@ -8,12 +8,12 @@ particularly cleaning up vector embeddings for deleted entries.
 from typing import Any
 
 from arq import Retry
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 
 from glean_core import get_logger
 from glean_core.schemas.config import EmbeddingConfig
 from glean_core.services import TypedConfigService
-from glean_database.models import VectorCleanupPending
+from glean_database.models import Entry, VectorCleanupPending
 from glean_database.session import get_session_context
 from glean_vector.config import (
     is_active_embedding_model,
@@ -82,8 +82,29 @@ async def cleanup_orphan_embeddings(
 
     for entry_id in entry_ids:
         try:
-            await vector_client.delete_entry_embedding(entry_id)
-            deleted_count += 1
+            async with get_session_context() as session:
+                # Hold a row lock on the Entry (if present) across the vector
+                # deletion so concurrent upserts (re-enabling embedding) and
+                # EmbeddingService._store_embedding (FOR KEY SHARE) serialize
+                # strictly with this cleanup rather than racing a stale snapshot.
+                entry = await session.scalar(
+                    select(Entry).where(Entry.id == entry_id).with_for_update()
+                )
+                if entry is not None and entry.embedding_status != "skipped":
+                    await session.execute(
+                        delete(VectorCleanupPending).where(
+                            VectorCleanupPending.entry_id == entry_id
+                        )
+                    )
+                    await session.commit()
+                    continue
+
+                await vector_client.delete_entry_embedding(entry_id)
+                await session.execute(
+                    delete(VectorCleanupPending).where(VectorCleanupPending.entry_id == entry_id)
+                )
+                await session.commit()
+                deleted_count += 1
         except Exception as e:
             logger.warning(f"Failed to delete embedding for entry {entry_id}: {e}")
             failed_count += 1
@@ -94,12 +115,6 @@ async def cleanup_orphan_embeddings(
 
     if failed_count:
         raise Retry(defer=30)
-
-    async with get_session_context() as session:
-        await session.execute(
-            delete(VectorCleanupPending).where(VectorCleanupPending.entry_id.in_(entry_ids))
-        )
-        await session.commit()
 
     return {
         "success": failed_count == 0,

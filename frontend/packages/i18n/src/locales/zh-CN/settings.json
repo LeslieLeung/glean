@@ -163,12 +163,46 @@
     "title": "API 令牌",
     "desc": "管理用于 RSS 客户端、MCP 集成和浏览器扩展的 API 令牌",
     "listTitle": "令牌列表",
-    "description": "创建长期有效的令牌，用于连接第三方 RSS 阅读器（FreshRSS / Fever）、MCP AI 助手及 Glean 浏览器扩展。",
+    "description": "创建带权限范围（Scope）的长期令牌，用于第三方 RSS 阅读器（FreshRSS / Fever）、MCP AI 助手、浏览器扩展及虚拟订阅内容写入。",
     "createToken": "创建令牌",
-    "createDescription": "创建新的 API 令牌，用于 RSS 客户端、MCP 身份验证或浏览器扩展。",
+    "createDescription": "创建新的 API 令牌，并按最小权限原则勾选所需能力。",
+    "editToken": "编辑令牌权限",
+    "editDescription": "更新该令牌的名称、权限范围以及允许写入的虚拟订阅。",
+    "editAriaLabel": "编辑令牌 {{name}}",
     "tokenName": "令牌名称",
-    "tokenNamePlaceholder": "例如：Reeder iOS、Claude Desktop、浏览器扩展",
+    "tokenNamePlaceholder": "例如：Reeder iOS、Claude Desktop、每日简报 Bot",
     "expiresIn": "过期时间",
+    "presetsLabel": "快捷预设",
+    "presets": {
+      "standard": "标准（MCP + 阅读器 + 扩展）",
+      "ingest": "仅 Bot 推送",
+      "agent": "AI Agent（MCP 读取 + 推送）",
+      "reader": "RSS 阅读器同步",
+      "extension": "浏览器扩展"
+    },
+    "scopesLabel": "权限范围（Scopes）",
+    "scopesHint": "仅授予该客户端或 Bot 实际需要的最小权限。",
+    "scopes": {
+      "mcpRead": "MCP 只读",
+      "mcpReadDesc": "通过 MCP 搜索并阅读已订阅的文章",
+      "readerSync": "阅读器同步",
+      "readerSyncDesc": "通过 FreshRSS / Fever 同步订阅和阅读状态",
+      "extensionWrite": "浏览器扩展",
+      "extensionWriteDesc": "通过浏览器扩展收藏网页和添加订阅",
+      "feedsIngest": "虚拟订阅写入",
+      "feedsIngestDesc": "通过 REST API 或 MCP 向虚拟订阅推送/更新内容",
+      "feedsManage": "虚拟订阅管理",
+      "feedsManageDesc": "通过 API 或 MCP 创建、修改和删除虚拟订阅"
+    },
+    "scopedFeedsLabel": "允许写入的虚拟订阅",
+    "scopedFeedsAll": "允许写入我的全部虚拟订阅",
+    "scopedFeedsSelected": "仅限选中的虚拟订阅",
+    "scopedFeedsEmpty": "暂无虚拟订阅。可先在订阅管理中创建虚拟订阅，或选择允许写入全部虚拟订阅。",
+    "scopedFeedsSummaryAll": "全部虚拟订阅",
+    "scopedFeedsSummaryNone": "未授权任何虚拟订阅",
+    "scopedFeedsSummaryCount": "限 {{count}} 个虚拟订阅",
+    "feverUnsupportedNote": "未勾选「阅读器同步」权限的令牌无法用于 Fever 或 Google Reader 同步。",
+    "saveChanges": "保存更改",
     "expiration": {
       "never": "永不过期",
       "30days": "30 天",
@@ -204,6 +238,7 @@
       "description": "根据使用场景切换标签页，一键复制服务器地址和账号信息，配合上方创建的 API 令牌完成配置。",
       "tabs": {
         "mcp": "MCP",
+        "ingest": "内容写入 API",
         "freshrss": "FreshRSS",
         "fever": "Fever",
         "extension": "浏览器扩展"
@@ -226,7 +261,17 @@
         "toolSearch": "按关键词搜索文章",
         "toolGet": "获取文章完整内容",
         "toolList": "按日期范围列出文章",
-        "toolSubs": "列出您的订阅源"
+        "toolSubs": "列出您的订阅源",
+        "toolPush": "向虚拟订阅推送文章（需 feeds:ingest）",
+        "toolCreateVirtual": "创建私有虚拟订阅（需 feeds:manage）"
+      },
+      "ingest": {
+        "title": "虚拟订阅内容写入 API",
+        "description": "允许外部 Bot、定时脚本或 AI Agent 通过 HTTP 接口向您的私有虚拟订阅推送 HTML、Markdown 或纯文本内容。",
+        "endpointSingle": "单源简写地址（适用于绑定了单个虚拟订阅的令牌）",
+        "endpointById": "指定虚拟订阅地址",
+        "curlTitle": "调用示例（cURL）",
+        "note": "需要包含「虚拟订阅写入（feeds:ingest）」权限的 API 令牌。正文默认按 html 解析并自动安全清洗，也支持设置 content_format 为 \"markdown\" 或 \"text\"。"
       },
       "freshrss": {
         "title": "FreshRSS / Google Reader API",

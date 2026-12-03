@@ -22,13 +22,45 @@ describe('APITokenService', () => {
     expect(result).toEqual(response)
   })
 
-  it('should create a token', async () => {
-    const response = { token: { id: 't1', name: 'New' }, plain_token: 'glean_abc123' }
+  it('should create a token with scopes', async () => {
+    const response = {
+      id: 't1',
+      name: 'New',
+      scopes: ['feeds:ingest'],
+      scoped_feed_ids: ['f1'],
+      token: 'glean_abc123',
+    }
     vi.mocked(mockClient.post).mockResolvedValue(response)
 
-    const result = await service.createToken({ name: 'New' })
+    const result = await service.createToken({
+      name: 'New',
+      scopes: ['feeds:ingest'],
+      scoped_feed_ids: ['f1'],
+    })
 
-    expect(mockClient.post).toHaveBeenCalledWith('/tokens', { name: 'New' })
+    expect(mockClient.post).toHaveBeenCalledWith('/tokens', {
+      name: 'New',
+      scopes: ['feeds:ingest'],
+      scoped_feed_ids: ['f1'],
+    })
+    expect(result).toEqual(response)
+  })
+
+  it('should update a token', async () => {
+    const response = { id: 't1', name: 'Renamed', scopes: ['mcp:read'], scoped_feed_ids: null }
+    vi.mocked(mockClient.patch).mockResolvedValue(response)
+
+    const result = await service.updateToken('t1', {
+      name: 'Renamed',
+      scopes: ['mcp:read'],
+      scoped_feed_ids: null,
+    })
+
+    expect(mockClient.patch).toHaveBeenCalledWith('/tokens/t1', {
+      name: 'Renamed',
+      scopes: ['mcp:read'],
+      scoped_feed_ids: null,
+    })
     expect(result).toEqual(response)
   })
 

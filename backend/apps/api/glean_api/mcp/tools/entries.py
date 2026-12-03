@@ -15,11 +15,11 @@ from glean_core import escape_like_pattern, get_logger
 from glean_core.published_at import effective_published_at
 from glean_core.services.article_content import article_content_for
 from glean_core.services.entry_dedup import url_user_entry_id
-from glean_database.models import Entry, Feed, Subscription, UserEntry
+from glean_database.models import APITokenScope, Entry, Feed, Subscription, UserEntry
 from glean_database.session import get_session_context
 from glean_rss import sanitize_html
 
-from ..auth import extract_user_id_from_scopes
+from ..auth import extract_user_id_from_scopes, has_mcp_scope
 from ..server import MCPContext
 
 logger = get_logger(__name__)
@@ -56,6 +56,8 @@ async def search_entries(
     user_id = extract_user_id_from_scopes(access_token.scopes)
     if not user_id:
         return [{"error": "Invalid authentication token"}]
+    if not has_mcp_scope(access_token.scopes, APITokenScope.MCP_READ):
+        return [{"error": "API token lacks required scope: mcp:read"}]
 
     # Validate search query
     if not query or len(query) < 2:
@@ -152,6 +154,8 @@ async def get_entry(
     user_id = extract_user_id_from_scopes(access_token.scopes)
     if not user_id:
         return {"error": "Invalid authentication token"}
+    if not has_mcp_scope(access_token.scopes, APITokenScope.MCP_READ):
+        return {"error": "API token lacks required scope: mcp:read"}
 
     async with get_session_context() as session:
         # Get entry with feed info
@@ -230,6 +234,8 @@ async def list_entries_by_date(
     user_id = extract_user_id_from_scopes(access_token.scopes)
     if not user_id:
         return [{"error": "Invalid authentication token"}]
+    if not has_mcp_scope(access_token.scopes, APITokenScope.MCP_READ):
+        return [{"error": "API token lacks required scope: mcp:read"}]
 
     # Parse dates
     try:

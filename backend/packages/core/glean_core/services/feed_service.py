@@ -5,28 +5,37 @@ Handles feed discovery, subscription management, and OPML import/export.
 """
 
 import hashlib
+import json
 import math
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from glean_core.schemas import (
+    CreateVirtualFeedRequest,
     SubscriptionListResponse,
     SubscriptionResponse,
     SubscriptionSyncResponse,
+    UpdateVirtualFeedRequest,
 )
 from glean_core.schemas.article_fetch import ArticleFetchRuleResponse, ArticleFetchRuleUpdate
 from glean_database.models import (
     Entry,
     Feed,
+    FeedSourceType,
+    FeedStatus,
     Folder,
     Subscription,
     UserEntry,
     VectorCleanupPending,
+    virtual_feed_url,
 )
+from glean_database.models.base import generate_uuid
 
+from .api_token_service import APITokenService
 from .entry_dedup import count_distinct_articles, url_user_entry_id
 
 # Sentinel for unset values
@@ -150,8 +159,17 @@ class FeedService:
         # Build a string that uniquely identifies the current state
         parts: list[str] = []
         for sub in sorted(subscriptions, key=lambda s: s.id):
+            ingest_config_json = (
+                json.dumps(sub.feed.ingest_config, sort_keys=True, separators=(",", ":"))
+                if sub.feed.ingest_config is not None
+                else ""
+            )
             parts.append(
-                f"{sub.id}:{sub.feed.last_fetched_at or ''}:{sub.unread_count}:"
+                f"{sub.id}:{sub.feed.source_type}:{sub.feed.title or ''}:"
+                f"{sub.feed.description or ''}:{sub.feed.icon_url or ''}:"
+                f"{sub.feed.site_url or ''}:{sub.feed.language or ''}:"
+                f"{ingest_config_json}:"
+                f"{sub.feed.last_fetched_at or ''}:{sub.unread_count}:"
                 f"{sub.custom_title or ''}:{sub.folder_id or ''}:"
                 f"{sub.feed.status}:{sub.feed.error_count}:{sub.feed.last_success_at or ''}:"
                 f"{sub.feed.fetch_error_message or ''}"
@@ -370,6 +388,8 @@ class FeedService:
             feed = Feed(url=feed_url, title=title, status="active")
             self.session.add(feed)
             await self.session.flush()
+        elif feed.source_type == FeedSourceType.VIRTUAL.value:
+            raise ValueError("Cannot subscribe to a private virtual feed")
 
         # Check if subscription already exists
         stmt = select(Subscription).where(
@@ -403,6 +423,106 @@ class FeedService:
         await self.session.commit()
 
         return response
+
+    async def create_virtual_feed(
+        self,
+        user_id: str,
+        data: CreateVirtualFeedRequest,
+    ) -> SubscriptionResponse:
+        """Create a creator-private virtual feed and subscribe its owner."""
+        await self._validate_folder(user_id, data.folder_id)
+
+        feed_id = generate_uuid()
+        feed = Feed(
+            id=feed_id,
+            url=virtual_feed_url(feed_id),
+            source_type=FeedSourceType.VIRTUAL.value,
+            owner_user_id=user_id,
+            title=data.title,
+            description=data.description,
+            icon_url=data.icon_url,
+            site_url=data.site_url,
+            language=data.language,
+            ingest_config=data.ingest_config.model_dump() if data.ingest_config else None,
+            status=FeedStatus.ACTIVE,
+        )
+        self.session.add(feed)
+        await self.session.flush()
+
+        subscription = Subscription(
+            user_id=user_id,
+            feed_id=feed.id,
+            folder_id=data.folder_id,
+        )
+        self.session.add(subscription)
+        await self.session.flush()
+
+        stmt = (
+            select(Subscription)
+            .where(Subscription.id == subscription.id)
+            .options(selectinload(Subscription.feed))
+        )
+        subscription = (await self.session.execute(stmt)).scalar_one()
+        response = SubscriptionResponse.model_validate(subscription)
+        await self.session.commit()
+        return response
+
+    async def update_virtual_feed(
+        self,
+        feed_id: str,
+        user_id: str,
+        data: UpdateVirtualFeedRequest,
+    ) -> SubscriptionResponse:
+        """Update metadata or ingest configuration of an owned virtual feed."""
+        stmt = (
+            select(Subscription)
+            .join(Subscription.feed)
+            .where(
+                Subscription.user_id == user_id,
+                Feed.id == feed_id,
+                Feed.source_type == FeedSourceType.VIRTUAL.value,
+                Feed.owner_user_id == user_id,
+            )
+            .options(selectinload(Subscription.feed))
+        )
+        subscription = (await self.session.execute(stmt)).scalar_one_or_none()
+        if subscription is None:
+            raise ValueError("Virtual feed not found")
+
+        feed = subscription.feed
+        fields = data.model_fields_set
+        if "title" in fields and data.title is not None:
+            feed.title = data.title
+        if "description" in fields:
+            feed.description = data.description
+        if "icon_url" in fields:
+            feed.icon_url = data.icon_url
+        if "site_url" in fields:
+            feed.site_url = data.site_url
+        if "language" in fields:
+            feed.language = data.language
+        if "ingest_config" in fields:
+            feed.ingest_config = data.ingest_config.model_dump() if data.ingest_config else None
+
+        await self.session.commit()
+        await self.session.refresh(feed)
+        return SubscriptionResponse.model_validate(subscription)
+
+    async def delete_virtual_feed(self, feed_id: str, user_id: str) -> tuple[str | None, list[str]]:
+        """Delete an owned virtual feed via its owner's subscription."""
+        subscription_id = await self.session.scalar(
+            select(Subscription.id)
+            .join(Subscription.feed)
+            .where(
+                Subscription.user_id == user_id,
+                Feed.id == feed_id,
+                Feed.source_type == FeedSourceType.VIRTUAL.value,
+                Feed.owner_user_id == user_id,
+            )
+        )
+        if subscription_id is None:
+            raise ValueError("Virtual feed not found")
+        return await self.delete_subscription(subscription_id, user_id)
 
     async def delete_subscription(
         self, subscription_id: str, user_id: str
@@ -535,10 +655,18 @@ class FeedService:
             feed_result = await self.session.execute(feed_stmt)
             feed = feed_result.scalar_one_or_none()
             if feed:
-                self.session.add_all(
-                    VectorCleanupPending(entry_id=entry_id, feed_id=feed_id)
-                    for entry_id in entry_ids
-                )
+                if feed.source_type == FeedSourceType.VIRTUAL.value and feed.owner_user_id:
+                    await APITokenService(self.session).prune_feed_from_tokens(
+                        feed.owner_user_id, feed.id
+                    )
+                if entry_ids:
+                    await self.session.execute(
+                        pg_insert(VectorCleanupPending)
+                        .values(
+                            [{"entry_id": entry_id, "feed_id": feed_id} for entry_id in entry_ids]
+                        )
+                        .on_conflict_do_nothing(index_elements=[VectorCleanupPending.entry_id])
+                    )
                 await self.session.delete(feed)
                 return feed_id, entry_ids
 

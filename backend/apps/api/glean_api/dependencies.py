@@ -20,6 +20,7 @@ from glean_core.services import (
     AuthService,
     BookmarkService,
     EntryService,
+    FeedIngestService,
     FeedService,
     FolderService,
     PreferenceService,
@@ -158,6 +159,14 @@ def get_user_service(session: Annotated[AsyncSession, Depends(get_session)]) -> 
 def get_feed_service(session: Annotated[AsyncSession, Depends(get_session)]) -> FeedService:
     """Get feed service instance."""
     return FeedService(session)
+
+
+async def get_ingest_service(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    redis_pool: Annotated[ArqRedis, Depends(get_redis_pool)],
+) -> FeedIngestService:
+    """Get virtual feed ingest service instance."""
+    return FeedIngestService(session, redis_pool)
 
 
 async def get_entry_service(

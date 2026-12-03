@@ -5,7 +5,7 @@
  * for consistent handling across the application.
  */
 
-import type { User, Subscription, EntryWithState } from './models'
+import type { User, Subscription, EntryWithState, VirtualFeedIngestConfig } from './models'
 
 /** Authentication token response */
 export interface TokenResponse {
@@ -69,6 +69,27 @@ export interface RefreshTokenRequest {
 export interface DiscoverFeedRequest {
   url: string
   folder_id?: string | null
+}
+
+/** Create virtual feed request */
+export interface CreateVirtualFeedRequest {
+  title: string
+  description?: string | null
+  icon_url?: string | null
+  site_url?: string | null
+  language?: string | null
+  folder_id?: string | null
+  ingest_config?: VirtualFeedIngestConfig | null
+}
+
+/** Update virtual feed request */
+export interface UpdateVirtualFeedRequest {
+  title?: string
+  description?: string | null
+  icon_url?: string | null
+  site_url?: string | null
+  language?: string | null
+  ingest_config?: VirtualFeedIngestConfig | null
 }
 
 export interface ArticleFetchOptions {

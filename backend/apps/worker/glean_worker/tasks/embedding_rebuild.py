@@ -6,7 +6,7 @@ from typing import Any
 from uuid import uuid4
 
 from arq import Retry
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -18,7 +18,7 @@ from glean_core.schemas.config import (
     VectorizationStatus,
 )
 from glean_core.services import TypedConfigService
-from glean_database.models import Entry
+from glean_database.models import Entry, embedding_opted_out_feed_ids_stmt
 from glean_database.session import get_session_context
 from glean_vector.config import EmbeddingConfig as EmbeddingSettings
 from glean_vector.config import (
@@ -301,10 +301,18 @@ async def _rebuild_embeddings_locked(
             # Continuing after clearing the vector store would leave those
             # rows marked done without vectors and trigger endless rebuilds.
             try:
+                opted_out_feed_ids = embedding_opted_out_feed_ids_stmt()
                 await session.execute(
                     update(Entry).values(
-                        embedding_status="pending",
+                        embedding_status=case(
+                            (Entry.feed_id.in_(opted_out_feed_ids), "skipped"),
+                            else_="pending",
+                        ),
                         embedding_error=None,
+                        embedding_at=case(
+                            (Entry.feed_id.in_(opted_out_feed_ids), None),
+                            else_=Entry.embedding_at,
+                        ),
                     )
                 )
             except IntegrityError as integrity_error:

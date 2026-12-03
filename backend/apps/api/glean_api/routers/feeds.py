@@ -15,6 +15,7 @@ from glean_core import get_logger
 from glean_core.schemas import (
     BatchDeleteSubscriptionsRequest,
     BatchDeleteSubscriptionsResponse,
+    CreateVirtualFeedRequest,
     DiscoverFeedRequest,
     FolderCreate,
     FolderTreeNode,
@@ -22,6 +23,7 @@ from glean_core.schemas import (
     SubscriptionResponse,
     SubscriptionSyncResponse,
     UpdateSubscriptionRequest,
+    UpdateVirtualFeedRequest,
     UserResponse,
 )
 from glean_core.schemas.article_fetch import ArticleFetchRuleResponse
@@ -33,6 +35,7 @@ from glean_core.schemas.feed import (
 )
 from glean_core.services import FeedService, FolderService
 from glean_core.services.feed_service import UNSET
+from glean_database.models import FeedSourceType
 from glean_rss import discover_feed, generate_opml, parse_opml_with_folders
 
 from ..dependencies import get_current_user, get_feed_service, get_folder_service, get_redis_pool
@@ -173,6 +176,33 @@ async def discover_feed_url(
             # The committed subscription remains valid; the scheduler will fetch it.
             logger.exception("Initial feed enqueue failed", extra={"feed_id": subscription.feed.id})
     return subscription
+
+
+@router.post("/virtual", status_code=status.HTTP_201_CREATED)
+async def create_virtual_feed(
+    data: CreateVirtualFeedRequest,
+    current_user: Annotated[UserResponse, Depends(get_current_user)],
+    feed_service: Annotated[FeedService, Depends(get_feed_service)],
+) -> SubscriptionResponse:
+    """Create a creator-private virtual feed for external push ingestion."""
+    try:
+        return await feed_service.create_virtual_feed(current_user.id, data)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from None
+
+
+@router.patch("/virtual/{feed_id}")
+async def update_virtual_feed(
+    feed_id: UUID,
+    data: UpdateVirtualFeedRequest,
+    current_user: Annotated[UserResponse, Depends(get_current_user)],
+    feed_service: Annotated[FeedService, Depends(get_feed_service)],
+) -> SubscriptionResponse:
+    """Update metadata or ingest settings of an owned virtual feed."""
+    try:
+        return await feed_service.update_virtual_feed(str(feed_id), current_user.id, data)
+    except ValueError as error:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(error)) from None
 
 
 @router.get("/{subscription_id}/article-fetch-rules")
@@ -343,6 +373,11 @@ async def refresh_feed(
         subscription = await feed_service.get_subscription(str(subscription_id), current_user.id)
     except ValueError as error:
         raise HTTPException(status_code=404, detail=str(error)) from None
+    if subscription.feed.source_type == FeedSourceType.VIRTUAL.value:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Virtual feeds receive pushed entries and cannot be manually refreshed",
+        )
     return await enqueue_feed_refresh(redis, subscription.feed_id)
 
 
@@ -353,9 +388,12 @@ async def refresh_all_feeds(
     redis: Annotated[ArqRedis, Depends(get_redis_pool)],
 ) -> dict[str, int | str]:
     subscriptions = await feed_service.get_user_subscriptions(current_user.id)
-    for subscription in subscriptions:
+    rss_subscriptions = [
+        sub for sub in subscriptions if sub.feed.source_type != FeedSourceType.VIRTUAL.value
+    ]
+    for subscription in rss_subscriptions:
         await enqueue_feed_refresh(redis, subscription.feed_id)
-    return {"status": "queued", "queued_count": len(subscriptions)}
+    return {"status": "queued", "queued_count": len(rss_subscriptions)}
 
 
 @router.post("/import")
@@ -496,6 +534,7 @@ async def export_opml(
                 "folder_path": folder_paths.get(sub.folder_id, ()) if sub.folder_id else (),
             }
             for sub in subscriptions
+            if sub.feed.source_type != FeedSourceType.VIRTUAL.value
         ],
         folder_paths=list(folder_paths.values()),
     )

@@ -378,7 +378,9 @@ async def test_mcp_readers_share_url_state(db_session, test_user, duplicate_arti
     token = auth_context_var.set(
         AuthenticatedUser(
             AccessToken(
-                token="test-token", client_id="test-client", scopes=[f"user:{test_user.id}"]
+                token="test-token",
+                client_id="test-client",
+                scopes=[f"user:{test_user.id}", "scope:mcp:read"],
             )
         )
     )

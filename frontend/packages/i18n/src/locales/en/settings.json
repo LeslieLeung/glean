@@ -163,12 +163,46 @@
     "title": "API Tokens",
     "desc": "Manage API tokens for RSS clients, MCP integrations, and the browser extension",
     "listTitle": "Active Tokens",
-    "description": "Create long-lived tokens to connect third-party RSS apps (FreshRSS / Fever), MCP AI assistants, and the Glean browser extension.",
+    "description": "Create scoped long-lived tokens for third-party RSS apps (FreshRSS / Fever), MCP AI assistants, browser extension, and virtual feed ingestion.",
     "createToken": "Create Token",
-    "createDescription": "Create a new API token for RSS readers, MCP clients, or the browser extension.",
+    "createDescription": "Create a new API token and choose the exact permissions it should have.",
+    "editToken": "Edit Token Permissions",
+    "editDescription": "Update the token's name, scopes, and allowed virtual feeds.",
+    "editAriaLabel": "Edit token {{name}}",
     "tokenName": "Token Name",
-    "tokenNamePlaceholder": "e.g. Reeder iOS, Claude Desktop, Browser Extension",
+    "tokenNamePlaceholder": "e.g. Reeder iOS, Claude Desktop, Daily Digest Bot",
     "expiresIn": "Expires In",
+    "presetsLabel": "Quick Presets",
+    "presets": {
+      "standard": "Standard (MCP + Reader + Extension)",
+      "ingest": "Bot Ingest Only",
+      "agent": "AI Agent (MCP Read + Ingest)",
+      "reader": "RSS Reader Sync",
+      "extension": "Browser Extension"
+    },
+    "scopesLabel": "Permissions (Scopes)",
+    "scopesHint": "Grant only the capabilities this client or bot needs.",
+    "scopes": {
+      "mcpRead": "MCP Read",
+      "mcpReadDesc": "Search and read subscribed articles via MCP",
+      "readerSync": "Reader Sync",
+      "readerSyncDesc": "Sync subscriptions and reading state via FreshRSS / Fever",
+      "extensionWrite": "Browser Extension",
+      "extensionWriteDesc": "Save bookmarks and subscribe to feeds from the extension",
+      "feedsIngest": "Virtual Feed Ingest",
+      "feedsIngestDesc": "Push and update entries in virtual feeds via API or MCP",
+      "feedsManage": "Manage Virtual Feeds",
+      "feedsManageDesc": "Create, update, and delete virtual feeds programmatically"
+    },
+    "scopedFeedsLabel": "Allowed Virtual Feeds",
+    "scopedFeedsAll": "All of my virtual feeds",
+    "scopedFeedsSelected": "Only selected virtual feeds",
+    "scopedFeedsEmpty": "No virtual feeds created yet. Create a virtual feed in Subscriptions first, or allow all virtual feeds.",
+    "scopedFeedsSummaryAll": "All virtual feeds",
+    "scopedFeedsSummaryNone": "No virtual feeds allowed",
+    "scopedFeedsSummaryCount": "{{count}} virtual feed(s)",
+    "feverUnsupportedNote": "Tokens without the Reader Sync scope cannot authenticate with Fever or Google Reader.",
+    "saveChanges": "Save Changes",
     "expiration": {
       "never": "Never expires",
       "30days": "30 days",
@@ -204,6 +238,7 @@
       "description": "Select a use case below to copy your server endpoint and set up your client with an API token.",
       "tabs": {
         "mcp": "MCP",
+        "ingest": "Ingest API",
         "freshrss": "FreshRSS",
         "fever": "Fever",
         "extension": "Browser Extension"
@@ -226,7 +261,17 @@
         "toolSearch": "Search articles by keyword",
         "toolGet": "Get full article details",
         "toolList": "List articles by date range",
-        "toolSubs": "List your subscriptions"
+        "toolSubs": "List your subscriptions",
+        "toolPush": "Push an entry into a virtual feed (feeds:ingest)",
+        "toolCreateVirtual": "Create a new private virtual feed (feeds:manage)"
+      },
+      "ingest": {
+        "title": "Virtual Feed Ingest API",
+        "description": "Push HTML, Markdown, or plain text entries from external bots, scripts, or AI agents into your private virtual feeds.",
+        "endpointSingle": "Single Feed Endpoint (feed-scoped token)",
+        "endpointById": "Explicit Feed Endpoint",
+        "curlTitle": "Example Request (cURL)",
+        "note": "Requires an API token with the Virtual Feed Ingest (feeds:ingest) scope. Content defaults to HTML and is sanitized automatically; set content_format to \"markdown\" or \"text\" as needed."
       },
       "freshrss": {
         "title": "FreshRSS / Google Reader API",

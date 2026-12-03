@@ -1,7 +1,12 @@
 import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiTokenService } from '@glean/api-client'
-import type { APIToken } from '@glean/types'
+import type {
+  APIToken,
+  APITokenScope,
+  CreateAPITokenRequest,
+  UpdateAPITokenRequest,
+} from '@glean/types'
 import {
   Alert,
   AlertDescription,
@@ -39,17 +44,46 @@ import {
   Info,
   Key,
   Loader2,
+  Pencil,
   Plus,
   Puzzle,
   Rss,
   Trash2,
+  Webhook,
 } from 'lucide-react'
 import { format, formatDistanceToNow, isPast } from 'date-fns'
 import { enUS, zhCN } from 'date-fns/locale'
 import { useTranslation } from '@glean/i18n'
+import { useAllSubscriptions } from '../../hooks/useSubscriptions'
 import { useAuthStore } from '../../stores/authStore'
 import { useServerConfigStore } from '../../stores/serverConfigStore'
 import { apiErrorMessage } from '../../utils/apiError'
+
+const ALL_SCOPES: APITokenScope[] = [
+  'mcp:read',
+  'reader:sync',
+  'extension:write',
+  'feeds:ingest',
+  'feeds:manage',
+]
+
+const SCOPE_I18N_KEY: Record<APITokenScope, string> = {
+  'mcp:read': 'mcpRead',
+  'reader:sync': 'readerSync',
+  'extension:write': 'extensionWrite',
+  'feeds:ingest': 'feedsIngest',
+  'feeds:manage': 'feedsManage',
+}
+
+const DEFAULT_SCOPES: APITokenScope[] = ['mcp:read', 'reader:sync', 'extension:write']
+
+const SCOPE_PRESETS: Array<{ id: string; scopes: APITokenScope[]; restrictFeeds?: boolean }> = [
+  { id: 'standard', scopes: DEFAULT_SCOPES },
+  { id: 'ingest', scopes: ['feeds:ingest'], restrictFeeds: true },
+  { id: 'agent', scopes: ['mcp:read', 'feeds:ingest'] },
+  { id: 'reader', scopes: ['reader:sync'] },
+  { id: 'extension', scopes: ['extension:write'] },
+]
 
 function useCopyFeedback() {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
@@ -173,11 +207,140 @@ function SetupStepsList({ title, steps }: SetupStepsListProps) {
   )
 }
 
+interface ScopeSelectorProps {
+  selectedScopes: APITokenScope[]
+  onToggleScope: (scope: APITokenScope) => void
+  onApplyPreset: (scopes: APITokenScope[], restrictFeeds?: boolean) => void
+  restrictFeeds: boolean
+  onRestrictFeedsChange: (restricted: boolean) => void
+  selectedFeedIds: string[]
+  onToggleFeedId: (feedId: string) => void
+  virtualFeeds: Array<{ id: string; title: string }>
+  disabled?: boolean
+}
+
+function ScopeSelector({
+  selectedScopes,
+  onToggleScope,
+  onApplyPreset,
+  restrictFeeds,
+  onRestrictFeedsChange,
+  selectedFeedIds,
+  onToggleFeedId,
+  virtualFeeds,
+  disabled,
+}: ScopeSelectorProps) {
+  const { t } = useTranslation('settings')
+  const hasIngest = selectedScopes.includes('feeds:ingest')
+
+  return (
+    <div className="space-y-3">
+      <div className="space-y-1.5">
+        <Label className="text-xs">{t('apiTokens.presetsLabel')}</Label>
+        <div className="flex flex-wrap gap-1.5">
+          {SCOPE_PRESETS.map((preset) => (
+            <Button
+              key={preset.id}
+              type="button"
+              variant="outline"
+              size="xs"
+              disabled={disabled}
+              onClick={() => onApplyPreset(preset.scopes, preset.restrictFeeds)}
+            >
+              {t(`apiTokens.presets.${preset.id}`)}
+            </Button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <Label>{t('apiTokens.scopesLabel')}</Label>
+        <p className="text-muted-foreground text-xs">{t('apiTokens.scopesHint')}</p>
+        <div className="border-border/60 divide-border/60 divide-y rounded-lg border">
+          {ALL_SCOPES.map((scope) => {
+            const checked = selectedScopes.includes(scope)
+            return (
+              <label
+                key={scope}
+                className="hover:bg-muted/30 flex cursor-pointer items-start gap-2.5 px-3 py-2 text-sm"
+              >
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={checked}
+                  disabled={disabled}
+                  onChange={() => onToggleScope(scope)}
+                />
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-center gap-1.5 font-medium">
+                    <span>{t(`apiTokens.scopes.${SCOPE_I18N_KEY[scope]}`)}</span>
+                    <code className="text-muted-foreground text-[11px] font-normal">{scope}</code>
+                  </span>
+                  <span className="text-muted-foreground block text-xs">
+                    {t(`apiTokens.scopes.${SCOPE_I18N_KEY[scope]}Desc`)}
+                  </span>
+                </span>
+              </label>
+            )
+          })}
+        </div>
+      </div>
+
+      {hasIngest && (
+        <div className="border-border/60 bg-muted/20 space-y-2 rounded-lg border p-3">
+          <Label className="text-xs">{t('apiTokens.scopedFeedsLabel')}</Label>
+          <div className="flex flex-wrap gap-3 text-xs">
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="radio"
+                checked={!restrictFeeds}
+                disabled={disabled}
+                onChange={() => onRestrictFeedsChange(false)}
+              />
+              <span>{t('apiTokens.scopedFeedsAll')}</span>
+            </label>
+            <label className="flex cursor-pointer items-center gap-1.5">
+              <input
+                type="radio"
+                checked={restrictFeeds}
+                disabled={disabled}
+                onChange={() => onRestrictFeedsChange(true)}
+              />
+              <span>{t('apiTokens.scopedFeedsSelected')}</span>
+            </label>
+          </div>
+          {restrictFeeds && (
+            <div className="space-y-1.5 pt-1">
+              {virtualFeeds.length === 0 ? (
+                <p className="text-muted-foreground text-xs">{t('apiTokens.scopedFeedsEmpty')}</p>
+              ) : (
+                <div className="max-h-32 space-y-1 overflow-y-auto pr-1">
+                  {virtualFeeds.map((feed) => (
+                    <label key={feed.id} className="flex cursor-pointer items-center gap-2 text-xs">
+                      <input
+                        type="checkbox"
+                        checked={selectedFeedIds.includes(feed.id)}
+                        disabled={disabled}
+                        onChange={() => onToggleFeedId(feed.id)}
+                      />
+                      <span className="truncate">{feed.title}</span>
+                    </label>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /**
  * API Tokens tab component for Settings.
  *
- * Manages API tokens and provides connection guides for MCP, FreshRSS, Fever,
- * and the Glean browser extension.
+ * Manages scoped API tokens and provides connection guides for MCP, Ingest API,
+ * FreshRSS, Fever, and the Glean browser extension.
  */
 export function APITokensTab() {
   const { t, i18n } = useTranslation('settings')
@@ -185,15 +348,44 @@ export function APITokensTab() {
   const queryClient = useQueryClient()
   const user = useAuthStore((state) => state.user)
   const { copiedKey, copy, clear: clearCopy } = useCopyFeedback()
+  const { data: allSubscriptions = [] } = useAllSubscriptions()
+
+  const virtualFeeds = useMemo(
+    () =>
+      allSubscriptions
+        .filter((sub) => sub.feed.source_type === 'virtual')
+        .map((sub) => ({
+          id: sub.feed_id,
+          title: sub.custom_title || sub.feed.title || sub.feed_id,
+        })),
+    [allSubscriptions]
+  )
+  const virtualFeedTitleById = useMemo(
+    () => new Map(virtualFeeds.map((item) => [item.id, item.title])),
+    [virtualFeeds]
+  )
 
   const desktopServerUrl = useServerConfigStore((state) => state.apiUrl)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [showRevokeDialog, setShowRevokeDialog] = useState(false)
   const [tokenToRevoke, setTokenToRevoke] = useState<APIToken | null>(null)
+  const [editingToken, setEditingToken] = useState<APIToken | null>(null)
+
+  // Create form state
   const [newTokenName, setNewTokenName] = useState('')
   const [expiresInDays, setExpiresInDays] = useState<string>('never')
+  const [newScopes, setNewScopes] = useState<APITokenScope[]>(DEFAULT_SCOPES)
+  const [newRestrictFeeds, setNewRestrictFeeds] = useState(false)
+  const [newScopedFeedIds, setNewScopedFeedIds] = useState<string[]>([])
   const [createdToken, setCreatedToken] = useState<string | null>(null)
   const [createError, setCreateError] = useState<string | null>(null)
+
+  // Edit form state
+  const [editName, setEditName] = useState('')
+  const [editScopes, setEditScopes] = useState<APITokenScope[]>(DEFAULT_SCOPES)
+  const [editRestrictFeeds, setEditRestrictFeeds] = useState(false)
+  const [editScopedFeedIds, setEditScopedFeedIds] = useState<string[]>([])
+  const [editError, setEditError] = useState<string | null>(null)
   const [revokeError, setRevokeError] = useState<string | null>(null)
 
   const expirationOptions = useMemo(
@@ -209,6 +401,8 @@ export function APITokensTab() {
   const serverBaseUrl = (desktopServerUrl || window.location.origin).replace(/\/+$/, '')
 
   const mcpUrl = `${serverBaseUrl}/mcp/mcp`
+  const ingestSingleUrl = `${serverBaseUrl}/api/ingest/entries`
+  const ingestByIdUrl = `${serverBaseUrl}/api/ingest/feeds/{feed_id}/entries`
   const freshrssUrl = `${serverBaseUrl}/api/greader.php`
   const feverUrl = `${serverBaseUrl}/api/fever/`
   const readerUsername = user?.email || user?.id || ''
@@ -233,17 +427,33 @@ export function APITokensTab() {
     [mcpUrl]
   )
 
+  const ingestCurlExample = useMemo(
+    () =>
+      `curl -X POST "${ingestSingleUrl}" \\\n  -H "Authorization: Bearer YOUR_API_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(
+        {
+          title: 'Daily Research Digest',
+          content: '<p>Summary of today&#39;s findings.</p>',
+          content_format: 'html',
+          external_id: 'digest-2026-12-02',
+        },
+        null,
+        2
+      )}'`,
+    [ingestSingleUrl]
+  )
+
   const mcpTools = useMemo(
     () => [
       { name: 'search_entries', description: t('apiTokens.guides.mcp.toolSearch') },
       { name: 'get_entry', description: t('apiTokens.guides.mcp.toolGet') },
       { name: 'list_entries_by_date', description: t('apiTokens.guides.mcp.toolList') },
       { name: 'list_subscriptions', description: t('apiTokens.guides.mcp.toolSubs') },
+      { name: 'push_to_virtual_feed', description: t('apiTokens.guides.mcp.toolPush') },
+      { name: 'create_virtual_feed', description: t('apiTokens.guides.mcp.toolCreateVirtual') },
     ],
     [t]
   )
 
-  // Fetch tokens
   const {
     data: tokensData,
     isLoading,
@@ -254,10 +464,8 @@ export function APITokensTab() {
     queryFn: () => apiTokenService.getTokens(),
   })
 
-  // Create token mutation
   const createMutation = useMutation({
-    mutationFn: (data: { name: string; expires_in_days?: number | null }) =>
-      apiTokenService.createToken(data),
+    mutationFn: (data: CreateAPITokenRequest) => apiTokenService.createToken(data),
     onSuccess: (response) => {
       setCreateError(null)
       setCreatedToken(response.token)
@@ -268,7 +476,19 @@ export function APITokensTab() {
     },
   })
 
-  // Revoke token mutation
+  const updateMutation = useMutation({
+    mutationFn: ({ tokenId, data }: { tokenId: string; data: UpdateAPITokenRequest }) =>
+      apiTokenService.updateToken(tokenId, data),
+    onSuccess: () => {
+      setEditError(null)
+      setEditingToken(null)
+      void queryClient.invalidateQueries({ queryKey: ['apiTokens'] })
+    },
+    onError: (err) => {
+      setEditError(apiErrorMessage(err))
+    },
+  })
+
   const revokeMutation = useMutation({
     mutationFn: (tokenId: string) => apiTokenService.revokeToken(tokenId),
     onSuccess: () => {
@@ -282,9 +502,15 @@ export function APITokensTab() {
     },
   })
 
+  const toggleInList = <T,>(items: T[], value: T): T[] =>
+    items.includes(value) ? items.filter((item) => item !== value) : [...items, value]
+
   const openCreateDialog = () => {
     setCreateError(null)
     setCreatedToken(null)
+    setNewScopes(DEFAULT_SCOPES)
+    setNewRestrictFeeds(false)
+    setNewScopedFeedIds([])
     setShowCreateDialog(true)
   }
 
@@ -292,21 +518,57 @@ export function APITokensTab() {
     setShowCreateDialog(false)
     setNewTokenName('')
     setExpiresInDays('never')
+    setNewScopes(DEFAULT_SCOPES)
+    setNewRestrictFeeds(false)
+    setNewScopedFeedIds([])
     setCreatedToken(null)
     setCreateError(null)
     clearCopy()
   }
 
+  const openEditDialog = (token: APIToken) => {
+    setEditError(null)
+    setEditingToken(token)
+    setEditName(token.name)
+    setEditScopes(token.scopes?.length ? token.scopes : DEFAULT_SCOPES)
+    setEditRestrictFeeds(token.scoped_feed_ids !== null)
+    setEditScopedFeedIds(token.scoped_feed_ids ?? [])
+  }
+
   const handleCreate = async (event?: FormEvent) => {
     event?.preventDefault()
-    if (!newTokenName.trim() || createMutation.isPending) return
+    if (!newTokenName.trim() || newScopes.length === 0 || createMutation.isPending) return
 
     setCreateError(null)
     const expiresValue = expiresInDays === 'never' ? null : parseInt(expiresInDays, 10)
+    const hasIngest = newScopes.includes('feeds:ingest')
     try {
       await createMutation.mutateAsync({
         name: newTokenName.trim(),
         expires_in_days: expiresValue,
+        scopes: newScopes,
+        scoped_feed_ids: hasIngest && newRestrictFeeds ? newScopedFeedIds : null,
+      })
+    } catch {
+      // Handled via mutation onError
+    }
+  }
+
+  const handleSaveEdit = async (event?: FormEvent) => {
+    event?.preventDefault()
+    if (!editingToken || !editName.trim() || editScopes.length === 0 || updateMutation.isPending) {
+      return
+    }
+    setEditError(null)
+    const hasIngest = editScopes.includes('feeds:ingest')
+    try {
+      await updateMutation.mutateAsync({
+        tokenId: editingToken.id,
+        data: {
+          name: editName.trim(),
+          scopes: editScopes,
+          scoped_feed_ids: hasIngest && editRestrictFeeds ? editScopedFeedIds : null,
+        },
       })
     } catch {
       // Handled via mutation onError
@@ -331,6 +593,19 @@ export function APITokensTab() {
   const tokens = tokensData?.tokens ?? []
   const copyLabel = t('apiTokens.copy')
   const copiedLabel = t('apiTokens.copied')
+
+  const formatFeedScopeBadge = (token: APIToken): string | null => {
+    if (!token.scopes?.includes('feeds:ingest')) return null
+    if (token.scoped_feed_ids === null) return t('apiTokens.scopedFeedsSummaryAll')
+    if (token.scoped_feed_ids.length === 0) return t('apiTokens.scopedFeedsSummaryNone')
+    if (token.scoped_feed_ids.length === 1) {
+      return (
+        virtualFeedTitleById.get(token.scoped_feed_ids[0]) ??
+        t('apiTokens.scopedFeedsSummaryCount', { count: 1 })
+      )
+    }
+    return t('apiTokens.scopedFeedsSummaryCount', { count: token.scoped_feed_ids.length })
+  }
 
   return (
     <div className="space-y-6 pb-4">
@@ -408,12 +683,12 @@ export function APITokensTab() {
               <>
                 <div
                   aria-hidden="true"
-                  className="border-border/60 bg-muted/30 text-muted-foreground hidden border-b px-4 py-2 text-xs font-medium md:grid md:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center md:gap-4"
+                  className="border-border/60 bg-muted/30 text-muted-foreground hidden border-b px-4 py-2 text-xs font-medium md:grid md:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center md:gap-4"
                 >
                   <span>{t('apiTokens.columns.token')}</span>
                   <span>{t('apiTokens.columns.lastUsed')}</span>
                   <span>{t('apiTokens.columns.expiration')}</span>
-                  <span className="w-7 text-right">
+                  <span className="w-16 text-right">
                     <span className="sr-only">{t('apiTokens.columns.actions')}</span>
                   </span>
                 </div>
@@ -433,18 +708,19 @@ export function APITokensTab() {
                     const expiresDateText = expiresDate
                       ? format(expiresDate, 'PPP', { locale: dateLocale })
                       : null
+                    const feedScopeLabel = formatFeedScopeBadge(token)
 
                     return (
                       <li
                         key={token.id}
-                        className="hover:bg-muted/30 flex flex-col gap-2 px-4 py-3 transition-colors md:grid md:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center md:gap-4"
+                        className="hover:bg-muted/30 flex flex-col gap-2 px-4 py-3 transition-colors md:grid md:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)_minmax(0,1fr)_auto] md:items-center md:gap-4"
                       >
-                        <div className="flex min-w-0 items-center justify-between gap-3">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <div className="bg-primary/10 text-primary flex size-8 shrink-0 items-center justify-center rounded-lg">
+                        <div className="flex min-w-0 items-start justify-between gap-3">
+                          <div className="flex min-w-0 items-start gap-3">
+                            <div className="bg-primary/10 text-primary mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg">
                               <Key className="size-4" />
                             </div>
-                            <div className="min-w-0">
+                            <div className="min-w-0 space-y-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span
                                   className="text-foreground truncate text-sm font-medium"
@@ -461,17 +737,39 @@ export function APITokensTab() {
                               <span className="text-muted-foreground block font-mono text-xs">
                                 {token.token_prefix}...
                               </span>
+                              <div className="flex flex-wrap gap-1 pt-0.5">
+                                {(token.scopes ?? []).map((scope) => (
+                                  <Badge key={scope} variant="secondary" size="sm">
+                                    {t(`apiTokens.scopes.${SCOPE_I18N_KEY[scope] ?? scope}`)}
+                                  </Badge>
+                                ))}
+                                {feedScopeLabel && (
+                                  <Badge variant="outline" size="sm">
+                                    {feedScopeLabel}
+                                  </Badge>
+                                )}
+                              </div>
                             </div>
                           </div>
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            onClick={() => handleRevoke(token)}
-                            aria-label={t('apiTokens.revokeAriaLabel', { name: token.name })}
-                            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0 md:hidden"
-                          >
-                            <Trash2 />
-                          </Button>
+                          <div className="flex shrink-0 items-center gap-1 md:hidden">
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={() => openEditDialog(token)}
+                              aria-label={t('apiTokens.editAriaLabel', { name: token.name })}
+                            >
+                              <Pencil />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon-sm"
+                              onClick={() => handleRevoke(token)}
+                              aria-label={t('apiTokens.revokeAriaLabel', { name: token.name })}
+                              className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                            >
+                              <Trash2 />
+                            </Button>
+                          </div>
                         </div>
 
                         <div className="text-muted-foreground hidden items-center gap-1.5 text-xs md:flex">
@@ -516,15 +814,25 @@ export function APITokensTab() {
                           </span>
                         </div>
 
-                        <Button
-                          variant="ghost"
-                          size="icon-sm"
-                          onClick={() => handleRevoke(token)}
-                          aria-label={t('apiTokens.revokeAriaLabel', { name: token.name })}
-                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive hidden shrink-0 md:inline-flex"
-                        >
-                          <Trash2 />
-                        </Button>
+                        <div className="hidden shrink-0 items-center justify-end gap-1 md:flex">
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => openEditDialog(token)}
+                            aria-label={t('apiTokens.editAriaLabel', { name: token.name })}
+                          >
+                            <Pencil />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            onClick={() => handleRevoke(token)}
+                            aria-label={t('apiTokens.revokeAriaLabel', { name: token.name })}
+                            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                          >
+                            <Trash2 />
+                          </Button>
+                        </div>
                       </li>
                     )
                   })}
@@ -552,6 +860,10 @@ export function APITokensTab() {
             <TabsTab value="mcp">
               <Bot />
               {t('apiTokens.guides.tabs.mcp')}
+            </TabsTab>
+            <TabsTab value="ingest">
+              <Webhook />
+              {t('apiTokens.guides.tabs.ingest')}
             </TabsTab>
             <TabsTab value="freshrss">
               <Rss />
@@ -640,6 +952,75 @@ export function APITokensTab() {
               <Info />
               <AlertDescription className="text-xs">
                 {t('apiTokens.guides.mcp.urlNote')}
+              </AlertDescription>
+            </Alert>
+          </TabsPanel>
+
+          {/* Virtual Feed Ingest API Guide */}
+          <TabsPanel value="ingest" className="space-y-4">
+            <div className="space-y-1">
+              <h4 className="text-foreground text-sm font-semibold">
+                {t('apiTokens.guides.ingest.title')}
+              </h4>
+              <p className="text-muted-foreground text-sm">
+                {t('apiTokens.guides.ingest.description')}
+              </p>
+            </div>
+
+            <div className="border-border/60 bg-background/60 divide-border/60 divide-y overflow-hidden rounded-lg border">
+              <ConfigFieldRow
+                label={t('apiTokens.guides.ingest.endpointSingle')}
+                value={ingestSingleUrl}
+                copyKey="ingest-single-url"
+                copiedKey={copiedKey}
+                onCopy={copy}
+                copyLabel={copyLabel}
+                copiedLabel={copiedLabel}
+              />
+              <ConfigFieldRow
+                label={t('apiTokens.guides.ingest.endpointById')}
+                value={ingestByIdUrl}
+                copyKey="ingest-by-id-url"
+                copiedKey={copiedKey}
+                onCopy={copy}
+                copyLabel={copyLabel}
+                copiedLabel={copiedLabel}
+              />
+            </div>
+
+            <div className="border-border/60 bg-muted/40 overflow-hidden rounded-lg border">
+              <div className="border-border/60 flex items-center justify-between gap-2 border-b px-3.5 py-2">
+                <span className="text-foreground text-xs font-medium">
+                  {t('apiTokens.guides.ingest.curlTitle')}
+                </span>
+                <Button
+                  variant="outline"
+                  size="xs"
+                  onClick={() => void copy('ingest-curl', ingestCurlExample)}
+                  aria-label={`${copyLabel} ${t('apiTokens.guides.ingest.curlTitle')}`}
+                >
+                  {copiedKey === 'ingest-curl' ? (
+                    <>
+                      <Check className="text-green-600 dark:text-green-500" />
+                      <span>{copiedLabel}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy />
+                      <span>{copyLabel}</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+              <pre className="text-muted-foreground overflow-x-auto p-3.5 font-mono text-xs leading-relaxed">
+                {ingestCurlExample}
+              </pre>
+            </div>
+
+            <Alert variant="info">
+              <Info />
+              <AlertDescription className="text-xs">
+                {t('apiTokens.guides.ingest.note')}
               </AlertDescription>
             </Alert>
           </TabsPanel>
@@ -840,7 +1221,7 @@ export function APITokensTab() {
           else setShowCreateDialog(true)
         }}
       >
-        <AlertDialogPopup className="sm:max-w-md">
+        <AlertDialogPopup className="sm:max-w-lg">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {createdToken ? t('apiTokens.tokenCreated') : t('apiTokens.createToken')}
@@ -879,7 +1260,7 @@ export function APITokensTab() {
             </div>
           ) : (
             <form id="create-api-token-form" onSubmit={(e) => void handleCreate(e)}>
-              <div className="space-y-4 px-6 py-4">
+              <div className="max-h-[65vh] space-y-4 overflow-y-auto px-6 py-4">
                 {createError && (
                   <Alert variant="error">
                     <AlertCircle />
@@ -915,6 +1296,20 @@ export function APITokensTab() {
                     </SelectContent>
                   </Select>
                 </div>
+                <ScopeSelector
+                  selectedScopes={newScopes}
+                  onToggleScope={(scope) => setNewScopes((prev) => toggleInList(prev, scope))}
+                  onApplyPreset={(scopes, restrict) => {
+                    setNewScopes(scopes)
+                    setNewRestrictFeeds(Boolean(restrict))
+                  }}
+                  restrictFeeds={newRestrictFeeds}
+                  onRestrictFeedsChange={setNewRestrictFeeds}
+                  selectedFeedIds={newScopedFeedIds}
+                  onToggleFeedId={(fid) => setNewScopedFeedIds((prev) => toggleInList(prev, fid))}
+                  virtualFeeds={virtualFeeds}
+                  disabled={createMutation.isPending}
+                />
               </div>
             </form>
           )}
@@ -935,13 +1330,81 @@ export function APITokensTab() {
                 <Button
                   type="submit"
                   form="create-api-token-form"
-                  disabled={!newTokenName.trim() || createMutation.isPending}
+                  disabled={
+                    !newTokenName.trim() || newScopes.length === 0 || createMutation.isPending
+                  }
                 >
                   {createMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                   {t('apiTokens.create')}
                 </Button>
               </>
             )}
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+
+      {/* Edit Token Permissions Dialog */}
+      <AlertDialog
+        open={Boolean(editingToken)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setEditingToken(null)
+            setEditError(null)
+          }
+        }}
+      >
+        <AlertDialogPopup className="sm:max-w-lg">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('apiTokens.editToken')}</AlertDialogTitle>
+            <AlertDialogDescription>{t('apiTokens.editDescription')}</AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <form id="edit-api-token-form" onSubmit={(e) => void handleSaveEdit(e)}>
+            <div className="max-h-[65vh] space-y-4 overflow-y-auto px-6 py-4">
+              {editError && (
+                <Alert variant="error">
+                  <AlertCircle />
+                  <AlertDescription>{editError}</AlertDescription>
+                </Alert>
+              )}
+              <div className="space-y-2">
+                <Label htmlFor="edit-token-name">{t('apiTokens.tokenName')}</Label>
+                <Input
+                  id="edit-token-name"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
+                  disabled={updateMutation.isPending}
+                />
+              </div>
+              <ScopeSelector
+                selectedScopes={editScopes}
+                onToggleScope={(scope) => setEditScopes((prev) => toggleInList(prev, scope))}
+                onApplyPreset={(scopes, restrict) => {
+                  setEditScopes(scopes)
+                  setEditRestrictFeeds(Boolean(restrict))
+                }}
+                restrictFeeds={editRestrictFeeds}
+                onRestrictFeedsChange={setEditRestrictFeeds}
+                selectedFeedIds={editScopedFeedIds}
+                onToggleFeedId={(fid) => setEditScopedFeedIds((prev) => toggleInList(prev, fid))}
+                virtualFeeds={virtualFeeds}
+                disabled={updateMutation.isPending}
+              />
+            </div>
+          </form>
+
+          <AlertDialogFooter>
+            <AlertDialogClose className={buttonVariants({ variant: 'ghost' })}>
+              {t('common:actions.cancel')}
+            </AlertDialogClose>
+            <Button
+              type="submit"
+              form="edit-api-token-form"
+              disabled={!editName.trim() || editScopes.length === 0 || updateMutation.isPending}
+            >
+              {updateMutation.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              {t('apiTokens.saveChanges')}
+            </Button>
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>

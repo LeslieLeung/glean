@@ -46,10 +46,25 @@ export enum FeedStatus {
   DISABLED = 'disabled',
 }
 
-/** RSS feed */
+/** Feed source type */
+export type FeedSourceType = 'rss' | 'virtual'
+
+/** Per-feed configuration for virtual (push-ingested) feeds */
+export interface VirtualFeedIngestConfig {
+  default_author?: string | null
+  enable_embedding?: boolean
+  skip_classification?: boolean
+  auto_fetch_fulltext?: boolean
+  retention_max_entries?: number | null
+}
+
+/** RSS or virtual feed */
 export interface Feed {
   id: string
   url: string
+  source_type?: FeedSourceType
+  owner_user_id?: string | null
+  ingest_config?: VirtualFeedIngestConfig | null
   title: string | null
   site_url: string | null
   description: string | null
@@ -279,11 +294,17 @@ export interface PreferenceStats {
   total_bookmarks: number
 }
 
-// MCP: API Token types
+// API Token types
+export type APITokenScope =
+  'mcp:read' | 'reader:sync' | 'extension:write' | 'feeds:ingest' | 'feeds:manage'
+
 export interface APIToken {
   id: string
   name: string
   token_prefix: string
+  scopes: APITokenScope[]
+  scoped_feed_ids: string[] | null
+  supports_fever?: boolean
   last_used_at: string | null
   expires_at: string | null
   created_at: string
@@ -300,6 +321,14 @@ export interface APITokenListResponse {
 export interface CreateAPITokenRequest {
   name: string
   expires_in_days?: number | null
+  scopes?: APITokenScope[]
+  scoped_feed_ids?: string[] | null
+}
+
+export interface UpdateAPITokenRequest {
+  name?: string
+  scopes?: APITokenScope[]
+  scoped_feed_ids?: string[] | null
 }
 
 export interface BookmarkNote {

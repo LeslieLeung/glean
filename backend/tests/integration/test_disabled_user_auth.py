@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from glean_api.mcp.auth import APITokenVerifier
 from glean_core.services import APITokenService
-from glean_database.models import APIToken, User
+from glean_database.models import DEFAULT_API_TOKEN_SCOPES, APIToken, User
 
 
 @pytest.mark.asyncio
@@ -126,7 +126,10 @@ async def test_mcp_rejects_unrevoked_token_owned_by_disabled_user(
     verifier = APITokenVerifier()
     verified = await verifier.verify_token(token.token)
     assert verified is not None
-    assert verified.scopes == [f"user:{test_user.id}"]
+    assert verified.scopes == [
+        f"user:{test_user.id}",
+        *(f"scope:{scope}" for scope in DEFAULT_API_TOKEN_SCOPES),
+    ]
     assert verified.expires_at is None
 
     # Simulate an account disabled before this fix, without revoking its tokens.

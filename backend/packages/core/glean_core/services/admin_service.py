@@ -10,6 +10,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 from sqlalchemy import CursorResult, func, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from glean_core import escape_like_pattern
@@ -512,9 +513,12 @@ class AdminService:
         entry_result = await self.session.execute(select(Entry.id).where(Entry.feed_id == feed.id))
         entry_ids = tuple(str(row[0]) for row in entry_result.all())
 
-        self.session.add_all(
-            VectorCleanupPending(entry_id=entry_id, feed_id=feed.id) for entry_id in entry_ids
-        )
+        if entry_ids:
+            await self.session.execute(
+                pg_insert(VectorCleanupPending)
+                .values([{"entry_id": entry_id, "feed_id": feed.id} for entry_id in entry_ids])
+                .on_conflict_do_nothing(index_elements=[VectorCleanupPending.entry_id])
+            )
         await self.session.delete(feed)
         return FeedDeletionEffects(
             feed_id=feed.id,
@@ -748,9 +752,14 @@ class AdminService:
 
     async def requeue_failed_embeddings(self) -> int:
         """Return failed articles to the durable pending queue."""
+        from glean_database.models import embedding_opted_out_feed_ids_stmt
+
         result = await self.session.execute(
             update(Entry)
-            .where(Entry.embedding_status == "failed")
+            .where(
+                Entry.embedding_status == "failed",
+                Entry.feed_id.not_in(embedding_opted_out_feed_ids_stmt()),
+            )
             .values(embedding_status="pending", embedding_error=None)
         )
         await self.session.commit()

@@ -38,6 +38,7 @@ def _embedding_config() -> EmbeddingConfig:
 
 def _cleanup_dependencies() -> tuple[AsyncMock, MagicMock, AsyncMock]:
     session = AsyncMock()
+    session.scalar = AsyncMock(return_value=None)
     context = MagicMock()
     context.__aenter__ = AsyncMock(return_value=session)
     context.__aexit__ = AsyncMock(return_value=None)
@@ -133,3 +134,34 @@ async def test_cleanup_reports_partial_delete_failure() -> None:
         )
 
     assert vector_client.delete_entry_embedding.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_cleanup_preserves_vectors_for_reenabled_active_entries() -> None:
+    """Cleanup must not delete vectors for entries re-enabled before the job runs."""
+    vector_client = AsyncMock()
+    session, context, config_service = _cleanup_dependencies()
+    skipped_entry = MagicMock()
+    skipped_entry.embedding_status = "skipped"
+    reenabled_entry = MagicMock()
+    reenabled_entry.embedding_status = "done"
+    session.scalar = AsyncMock(side_effect=[skipped_entry, reenabled_entry])
+
+    with (
+        patch(
+            "glean_worker.tasks.subscription_cleanup.get_session_context",
+            return_value=context,
+        ),
+        patch(
+            "glean_worker.tasks.subscription_cleanup.TypedConfigService",
+            return_value=config_service,
+        ),
+    ):
+        result = await cleanup_orphan_embeddings(
+            {"vector_client": vector_client},
+            "feed-1",
+            ["entry-skipped", "entry-reenabled"],
+        )
+
+    vector_client.delete_entry_embedding.assert_awaited_once_with("entry-skipped")
+    assert result == {"success": True, "feed_id": "feed-1", "deleted": 1, "failed": 0}

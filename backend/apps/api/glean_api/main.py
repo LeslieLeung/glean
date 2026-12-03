@@ -46,6 +46,7 @@ from .routers import (
     fever,
     folders,
     greader,
+    ingest,
     preference,
     system,
     tags,
@@ -99,6 +100,7 @@ def get_oss_routers() -> list[RouterConfig]:
         (system.router, "/api/system", ["System"]),
         (api_tokens.router, "/api/tokens", ["API Tokens"]),
         (extension.router, "/api/extension", ["Browser Extension"]),
+        (ingest.router, "/api/ingest", ["Virtual Feed Ingest"]),
         (fever.router, "/api", ["Fever"]),
         (greader.router, "/api/greader.php", ["Google Reader"]),
     ]
@@ -127,7 +129,8 @@ def create_app(
     """
     # Intentionally create one MCP server per FastAPI app instance to keep
     # lifecycle/session-manager state isolated between factory-created apps.
-    mcp_server = create_mcp_server()
+    redis_holder: list[ArqRedis | None] = [None]
+    mcp_server = create_mcp_server(redis_getter=lambda: redis_holder[0])
     mcp_http_app = mcp_server.streamable_http_app()
 
     @asynccontextmanager
@@ -148,6 +151,7 @@ def create_app(
             job_serializer=arq_json_serializer,
             job_deserializer=arq_json_deserializer,
         )
+        redis_holder[0] = _app.state.redis_pool
         logger.info("Redis pool initialized")
 
         initialize_vector_client_state(_app)
