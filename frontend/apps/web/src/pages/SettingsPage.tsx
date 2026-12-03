@@ -63,9 +63,9 @@ export default function SettingsPage() {
   const sectionId = searchParams.get('section')
   const detailHeading = useRef<HTMLHeadingElement>(null)
   const isWideLayout = useMediaQuery('(min-width: 64rem)')
-  const systemPrefersDark = useMediaQuery('(prefers-color-scheme: dark)')
   const { user, updateSettings, isLoading } = useAuthStore()
-  const { theme, setTheme } = useThemeStore()
+  const { theme, setTheme, lightPalette, darkPalette, setLightPalette, setDarkPalette } =
+    useThemeStore()
   const { language, setLanguage } = useLanguageStore()
   const { apiUrl: desktopServerUrl } = useServerConfigStore()
   const [isSaving, setIsSaving] = useState(false)
@@ -333,129 +333,121 @@ export default function SettingsPage() {
   )
 
   const renderAppearance = () => {
-    const themeOptions = [
+    const modes = [
+      { value: 'light', icon: Sun, label: t('appearance.light') },
+      { value: 'dark', icon: Moon, label: t('appearance.dark') },
+      { value: 'system', icon: Monitor, label: t('appearance.auto') },
+    ] as const
+
+    const palettes = [
       {
-        value: 'dark' as const,
-        icon: Moon,
-        label: t('appearance.themes.night'),
-        description: t('appearance.themes.nightDesc'),
+        mode: 'light',
+        label: t('appearance.lightPalette'),
+        options: [
+          {
+            label: t('appearance.classic'),
+            selected: lightPalette === 'classic',
+            select: () => setLightPalette('classic'),
+            palette: undefined,
+          },
+          {
+            label: 'Morning Haze',
+            selected: lightPalette === 'morning-haze',
+            select: () => setLightPalette('morning-haze'),
+            palette: 'morning-haze',
+          },
+        ],
       },
       {
-        value: 'light' as const,
-        icon: Sun,
-        label: t('appearance.themes.day'),
-        description: t('appearance.themes.dayDesc'),
-      },
-      {
-        value: 'system' as const,
-        icon: Monitor,
-        label: t('appearance.themes.auto'),
-        description: t('appearance.themes.autoDesc'),
-      },
-      {
-        value: 'morning-haze' as const,
-        icon: Sun,
-        label: 'Morning Haze',
-        description: t('appearance.themes.morningHazeDesc'),
-      },
-      {
-        value: 'midnight' as const,
-        icon: Moon,
-        label: 'Midnight',
-        description: t('appearance.themes.midnightDesc'),
+        mode: 'dark',
+        label: t('appearance.darkPalette'),
+        options: [
+          {
+            label: t('appearance.classic'),
+            selected: darkPalette === 'classic',
+            select: () => setDarkPalette('classic'),
+            palette: undefined,
+          },
+          {
+            label: 'Midnight',
+            selected: darkPalette === 'midnight',
+            select: () => setDarkPalette('midnight'),
+            palette: 'midnight',
+          },
+        ],
       },
     ]
 
     return (
-      <div className="w-full space-y-6">
-        <div className="w-full">
-          <Label className="text-muted-foreground mb-4 block text-sm font-medium">
-            {t('appearance.chooseTheme')}
-          </Label>
-          <div className="stagger-children grid w-full grid-cols-2 gap-2 sm:grid-cols-3 md:gap-6">
-            {themeOptions.map(({ value, icon: Icon, label, description }, index) => (
-              <button
-                key={value}
-                onClick={() => setTheme(value)}
-                aria-pressed={theme === value}
-                className={`group animate-fade-in relative flex flex-col items-center gap-2 rounded-xl border p-2 text-center transition-all duration-200 md:gap-4 md:rounded-2xl md:p-6 ${
-                  theme === value
-                    ? 'border-primary/50 from-primary/10 to-primary/5 ring-primary/30 bg-gradient-to-br shadow-lg ring-2 md:scale-105'
-                    : 'border-border/50 from-muted/30 to-muted/10 hover:border-primary/30 bg-gradient-to-br hover:shadow-lg md:hover:scale-105'
-                }`}
-                style={{ animationDelay: `${index * 50}ms` }}
-              >
-                {/* Selected indicator */}
-                {theme === value && (
-                  <div className="bg-primary ring-background absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full shadow-md ring-2 md:-top-2 md:-right-2 md:h-7 md:w-7">
-                    <CheckCircle className="text-primary-foreground h-3 w-3 md:h-4 md:w-4" />
-                  </div>
-                )}
-
-                {/* Theme preview with color blocks */}
-                <div
-                  aria-hidden="true"
-                  className="ring-border/50 relative h-16 w-full overflow-hidden rounded-lg shadow-sm ring-1 md:h-24 md:rounded-xl"
-                >
-                  <div
-                    className="bg-sky absolute inset-0"
-                    data-theme={
-                      value === 'system'
-                        ? systemPrefersDark
-                          ? 'dark'
-                          : 'light'
-                        : value === 'light' || value === 'morning-haze'
-                          ? 'light'
-                          : 'dark'
-                    }
-                    data-palette={
-                      value === 'morning-haze' || value === 'midnight' ? value : undefined
-                    }
-                  >
-                    {/* Card overlay */}
-                    <div className="absolute inset-x-2 top-2 bottom-2 flex flex-col gap-1 md:inset-x-3 md:top-3 md:bottom-3 md:gap-1.5">
-                      <div className="bg-card h-5 rounded-md shadow-sm md:h-8 md:rounded-lg" />
-                      <div className="flex flex-1 gap-1 md:gap-1.5">
-                        <div className="bg-card flex-1 rounded-sm shadow-sm md:rounded-md" />
-                        <div className="bg-primary w-1/3 rounded-sm shadow-sm md:rounded-md" />
-                      </div>
-                    </div>
-
-                    {/* Text indicator dots */}
-                    <div className="absolute top-3 left-3 hidden gap-1 md:flex">
-                      <div className="bg-foreground/40 h-1.5 w-8 rounded-full" />
-                      <div className="bg-foreground/30 h-1.5 w-4 rounded-full" />
-                    </div>
-                  </div>
-                </div>
-
-                {/* Icon */}
-                <div
-                  className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-all md:h-10 md:w-10 md:rounded-lg ${
-                    theme === value
-                      ? 'bg-primary/20 text-primary md:scale-110'
-                      : 'bg-muted/50 text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary md:group-hover:scale-110'
-                  }`}
-                >
-                  <Icon className="h-4 w-4 md:h-5 md:w-5" />
-                </div>
-
-                {/* Label and description */}
-                <div className="space-y-0.5 md:space-y-1">
-                  <div
-                    className={`text-xs font-semibold transition-colors md:text-base ${
-                      theme === value ? 'text-primary' : 'text-foreground group-hover:text-primary'
-                    }`}
-                  >
-                    {label}
-                  </div>
-                  <div className="text-muted-foreground hidden text-xs leading-snug md:block">
-                    {description}
-                  </div>
-                </div>
-              </button>
+      <div className="w-full max-w-2xl space-y-6">
+        <fieldset>
+          <legend className="text-foreground mb-3 text-sm font-semibold">
+            {t('appearance.mode')}
+          </legend>
+          <div className="bg-muted grid grid-cols-3 gap-1 rounded-xl p-1">
+            {modes.map(({ value, icon: Icon, label }) => (
+              <label key={value} className="cursor-pointer">
+                <input
+                  type="radio"
+                  name="appearance-mode"
+                  className="peer sr-only"
+                  checked={theme === value}
+                  onChange={() => setTheme(value)}
+                />
+                <span className="text-muted-foreground peer-checked:bg-card peer-checked:text-foreground peer-focus-visible:ring-ring flex min-h-10 items-center justify-center gap-2 rounded-lg px-2 text-sm font-medium peer-checked:shadow-sm peer-focus-visible:ring-2">
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  {label}
+                </span>
+              </label>
             ))}
           </div>
+          {theme === 'system' && (
+            <p className="text-muted-foreground mt-2 text-sm">{t('appearance.autoHelp')}</p>
+          )}
+        </fieldset>
+
+        <div className="grid gap-5 sm:grid-cols-2">
+          {palettes.map(({ mode, label, options }) => (
+            <fieldset key={mode} className="min-w-0">
+              <legend className="text-foreground mb-3 text-sm font-semibold">{label}</legend>
+              <div className="grid grid-cols-2 gap-2">
+                {options.map(({ label, selected, select, palette }) => (
+                  <label key={label} className="cursor-pointer">
+                    <input
+                      type="radio"
+                      name={`appearance-${mode}-palette`}
+                      className="peer sr-only"
+                      checked={selected}
+                      onChange={select}
+                    />
+                    <span className="border-border bg-card/50 peer-checked:border-primary peer-checked:bg-primary/5 peer-focus-visible:ring-ring hover:bg-accent flex h-full min-w-0 flex-col gap-2 rounded-xl border p-2 transition-colors peer-focus-visible:ring-2">
+                      <span
+                        className="bg-sky border-border flex h-14 gap-1.5 rounded-md border p-2"
+                        data-theme={mode}
+                        data-palette={palette}
+                        aria-hidden="true"
+                      >
+                        <span className="bg-sidebar w-1/4 rounded-sm" />
+                        <span className="bg-card flex flex-1 flex-col justify-center gap-1 rounded-sm p-1.5">
+                          <span className="bg-foreground/30 h-1 w-2/3 rounded-full" />
+                          <span className="bg-primary h-1.5 w-1/3 rounded-full" />
+                        </span>
+                      </span>
+                      <span className="text-foreground flex min-h-5 items-center justify-between gap-1 text-xs font-medium">
+                        {label}
+                        {selected && (
+                          <CheckCircle
+                            className="text-primary size-3.5 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ))}
         </div>
       </div>
     )

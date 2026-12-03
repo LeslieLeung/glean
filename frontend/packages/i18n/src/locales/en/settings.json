@@ -58,19 +58,15 @@
   },
   "appearance": {
     "title": "Appearance",
-    "desc": "Choose a light, dark, or system theme",
-    "theme": "Theme",
-    "chooseTheme": "Choose your theme",
-    "themes": {
-      "night": "Night",
-      "morningHazeDesc": "Sky blue fades into a warm white",
-      "midnightDesc": "Ink blue fades into a deep navy",
-      "nightDesc": "Dark theme for comfortable reading",
-      "day": "Day",
-      "dayDesc": "Light theme for daytime use",
-      "auto": "Auto",
-      "autoDesc": "Follow your system preference"
-    }
+    "desc": "Choose a display mode and a palette for light and dark",
+    "mode": "Display mode",
+    "light": "Light",
+    "dark": "Dark",
+    "auto": "Auto",
+    "autoHelp": "Follows your system and uses the palette selected below for each mode.",
+    "lightPalette": "Light palette",
+    "darkPalette": "Dark palette",
+    "classic": "Classic"
   },
   "reading": {
     "desc": "Customize article dates, keyboard navigation, and classification labels",
