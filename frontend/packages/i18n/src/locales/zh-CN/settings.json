@@ -7,7 +7,8 @@
     "reading": "阅读",
     "readLater": "稍后阅读",
     "manageFeeds": "管理订阅",
-    "apiTokens": "API 令牌"
+    "apiTokens": "API 令牌",
+    "updates": "检查更新"
   },
   "profile": {
     "title": "个人资料",
@@ -304,6 +305,47 @@
         "note": "连接远程实例时建议使用 HTTPS。API Key 仅保存在本地浏览器存储中，可随时在此撤销。"
       }
     }
+  },
+  "updates": {
+    "title": "检查更新",
+    "desc": "检查桌面端版本更新并选择更新通道",
+    "currentVersion": "当前版本",
+    "lastChecked": "上次检查：{{time}}",
+    "neverChecked": "尚未检查更新",
+    "channelTitle": "更新通道",
+    "channelDesc": "选择桌面端检查更新时使用的版本通道，默认使用稳定版。",
+    "channels": {
+      "stable": {
+        "title": "稳定版 (Stable)",
+        "badge": "推荐",
+        "desc": "仅接收经过充分测试的正式稳定版本。"
+      },
+      "prerelease": {
+        "title": "测试版 (Alpha / Beta)",
+        "badge": "预览版",
+        "desc": "抢先体验 Alpha 和 Beta 预览版中的新功能，可能存在不稳定问题。"
+      }
+    },
+    "actions": {
+      "checkForUpdates": "检查更新",
+      "checkAgain": "重新检查",
+      "checking": "正在检查...",
+      "download": "下载更新",
+      "downloadAndInstall": "下载并安装",
+      "downloading": "正在下载...",
+      "viewReleaseNotes": "在 GitHub 上查看此版本"
+    },
+    "status": {
+      "upToDateTitle": "已是最新版本",
+      "upToDateDesc": "当前版本 {{version}} 已是「{{channel}}」通道的最新版本。",
+      "availableTitle": "发现新版本 {{version}}",
+      "availableDesc": "新版本已就绪，可以前往下载。",
+      "availableDescWithDate": "发布于 {{date}}，可以前往下载。",
+      "downloadingTitle": "正在下载 {{version}}...",
+      "errorTitle": "检查更新失败",
+      "errorFallback": "无法检查更新，请稍后重试。"
+    },
+    "viewReleases": "在 GitHub 上查看所有版本"
   },
   "version": "Glean v{{version}}"
 }

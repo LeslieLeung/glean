@@ -1,10 +1,11 @@
 mod commands;
 mod security;
 mod storage;
+mod updater;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::webview::NewWindowResponse;
-use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::security::{is_allowed_in_app_navigation, is_safe_external_url};
@@ -42,12 +43,20 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<Menu<tauri::Wry>> {
 
     #[cfg(target_os = "macos")]
     {
+        let check_updates_item = MenuItem::with_id(
+            handle,
+            "check-for-updates",
+            "Check for Updates...",
+            true,
+            None::<&str>,
+        )?;
         let app_menu = Submenu::with_items(
             handle,
             app.package_info().name.clone(),
             true,
             &[
                 &PredefinedMenuItem::about(handle, None, None)?,
+                &check_updates_item,
                 &PredefinedMenuItem::separator(handle)?,
                 &PredefinedMenuItem::services(handle, None)?,
                 &PredefinedMenuItem::separator(handle)?,
@@ -65,7 +74,15 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<Menu<tauri::Wry>> {
     {
         let quit_item = MenuItem::with_id(handle, "quit", "Quit Glean", true, Some("Ctrl+Q"))?;
         let file_menu = Submenu::with_items(handle, "File", true, &[&quit_item])?;
-        Menu::with_items(handle, &[&file_menu, &edit_menu, &window_menu])
+        let check_updates_item = MenuItem::with_id(
+            handle,
+            "check-for-updates",
+            "Check for Updates...",
+            true,
+            None::<&str>,
+        )?;
+        let help_menu = Submenu::with_items(handle, "Help", true, &[&check_updates_item])?;
+        Menu::with_items(handle, &[&file_menu, &edit_menu, &window_menu, &help_menu])
     }
 }
 
@@ -102,10 +119,19 @@ pub fn run() {
             if let Ok(menu) = build_app_menu(app) {
                 let _ = app.set_menu(menu);
             }
-            app.on_menu_event(|app_handle, event| {
-                if event.id() == "quit" {
+            app.on_menu_event(|app_handle, event| match event.id().as_ref() {
+                "quit" => {
                     app_handle.exit(0);
                 }
+                "check-for-updates" => {
+                    if let Some(window) = app_handle.get_webview_window("main") {
+                        let _ = window.unminimize();
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                    let _ = app_handle.emit_to("main", "open-updates-settings", ());
+                }
+                _ => {}
             });
 
             // Build main window with strict navigation & external-link guards
@@ -160,6 +186,9 @@ pub fn run() {
             commands::set_access_token,
             commands::set_refresh_token,
             commands::clear_tokens,
+            commands::get_update_channel,
+            commands::set_update_channel,
+            commands::check_for_updates,
             commands::open_external_url,
             commands::authenticate_oidc,
             commands::check_server_health,

@@ -21,6 +21,7 @@ import { useAuthStore } from '../stores/authStore'
 import { resetUserData } from '../stores/resetUserData'
 import { useFolderStore } from '../stores/folderStore'
 import { useTagStore } from '../stores/tagStore'
+import { useDesktopUpdateStore } from '../stores/desktopUpdateStore'
 import {
   useAllSubscriptions,
   useRefreshAllFeeds,
@@ -69,6 +70,10 @@ export function Layout() {
 
   // Detect if running on macOS desktop shell (for overlay traffic lights)
   const [isMacDesktop, setIsMacDesktop] = useState(false)
+  const initializeDesktopUpdates = useDesktopUpdateStore((store) => store.initialize)
+  const checkDesktopUpdates = useDesktopUpdateStore((store) => store.checkForUpdates)
+  const desktopUpdateStatus = useDesktopUpdateStore((store) => store.status)
+  const hasDesktopUpdate = Boolean(getDesktopBridge()) && desktopUpdateStatus === 'available'
 
   useEffect(() => {
     const checkPlatform = async () => {
@@ -84,6 +89,23 @@ export function Layout() {
     }
     void checkPlatform()
   }, [])
+
+  useEffect(() => {
+    const bridge = getDesktopBridge()
+    if (!bridge) {
+      return undefined
+    }
+    void initializeDesktopUpdates({ backgroundCheck: true })
+    const unsubscribeMenu =
+      bridge.onOpenUpdatesSettings?.(() => {
+        navigate('/settings?section=updates')
+        void checkDesktopUpdates()
+      }) ?? (() => {})
+
+    return () => {
+      unsubscribeMenu()
+    }
+  }, [initializeDesktopUpdates, checkDesktopUpdates, navigate])
 
   // Sidebar resize state
   const [sidebarWidth, setSidebarWidth] = useState(() => {
@@ -580,6 +602,7 @@ export function Layout() {
           isSidebarOpen={isSidebarOpen}
           isMobileSidebarOpen={isMobileSidebarOpen}
           isSettingsActive={location.pathname === '/settings'}
+          hasUpdateAvailable={hasDesktopUpdate}
           onLogoutClick={() => setShowLogoutConfirm(true)}
         />
       </aside>
