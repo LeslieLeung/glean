@@ -235,7 +235,8 @@ jobs:
             args: --target universal-apple-darwin
           - os: windows-latest
             platform: win
-            args: ''
+            # WiX MSI requires numeric prerelease identifiers. NSIS supports alpha, beta, and rc.
+            args: --bundles nsis
           - os: ubuntu-latest
             platform: linux
             args: ''
@@ -322,7 +323,6 @@ jobs:
           path: |
             frontend/apps/web/src-tauri/target/**/bundle/dmg/*.dmg
             frontend/apps/web/src-tauri/target/**/bundle/nsis/*.exe
-            frontend/apps/web/src-tauri/target/**/bundle/msi/*.msi
             frontend/apps/web/src-tauri/target/**/bundle/appimage/*.AppImage
             frontend/apps/web/src-tauri/target/**/bundle/deb/*.deb
             frontend/apps/web/src-tauri/target/**/bundle/rpm/*.rpm
@@ -371,7 +371,6 @@ jobs:
           files: |
             desktop-release/**/*.dmg
             desktop-release/**/*.exe
-            desktop-release/**/*.msi
             desktop-release/**/*.AppImage
             desktop-release/**/*.deb
             desktop-release/**/*.rpm
