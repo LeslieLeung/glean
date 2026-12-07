@@ -8,16 +8,35 @@
  *
  * Usage:
  *   node scripts/sync-version.js
- *   npm run sync-version
+ *   node scripts/sync-version.js 0.3.1
+ *   npm run sync-version -- 0.3.1
  */
 
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
 
-// Root package.json is the single source of truth
 const rootPackageJsonPath = path.join(__dirname, '..', 'package.json');
+
+// Optional target version: updates root package.json (the source of truth) first.
+const targetVersion = process.argv[2];
+if (targetVersion && !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(targetVersion)) {
+  console.error(`✗  Invalid version: ${targetVersion}`);
+  process.exit(1);
+}
+
 const rootPackageJson = JSON.parse(fs.readFileSync(rootPackageJsonPath, 'utf-8'));
+
+if (targetVersion && rootPackageJson.version !== targetVersion) {
+  console.log(`📦 Updating root package.json: ${rootPackageJson.version} → ${targetVersion}`);
+  rootPackageJson.version = targetVersion;
+  fs.writeFileSync(
+    rootPackageJsonPath,
+    JSON.stringify(rootPackageJson, null, 2) + '\n',
+    'utf-8'
+  );
+}
+
 const version = rootPackageJson.version;
 
 console.log(`📦 Syncing version: ${version}\n`);
@@ -32,11 +51,13 @@ const packageJsonPaths = [
   "frontend/packages/types/package.json",
   "frontend/packages/ui/package.json",
   "frontend/package.json",
+  "frontend/apps/web/src-tauri/tauri.conf.json",
 ];
 
-// Backend pyproject.toml files to sync
-const pyprojectPaths = [
+// TOML files to sync (backend + desktop crate)
+const tomlPaths = [
   'backend/pyproject.toml',
+  'frontend/apps/web/src-tauri/Cargo.toml',
 ];
 
 let hasErrors = false;
@@ -67,8 +88,26 @@ for (const relativePath of packageJsonPaths) {
   }
 }
 
-// Sync pyproject.toml files
-for (const relativePath of pyprojectPaths) {
+// Root npm lockfile mirrors the root package version
+if (!hasErrors) {
+  const npmLockPath = path.join(__dirname, '..', 'package-lock.json');
+  if (fs.existsSync(npmLockPath)) {
+    const lock = JSON.parse(fs.readFileSync(npmLockPath, 'utf-8'));
+    const rootEntry = lock.packages && lock.packages[''];
+    if (lock.version !== version || (rootEntry && rootEntry.version !== version)) {
+      const oldVersion = lock.version;
+      lock.version = version;
+      if (rootEntry) rootEntry.version = version;
+      fs.writeFileSync(npmLockPath, JSON.stringify(lock, null, 2) + '\n', 'utf-8');
+      console.log(`✓  Updated: package-lock.json (${oldVersion} → ${version})`);
+    } else {
+      console.log('✓  Already up to date: package-lock.json');
+    }
+  }
+}
+
+// Sync TOML files (pyproject.toml / Cargo.toml)
+for (const relativePath of tomlPaths) {
   const fullPath = path.join(__dirname, '..', relativePath);
 
   if (!fs.existsSync(fullPath)) {
@@ -79,7 +118,7 @@ for (const relativePath of pyprojectPaths) {
   try {
     let content = fs.readFileSync(fullPath, 'utf-8');
 
-    // Match version line in pyproject.toml (e.g., version = "0.1.0")
+    // Match the first package version line (e.g., version = "0.1.0")
     const versionRegex = /^version\s*=\s*"([^"]+)"/m;
     const match = content.match(versionRegex);
 
@@ -99,6 +138,26 @@ for (const relativePath of pyprojectPaths) {
   } catch (error) {
     console.error(`✗  Error updating ${relativePath}: ${error.message}`);
     hasErrors = true;
+  }
+}
+
+// Update Cargo.lock so the desktop crate's own version matches Cargo.toml
+if (!hasErrors) {
+  const cargoLockPath = path.join(
+    __dirname,
+    '..',
+    'frontend/apps/web/src-tauri/Cargo.lock'
+  );
+  if (fs.existsSync(cargoLockPath)) {
+    const content = fs.readFileSync(cargoLockPath, 'utf-8');
+    const updated = content.replace(
+      /(name = "glean-desktop"\nversion = ")[^"]+(")/,
+      `$1${version}$2`
+    );
+    if (updated !== content) {
+      fs.writeFileSync(cargoLockPath, updated, 'utf-8');
+      console.log('✓  Updated: frontend/apps/web/src-tauri/Cargo.lock');
+    }
   }
 }
 
