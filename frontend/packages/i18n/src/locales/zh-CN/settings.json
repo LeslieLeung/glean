@@ -236,6 +236,7 @@
     "guides": {
       "title": "使用指引",
       "description": "根据使用场景切换标签页，一键复制服务器地址和账号信息，配合上方创建的 API 令牌完成配置。",
+      "apiDocs": "API 文档",
       "tabs": {
         "mcp": "MCP",
         "ingest": "内容写入 API",
@@ -268,6 +269,13 @@
       "ingest": {
         "title": "虚拟订阅内容写入 API",
         "description": "允许外部 Bot、定时脚本或 AI Agent 通过 HTTP 接口向您的私有虚拟订阅推送 HTML、Markdown 或纯文本内容。",
+        "agentTitle": "给 AI Agent 使用",
+        "agentDescription": "一键复制英文接入指令，引导 AI Agent 直接读取 Ingest API 文档并完成推送。",
+        "copyAgentInstruction": "Copy instruction for agents",
+        "previewAgentInstruction": "预览",
+        "agentPreviewTitle": "AI Agent 接入指令预览",
+        "agentPreviewDescription": "将下方英文指令粘贴给 AI Agent（如 Claude Code、Codex、Cursor），它会先读取 Ingest API 文档再向您的虚拟订阅推送内容。",
+        "openLlmsTxt": "打开 llms.txt",
         "endpointSingle": "单源简写地址（适用于绑定了单个虚拟订阅的令牌）",
         "endpointById": "指定虚拟订阅地址",
         "curlTitle": "调用示例（cURL）",
