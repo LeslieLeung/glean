@@ -1,4 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { fetch as tauriFetch } from '@tauri-apps/plugin-http'
 import { relaunch } from '@tauri-apps/plugin-process'
 import { check as checkUpdater } from '@tauri-apps/plugin-updater'
@@ -8,6 +9,7 @@ import {
   registerDesktopBridge,
   type DesktopBridge,
   type DesktopPlatformInfo,
+  type DesktopUpdateChannel,
   type DesktopUpdateInfo,
   type OidcCallbackResult,
   type ServerHealthResult,
@@ -78,25 +80,53 @@ export function createTauriDesktopBridge(): DesktopBridge {
 
     fetch: tauriFetch,
 
-    async checkForUpdates(): Promise<DesktopUpdateInfo> {
-      if (import.meta.env.DEV) {
-        return { available: false, isDev: true }
-      }
+    async getUpdateChannel(): Promise<DesktopUpdateChannel> {
+      return await invoke<DesktopUpdateChannel>('get_update_channel')
+    },
+
+    async setUpdateChannel(channel: DesktopUpdateChannel): Promise<DesktopUpdateChannel> {
+      return await invoke<DesktopUpdateChannel>('set_update_channel', { channel })
+    },
+
+    async checkForUpdates(channel?: DesktopUpdateChannel): Promise<DesktopUpdateInfo> {
       try {
-        const update = await checkUpdater()
-        if (!update) {
-          return { available: false }
-        }
-        return {
-          available: true,
-          version: update.version,
-          date: update.date,
-          body: update.body,
-        }
+        return await invoke<DesktopUpdateInfo>('check_for_updates', {
+          channel: channel ?? null,
+        })
       } catch (error) {
         return {
           available: false,
+          channel,
           error: error instanceof Error ? error.message : String(error),
+        }
+      }
+    },
+
+    onOpenUpdatesSettings(callback: () => void): () => void {
+      let disposed = false
+      let unlistenFn: (() => void) | null = null
+
+      void listen('open-updates-settings', () => {
+        if (!disposed) {
+          callback()
+        }
+      })
+        .then((unlisten) => {
+          if (disposed) {
+            unlisten()
+          } else {
+            unlistenFn = unlisten
+          }
+        })
+        .catch(() => {
+          // Ignore listener registration errors in non-Tauri environments
+        })
+
+      return () => {
+        disposed = true
+        if (unlistenFn) {
+          unlistenFn()
+          unlistenFn = null
         }
       }
     },

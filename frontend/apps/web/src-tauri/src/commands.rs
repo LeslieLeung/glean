@@ -9,7 +9,8 @@ use crate::security::{
     extract_oidc_callback, is_allowed_api_url, is_safe_external_url, normalize_api_url,
     parse_oidc_auth_request, OidcCallbackResult,
 };
-use crate::storage::DesktopStorage;
+use crate::storage::{DesktopStorage, UpdateChannel};
+use crate::updater::{check_github_updates, UpdateCheckResult};
 
 #[derive(Debug, Serialize)]
 pub struct PlatformInfo {
@@ -98,6 +99,39 @@ pub fn set_refresh_token(
 pub fn clear_tokens(storage: State<'_, DesktopStorage>) -> Result<bool, String> {
     storage.clear_tokens()?;
     Ok(true)
+}
+
+#[tauri::command]
+pub fn get_update_channel(storage: State<'_, DesktopStorage>) -> UpdateChannel {
+    storage.get_update_channel()
+}
+
+#[tauri::command]
+pub fn set_update_channel(
+    storage: State<'_, DesktopStorage>,
+    channel: UpdateChannel,
+) -> Result<UpdateChannel, String> {
+    storage.set_update_channel(channel)?;
+    Ok(channel)
+}
+
+#[tauri::command]
+pub async fn check_for_updates(
+    app: AppHandle,
+    storage: State<'_, DesktopStorage>,
+    channel: Option<UpdateChannel>,
+) -> Result<UpdateCheckResult, String> {
+    let active_channel = channel.unwrap_or_else(|| storage.get_update_channel());
+    let current_version = app.package_info().version.to_string();
+    let can_auto_install = app.config().plugins.0.contains_key("updater");
+    Ok(check_github_updates(
+        &current_version,
+        active_channel,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        can_auto_install,
+    )
+    .await)
 }
 
 #[tauri::command]

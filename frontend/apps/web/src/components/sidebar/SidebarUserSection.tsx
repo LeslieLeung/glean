@@ -9,6 +9,7 @@ interface SidebarUserSectionProps {
   isSidebarOpen: boolean
   isMobileSidebarOpen: boolean
   isSettingsActive: boolean
+  hasUpdateAvailable?: boolean
   onLogoutClick: () => void
 }
 
@@ -17,6 +18,7 @@ export function SidebarUserSection({
   isSidebarOpen,
   isMobileSidebarOpen,
   isSettingsActive,
+  hasUpdateAvailable = false,
   onLogoutClick,
 }: SidebarUserSectionProps) {
   const { t } = useTranslation('feeds')
@@ -36,6 +38,7 @@ export function SidebarUserSection({
           label={t('sidebar.settings')}
           isOpen={isSidebarOpen || isMobileSidebarOpen}
           isActive={isSettingsActive}
+          hasBadge={hasUpdateAvailable}
         />
       </div>
 
@@ -90,9 +93,10 @@ interface NavLinkProps {
   label: string
   isOpen: boolean
   isActive: boolean
+  hasBadge?: boolean
 }
 
-function NavLink({ to, icon, label, isOpen, isActive }: NavLinkProps) {
+function NavLink({ to, icon, label, isOpen, isActive, hasBadge = false }: NavLinkProps) {
   return (
     <Link
       to={to}
@@ -104,12 +108,20 @@ function NavLink({ to, icon, label, isOpen, isActive }: NavLinkProps) {
       title={!isOpen ? label : undefined}
     >
       <span
-        className={`shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`}
+        className={`relative shrink-0 ${isActive ? 'text-primary' : 'text-muted-foreground group-hover:text-foreground'}`}
       >
         {icon}
+        {hasBadge && !isOpen && (
+          <span
+            aria-hidden="true"
+            className="bg-primary ring-card absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2"
+          />
+        )}
       </span>
       {isOpen && <span>{label}</span>}
-      {isActive && isOpen && <span className="bg-primary ml-auto h-1.5 w-1.5 rounded-full" />}
+      {isOpen && (isActive || hasBadge) && (
+        <span className="bg-primary ml-auto h-1.5 w-1.5 rounded-full" />
+      )}
     </Link>
   )
 }

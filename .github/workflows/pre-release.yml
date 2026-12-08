@@ -423,7 +423,7 @@ jobs:
 
             Download the desktop application for your platform from the assets below.
 
-            **Note**: Desktop apps for pre-release versions will NOT auto-update.
+            **Note**: To check for alpha/beta updates in the desktop app, switch the update channel to **Alpha / Beta** in Settings → Updates.
 
             ## Feedback
 

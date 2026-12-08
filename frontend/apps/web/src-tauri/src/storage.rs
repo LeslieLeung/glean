@@ -9,9 +9,19 @@ const KEYRING_SERVICE: &str = "com.glean.desktop";
 const ACCESS_TOKEN_ACCOUNT: &str = "access_token";
 const REFRESH_TOKEN_ACCOUNT: &str = "refresh_token";
 
+#[derive(Debug, Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    #[default]
+    Stable,
+    Prerelease,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize, Clone)]
 struct AppConfig {
     api_url: Option<String>,
+    #[serde(default)]
+    update_channel: UpdateChannel,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize, Clone)]
@@ -146,6 +156,23 @@ impl DesktopStorage {
         self.write_config_unlocked(&config)
     }
 
+    pub fn get_update_channel(&self) -> UpdateChannel {
+        let Ok(_guard) = self.lock.lock() else {
+            return UpdateChannel::Stable;
+        };
+        self.read_config_unlocked().update_channel
+    }
+
+    pub fn set_update_channel(&self, channel: UpdateChannel) -> Result<(), String> {
+        let _guard = self
+            .lock
+            .lock()
+            .map_err(|_| "Storage lock poisoned".to_string())?;
+        let mut config = self.read_config_unlocked();
+        config.update_channel = channel;
+        self.write_config_unlocked(&config)
+    }
+
     fn keyring_get(&self, account: &str) -> Result<Option<String>, String> {
         if !self.use_keyring {
             return Err("Keyring disabled".to_string());
@@ -273,6 +300,31 @@ mod tests {
 
         storage.set_api_url(None).unwrap();
         assert_eq!(storage.get_api_url(), None);
+    }
+
+    #[test]
+    fn defaults_to_stable_update_channel_and_persists_changes() {
+        let dir = TempDir::new().unwrap();
+        let storage = DesktopStorage::new_without_keyring(dir.path().to_path_buf());
+
+        assert_eq!(storage.get_update_channel(), UpdateChannel::Stable);
+
+        storage
+            .set_api_url(Some("https://glean.example.com".to_string()))
+            .unwrap();
+        storage
+            .set_update_channel(UpdateChannel::Prerelease)
+            .unwrap();
+
+        let reloaded = DesktopStorage::new_without_keyring(dir.path().to_path_buf());
+        assert_eq!(reloaded.get_update_channel(), UpdateChannel::Prerelease);
+        assert_eq!(
+            reloaded.get_api_url().as_deref(),
+            Some("https://glean.example.com")
+        );
+
+        reloaded.set_update_channel(UpdateChannel::Stable).unwrap();
+        assert_eq!(reloaded.get_update_channel(), UpdateChannel::Stable);
     }
 
     #[test]

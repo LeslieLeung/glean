@@ -21,6 +21,7 @@ import { useAuthStore } from '../stores/authStore'
 import { resetUserData } from '../stores/resetUserData'
 import { useFolderStore } from '../stores/folderStore'
 import { useTagStore } from '../stores/tagStore'
+import { useDesktopUpdateStore } from '../stores/desktopUpdateStore'
 import {
   useAllSubscriptions,
   useRefreshAllFeeds,
@@ -69,6 +70,8 @@ export function Layout() {
 
   // Detect if running on macOS desktop shell (for overlay traffic lights)
   const [isMacDesktop, setIsMacDesktop] = useState(false)
+  const desktopUpdateStatus = useDesktopUpdateStore((store) => store.status)
+  const hasDesktopUpdate = Boolean(getDesktopBridge()) && desktopUpdateStatus === 'available'
 
   useEffect(() => {
     const checkPlatform = async () => {
@@ -580,6 +583,7 @@ export function Layout() {
           isSidebarOpen={isSidebarOpen}
           isMobileSidebarOpen={isMobileSidebarOpen}
           isSettingsActive={location.pathname === '/settings'}
+          hasUpdateAvailable={hasDesktopUpdate}
           onLogoutClick={() => setShowLogoutConfirm(true)}
         />
       </aside>
