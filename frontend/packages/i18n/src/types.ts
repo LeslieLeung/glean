@@ -9,14 +9,7 @@ export type Locale = 'en' | 'zh-CN'
  * Available translation namespaces
  */
 export type Namespace =
-  | 'common'
-  | 'auth'
-  | 'settings'
-  | 'reader'
-  | 'bookmarks'
-  | 'feeds'
-  | 'ui'
-  | 'admin'
+  'common' | 'auth' | 'settings' | 'reader' | 'bookmarks' | 'feeds' | 'ui' | 'admin' | 'apiDocs'
 
 /**
  * Translation resources type structure
@@ -30,6 +23,7 @@ export interface TranslationResources {
   feeds: typeof import('./locales/en/feeds.json')
   ui: typeof import('./locales/en/ui.json')
   admin: typeof import('./locales/en/admin.json')
+  apiDocs: typeof import('./locales/en/apiDocs.json')
 }
 
 /**

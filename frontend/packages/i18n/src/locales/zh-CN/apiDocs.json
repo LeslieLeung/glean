@@ -1,0 +1,185 @@
+{
+  "header": {
+    "title": "Glean API 文档",
+    "backToTokens": "返回 API 令牌",
+    "signIn": "登录",
+    "copyIngestInstruction": "复制 Ingest Agent 指令",
+    "themeLabel": "主题",
+    "themeLight": "浅色",
+    "themeDark": "深色",
+    "themeSystem": "跟随系统",
+    "switchTheme": "切换主题（当前：{{theme}}）",
+    "languageLabel": "语言",
+    "switchLanguage": "切换语言"
+  },
+  "actions": {
+    "copy": "复制",
+    "copied": "已复制",
+    "copyUrl": "复制链接",
+    "open": "打开",
+    "copyAria": "复制 {{title}}",
+    "copyInstructionForAgents": "Copy instruction for agents"
+  },
+  "nav": {
+    "ariaLabel": "API 目录",
+    "onThisPage": "页面目录",
+    "machineReadable": "机器可读文档",
+    "overview": "概览与鉴权",
+    "ingest": "虚拟订阅写入 API",
+    "mcp": "MCP 服务",
+    "extension": "浏览器扩展 API",
+    "freshrss": "FreshRSS / Reader",
+    "fever": "Fever v3",
+    "health": "健康检查"
+  },
+  "overview": {
+    "badge": "外部集成",
+    "title": "Glean 外部 API 文档",
+    "descriptionPrefix": "使用在",
+    "settingsPath": "设置 → API 令牌",
+    "descriptionSuffix": "中创建的分权限个人 API 令牌，将 AI Agent、自动化脚本、浏览器扩展与第三方 RSS 客户端接入您的 Glean 服务。",
+    "serverBaseUrl": "服务器 Base URL",
+    "allLlmsLabel": "全部外部 API（供 AI Agent 读取的 llms.txt）",
+    "ingestLlmsLabel": "虚拟订阅写入 API（精简版 llms.txt）",
+    "authTitle": "鉴权方式与令牌权限（Scopes）",
+    "authDescPart1": "API 令牌统一以",
+    "authDescPart2": "开头。REST 接口与 MCP 使用",
+    "authDescPart3": "；FreshRSS 与 Fever 使用同一令牌通过各自协议的登录流程完成鉴权。",
+    "columns": {
+      "scope": "权限 Scope",
+      "integrations": "适用集成",
+      "capabilities": "权限说明"
+    },
+    "scopes": {
+      "feedsIngestIntegrations": "Ingest API、MCP",
+      "feedsIngestDesc": "向授权的虚拟订阅推送、批量推送和删除条目（可通过 scoped_feed_ids 限制到指定虚拟订阅）。",
+      "feedsManageIntegrations": "Ingest API、MCP",
+      "feedsManageDesc": "创建、更新和删除创建者私有的虚拟订阅源。",
+      "mcpReadIntegrations": "MCP 服务",
+      "mcpReadDesc": "搜索、获取完整正文并列出您订阅的订阅源和文章。",
+      "extensionWriteIntegrations": "浏览器扩展 API",
+      "extensionWriteDesc": "校验连接状态、发现并订阅订阅源以及保存网页收藏。",
+      "readerSyncIntegrations": "FreshRSS、Fever v3",
+      "readerSyncDesc": "同步订阅源、目录、Smart 推荐、已读状态和收藏内容。"
+    }
+  },
+  "ingest": {
+    "title": "虚拟订阅内容写入 API",
+    "description": "允许外部 Bot、定时脚本或 AI Agent 向您的私有虚拟订阅推送 HTML、Markdown 或纯文本条目。",
+    "rulesLabel": "核心规则：",
+    "rulesBody": "写入接口按单个令牌限流 60 次/分钟。请求体启用严格校验（extra=\"forbid\"），传入未知字段将返回 422。去重键优先级为 external_id → Idempotency-Key 请求头 → 服务端生成 UUID。新条目返回 201 Created（status: \"created\"）；命中已有键返回 200 OK，状态为 \"duplicate\" 或 \"updated\"（当 upsert: true 时）。",
+    "endpointsTitle": "接口列表",
+    "endpoints": {
+      "single": "使用仅绑定单个虚拟订阅的令牌推送单条内容，支持可选的 Idempotency-Key 请求头。",
+      "byId": "向指定虚拟订阅（UUID）推送单条内容，支持可选的 Idempotency-Key 请求头。",
+      "batch": "单次批量推送 1 到 50 条内容（请求体格式为 { entries: [...] }）。",
+      "deleteEntry": "从授权的虚拟订阅中删除指定条目，成功返回 204 No Content。",
+      "createFeed": "创建新的私有虚拟订阅，支持传入 ingest_config，成功返回 201 Created。",
+      "updateFeed": "更新自有虚拟订阅的元信息或 ingest_config 配置。",
+      "deleteFeed": "删除自有虚拟订阅并触发向量清理任务，成功返回 204 No Content。"
+    },
+    "bodyFieldsTitle": "IngestEntryRequest 请求字段",
+    "columns": {
+      "field": "字段",
+      "type": "类型",
+      "constraints": "默认值 / 约束",
+      "description": "说明"
+    },
+    "fields": {
+      "titleConstraints": "必填，1..1000 字符",
+      "titleDesc": "非空文章标题。",
+      "contentConstraints": "null，最长 512,000 字符",
+      "contentDesc": "按 content_format 解析并在服务端自动安全清洗的正文内容。",
+      "contentFormatDesc": "Markdown 模式支持 CommonMark、表格和删除线。",
+      "summaryConstraints": "null，最长 4000 字符",
+      "summaryDesc": "可选摘要；省略时从正文自动生成（最多 300 字符）。",
+      "urlConstraints": "http(s) URL，最长 2000 字符",
+      "urlDesc": "原文链接（不得包含内嵌用户名或密码）。",
+      "authorConstraints": "null，最长 200 字符",
+      "authorDesc": "作者名，未提供时回退到订阅的 ingest_config.default_author。",
+      "externalIdConstraints": "null，最长 500 字符",
+      "externalIdDesc": "用于去重或幂等更新的稳定外部 ID（映射为条目 guid）。",
+      "publishedAtConstraints": "默认当前 UTC 时间",
+      "publishedAtDesc": "发布时间（ISO-8601 格式）。",
+      "fetchFulltextConstraints": "null（继承订阅设置）",
+      "fetchFulltextDesc": "当 content 为空且提供了 url 时，触发全文抓取。",
+      "upsertDesc": "设为 true 时，若存在相同 external_id / Idempotency-Key 的条目则原地更新。"
+    },
+    "configTitle": "虚拟订阅配置",
+    "configDesc": "使用 feeds:manage 创建或更新虚拟订阅时，可传 title（创建时必填，1..500 字符）以及可选的 description、icon_url、site_url、language、folder_id（仅创建时）与 ingest_config：default_author、enable_embedding（默认 true）、skip_classification（默认 true）、auto_fetch_fulltext（默认 false）和 retention_max_entries（10..50000）。",
+    "examples": {
+      "singleMarkdown": "推送单条 Markdown（cURL）",
+      "batch": "批量推送（cURL）"
+    },
+    "errorsTitle": "常见错误码",
+    "errorColumns": {
+      "status": "状态码",
+      "cause": "常见原因"
+    },
+    "errors": {
+      "400": "调用 /api/ingest/entries 时，令牌未绑定到恰好一个虚拟订阅。",
+      "401": "缺少、无效、已过期或已撤销的 API 令牌。",
+      "403": "令牌缺少 feeds:ingest / feeds:manage 权限，或目标 feed_id 不在 scoped_feed_ids 范围内。",
+      "404": "虚拟订阅或条目不存在，或不属于当前令牌用户。",
+      "422": "参数校验失败（包含 extra=\"forbid\" 触发的未知字段或批量超过 50 条）。",
+      "429": "单个令牌的写入请求超过每分钟 60 次的速率限制。"
+    }
+  },
+  "mcp": {
+    "title": "MCP 服务（AI 助手）",
+    "descriptionPrefix": "Streamable HTTP 协议的 Model Context Protocol 端点：",
+    "descriptionMiddle": "鉴权请求头：",
+    "configTitle": "MCP 客户端配置（JSON）",
+    "columns": {
+      "tool": "工具名",
+      "scope": "所需权限",
+      "parameters": "参数",
+      "description": "说明"
+    },
+    "tools": {
+      "search": "按关键词搜索已订阅的文章。",
+      "get": "获取单篇文章的完整安全清洗正文与元信息。",
+      "listByDate": "按 YYYY-MM-DD 日期范围列出文章（最长 365 天）。",
+      "listSubs": "列出订阅源（仅含 feeds:ingest 权限的令牌只返回可写入的虚拟订阅）。",
+      "push": "向虚拟订阅推送或更新一篇文章。",
+      "createFeed": "创建一个新的私有虚拟订阅。"
+    }
+  },
+  "extension": {
+    "title": "浏览器扩展 / 快速收藏 API",
+    "descriptionPrefix": "用于订阅网页订阅源与快速收藏网页的轻量接口，需在 Bearer 令牌中启用",
+    "descriptionSuffix": "权限。",
+    "endpoints": {
+      "connection": "校验服务器连通性与 API 令牌有效性，成功返回 204 No Content。",
+      "subscriptions": "根据网页或 Feed 链接自动发现并订阅（请求体 { url }），成功返回 201 Created。",
+      "bookmarks": "收藏网页（请求体 { url, title? }）并触发元数据与快照抓取，成功返回 201 Created。"
+    },
+    "exampleTitle": "保存网页收藏（cURL）"
+  },
+  "freshrss": {
+    "title": "FreshRSS / Google Reader 同步 API",
+    "descriptionPrefix": "兼容 NetNewsWire、Reeder、Read You、FeedMe、Unread、NewsFlash 等第三方 RSS 客户端。服务地址：",
+    "descriptionMiddle": "（需包含",
+    "descriptionSuffix": "权限）。",
+    "endpoints": {
+      "clientLogin": "表单提交 Email=<邮箱或账号 ID>&Passwd=<API 令牌>，返回用于 Authorization: GoogleLogin auth=<凭证> 的鉴权凭证。",
+      "token": "获取用于写操作（T 参数）的短期写入令牌。",
+      "subscriptions": "获取订阅列表（含 Smart 推荐源）；同时支持 /user-info、/tag/list 和 /unread-count。",
+      "itemIds": "获取指定流的文章 ID 列表（同时支持 POST），配合 /stream/contents/{stream_id} 或 /stream/items/contents 拉取详情。",
+      "editTag": "更新文章的已读或收藏状态；同时支持 /mark-all-as-read 一键已读。"
+    }
+  },
+  "fever": {
+    "title": "Fever v3 同步 API",
+    "descriptionPrefix": "JSON 同步端点：",
+    "descriptionAliases": "（同时兼容 /api/fever 与 /api/fever.php）。使用表单字段",
+    "descriptionScopePrefix": "进行鉴权，令牌需包含",
+    "descriptionScopeSuffix": "权限。",
+    "endpointDesc": "支持查询或表单参数：groups、feeds、unread_item_ids、saved_item_ids、items（支持 since_id / max_id / with_ids / feed_id / group_id）以及 mark（按 item / feed / group 标记 read、unread、saved、unsaved）。"
+  },
+  "health": {
+    "title": "健康检查",
+    "descriptionPrefix": "供监控探针与反向代理使用的公开就绪检查接口：",
+    "endpointDesc": "无需鉴权。当数据库与已启用的向量后端均就绪时返回 200 OK（{ status: 'healthy', version }），否则返回 503 Service Unavailable。"
+  }
+}

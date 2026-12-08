@@ -1,0 +1,185 @@
+{
+  "header": {
+    "title": "Glean API Documentation",
+    "backToTokens": "Back to API Tokens",
+    "signIn": "Sign in",
+    "copyIngestInstruction": "Copy Ingest instruction",
+    "themeLabel": "Theme",
+    "themeLight": "Light",
+    "themeDark": "Dark",
+    "themeSystem": "System",
+    "switchTheme": "Switch theme (current: {{theme}})",
+    "languageLabel": "Language",
+    "switchLanguage": "Switch language"
+  },
+  "actions": {
+    "copy": "Copy",
+    "copied": "Copied",
+    "copyUrl": "Copy URL",
+    "open": "Open",
+    "copyAria": "Copy {{title}}",
+    "copyInstructionForAgents": "Copy instruction for agents"
+  },
+  "nav": {
+    "ariaLabel": "API sections",
+    "onThisPage": "On this page",
+    "machineReadable": "Machine-readable",
+    "overview": "Overview & Auth",
+    "ingest": "Virtual Feed Ingest",
+    "mcp": "MCP Server",
+    "extension": "Browser Extension",
+    "freshrss": "FreshRSS / Reader",
+    "fever": "Fever v3",
+    "health": "Health Check"
+  },
+  "overview": {
+    "badge": "External Integrations",
+    "title": "Glean External API Reference",
+    "descriptionPrefix": "Connect AI agents, bots, scripts, browser extensions, and third-party RSS readers to your Glean server using scoped personal API tokens created under",
+    "settingsPath": "Settings → API Tokens",
+    "descriptionSuffix": ".",
+    "serverBaseUrl": "Server Base URL",
+    "allLlmsLabel": "Full External APIs (llms.txt for AI agents)",
+    "ingestLlmsLabel": "Virtual Feed Ingest API (focused llms.txt)",
+    "authTitle": "Authentication & Token Scopes",
+    "authDescPart1": "API tokens start with",
+    "authDescPart2": "REST endpoints and MCP accept",
+    "authDescPart3": "FreshRSS and Fever use their protocol-specific login flows with the same token.",
+    "columns": {
+      "scope": "Scope",
+      "integrations": "Integrations",
+      "capabilities": "Capabilities"
+    },
+    "scopes": {
+      "feedsIngestIntegrations": "Ingest API, MCP",
+      "feedsIngestDesc": "Push, batch push, and delete entries in authorized virtual feeds (optionally restricted via scoped_feed_ids).",
+      "feedsManageIntegrations": "Ingest API, MCP",
+      "feedsManageDesc": "Create, update, and delete creator-private virtual feeds.",
+      "mcpReadIntegrations": "MCP Server",
+      "mcpReadDesc": "Search, retrieve full content, and list subscribed feeds and entries.",
+      "extensionWriteIntegrations": "Browser Extension API",
+      "extensionWriteDesc": "Verify connection, discover & subscribe to feeds, and save bookmarks.",
+      "readerSyncIntegrations": "FreshRSS, Fever v3",
+      "readerSyncDesc": "Sync subscriptions, folders, Smart Feed, read state, and starred items."
+    }
+  },
+  "ingest": {
+    "title": "Virtual Feed Ingest API",
+    "description": "Push HTML, Markdown, or plain-text entries from external bots, cron scripts, or AI agents into creator-private virtual feeds.",
+    "rulesLabel": "Key rules:",
+    "rulesBody": "Rate limited to 60 requests/minute per token on entry ingestion endpoints. Request bodies use strict validation (extra=\"forbid\") so unknown fields return 422. Deduplication key priority is external_id → Idempotency-Key header → server UUID. New entries return 201 Created (status: \"created\"); existing keys return 200 OK with \"duplicate\" or \"updated\" (when upsert: true).",
+    "endpointsTitle": "Endpoints",
+    "endpoints": {
+      "single": "Push a single entry using a token scoped to exactly one virtual feed. Supports optional Idempotency-Key header.",
+      "byId": "Push a single entry into a specific owned virtual feed (UUID). Supports optional Idempotency-Key header.",
+      "batch": "Push 1 to 50 entries in a single request body ({ entries: [...] }).",
+      "deleteEntry": "Delete an ingested entry from an authorized virtual feed. Returns 204 No Content.",
+      "createFeed": "Create a new creator-private virtual feed with optional ingest_config. Returns 201 Created.",
+      "updateFeed": "Update metadata or ingest_config of an owned virtual feed.",
+      "deleteFeed": "Delete an owned virtual feed and schedule vector cleanup. Returns 204 No Content."
+    },
+    "bodyFieldsTitle": "IngestEntryRequest Body Fields",
+    "columns": {
+      "field": "Field",
+      "type": "Type",
+      "constraints": "Default / Constraints",
+      "description": "Description"
+    },
+    "fields": {
+      "titleConstraints": "Required, 1..1000 chars",
+      "titleDesc": "Non-blank entry title.",
+      "contentConstraints": "null, max 512,000 chars",
+      "contentDesc": "Entry body parsed according to content_format and sanitized server-side.",
+      "contentFormatDesc": "Markdown supports CommonMark, tables, and strikethrough.",
+      "summaryConstraints": "null, max 4000 chars",
+      "summaryDesc": "Optional short summary; auto-generated (up to 300 chars) if omitted.",
+      "urlConstraints": "http(s) URL, max 2000 chars",
+      "urlDesc": "Source URL (must not contain embedded credentials).",
+      "authorConstraints": "null, max 200 chars",
+      "authorDesc": "Falls back to feed ingest_config.default_author.",
+      "externalIdConstraints": "null, max 500 chars",
+      "externalIdDesc": "Stable deduplication / upsert key (maps to entry guid).",
+      "publishedAtConstraints": "Current UTC time",
+      "publishedAtDesc": "Publication timestamp.",
+      "fetchFulltextConstraints": "null (inherits feed setting)",
+      "fetchFulltextDesc": "Fetch full article from url when content is empty.",
+      "upsertDesc": "When true, updates an existing entry with the same external_id / Idempotency-Key."
+    },
+    "configTitle": "Virtual Feed Configuration",
+    "configDesc": "When creating or updating a virtual feed with feeds:manage, pass title (required on create, 1..500 chars) and optional description, icon_url, site_url, language, folder_id (create only), and ingest_config: default_author, enable_embedding (default true), skip_classification (default true), auto_fetch_fulltext (default false), and retention_max_entries (10..50000).",
+    "examples": {
+      "singleMarkdown": "Single Markdown Entry (cURL)",
+      "batch": "Batch Push (cURL)"
+    },
+    "errorsTitle": "Common Error Codes",
+    "errorColumns": {
+      "status": "Status",
+      "cause": "Cause"
+    },
+    "errors": {
+      "400": "Calling /api/ingest/entries without a token scoped to exactly one virtual feed.",
+      "401": "Missing, invalid, expired, or revoked API token.",
+      "403": "Token lacks feeds:ingest / feeds:manage or feed_id is outside scoped_feed_ids.",
+      "404": "Virtual feed or entry does not exist or is not owned by the token user.",
+      "422": "Schema validation error (including unknown fields due to extra=\"forbid\" or >50 batch items).",
+      "429": "Exceeded 60 ingest requests per minute for this token."
+    }
+  },
+  "mcp": {
+    "title": "MCP Server (AI Assistants)",
+    "descriptionPrefix": "Streamable HTTP Model Context Protocol server at",
+    "descriptionMiddle": "authenticated with",
+    "configTitle": "MCP Client Configuration (JSON)",
+    "columns": {
+      "tool": "Tool",
+      "scope": "Scope",
+      "parameters": "Parameters",
+      "description": "Description"
+    },
+    "tools": {
+      "search": "Search subscribed articles by keyword.",
+      "get": "Retrieve full sanitized article content and metadata.",
+      "listByDate": "List articles in a YYYY-MM-DD range (max 365 days).",
+      "listSubs": "List feeds (ingest-only tokens see authorized virtual feeds only).",
+      "push": "Push or upsert an entry into a virtual feed.",
+      "createFeed": "Create a new creator-private virtual feed."
+    }
+  },
+  "extension": {
+    "title": "Browser Extension / Quick Capture API",
+    "descriptionPrefix": "Lightweight endpoints for subscribing to feeds and bookmarking pages using a Bearer API token with the",
+    "descriptionSuffix": "scope.",
+    "endpoints": {
+      "connection": "Verify server reachability and token validity. Returns 204 No Content.",
+      "subscriptions": "Discover and subscribe to a feed from a page or feed URL ({ url }). Returns 201 Created.",
+      "bookmarks": "Bookmark a web page ({ url, title? }) and trigger the metadata and snapshot pipeline. Returns 201 Created."
+    },
+    "exampleTitle": "Save a Bookmark (cURL)"
+  },
+  "freshrss": {
+    "title": "FreshRSS / Google Reader Sync API",
+    "descriptionPrefix": "Compatible with third-party RSS clients such as NetNewsWire, Reeder, Read You, FeedMe, Unread, and NewsFlash. Base URL:",
+    "descriptionMiddle": "(requires",
+    "descriptionSuffix": "scope).",
+    "endpoints": {
+      "clientLogin": "Form-encoded Email=<account email or ID>&Passwd=<API_TOKEN>. Returns Auth credential for Authorization: GoogleLogin auth=<credential>.",
+      "token": "Fetch write action token (T) required for state-mutating calls.",
+      "subscriptions": "List subscribed feeds (includes the Smart recommendation feed). Also supports /user-info, /tag/list, and /unread-count.",
+      "itemIds": "List item IDs for a stream (also POST). Pair with /stream/contents/{stream_id} or /stream/items/contents.",
+      "editTag": "Add/remove read or starred states on items. Also supports /mark-all-as-read."
+    }
+  },
+  "fever": {
+    "title": "Fever v3 Sync API",
+    "descriptionPrefix": "JSON synchronization endpoint at",
+    "descriptionAliases": "(also accepts /api/fever and /api/fever.php). Authenticate via form parameter",
+    "descriptionScopePrefix": "using a token with the",
+    "descriptionScopeSuffix": "scope.",
+    "endpointDesc": "Supports query/form flags: groups, feeds, unread_item_ids, saved_item_ids, items (with since_id / max_id / with_ids / feed_id / group_id), and mark (item / feed / group as read, unread, saved, unsaved)."
+  },
+  "health": {
+    "title": "Health Check",
+    "descriptionPrefix": "Public readiness probe for uptime monitors and reverse proxies:",
+    "endpointDesc": "No authentication required. Returns 200 OK with { status: 'healthy', version } when database and active vector backend are ready, or 503 Service Unavailable otherwise."
+  }
+}

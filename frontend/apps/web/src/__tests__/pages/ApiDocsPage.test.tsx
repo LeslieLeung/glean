@@ -2,14 +2,28 @@ import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
+import { changeLanguage } from '@glean/i18n'
 import ApiDocsPage from '@/pages/ApiDocsPage'
 import { useAuthStore } from '@/stores/authStore'
+import { useLanguageStore } from '@/stores/languageStore'
 import { useServerConfigStore } from '@/stores/serverConfigStore'
+import { useThemeStore } from '@/stores/themeStore'
 
 const writeTextMock = vi.fn().mockResolvedValue(undefined)
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
+  delete document.documentElement.dataset.theme
+  delete document.documentElement.dataset.palette
+  changeLanguage('en')
+  useLanguageStore.setState({ language: 'en' })
+  useThemeStore.setState({
+    theme: 'dark',
+    lightPalette: 'classic',
+    darkPalette: 'classic',
+    resolvedTheme: 'dark',
+  })
   useServerConfigStore.setState({ apiUrl: 'https://glean.example.org' })
   useAuthStore.setState({ isAuthenticated: false, user: null })
   Object.defineProperty(navigator, 'clipboard', {
@@ -68,5 +82,26 @@ describe('ApiDocsPage', () => {
         expect.stringContaining('https://glean.example.org/api/ingest/llms.txt')
       )
     )
+  })
+
+  it('switches theme and language using Glean shared stores', async () => {
+    renderPage()
+
+    // Switch to light mode
+    fireEvent.click(screen.getByRole('button', { name: 'Light' }))
+    expect(useThemeStore.getState().theme).toBe('light')
+    expect(document.documentElement.dataset.theme).toBe('light')
+
+    // Switch back to dark mode
+    fireEvent.click(screen.getByRole('button', { name: 'Dark' }))
+    expect(useThemeStore.getState().theme).toBe('dark')
+    expect(document.documentElement.dataset.theme).toBeUndefined()
+
+    // Switch language to Simplified Chinese
+    fireEvent.click(screen.getByRole('button', { name: 'Switch language' }))
+    expect(useLanguageStore.getState().language).toBe('zh-CN')
+    expect(localStorage.getItem('glean-language')).toBe('zh-CN')
+    expect(await screen.findByRole('heading', { name: 'Glean 外部 API 文档' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '虚拟订阅内容写入 API' })).toBeInTheDocument()
   })
 })
