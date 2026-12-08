@@ -69,43 +69,44 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
 
     const gen = resetGeneration
     const generation = requestSequence
-    initializePromise = (async () => {
-      try {
-        const [platformResult, channelResult] = await Promise.allSettled([
-          bridge.getPlatform(),
-          bridge.getUpdateChannel ? bridge.getUpdateChannel() : Promise.resolve('stable' as const),
-        ])
+    const initPromise = (async () => {
+      const [platformResult, channelResult] = await Promise.allSettled([
+        bridge.getPlatform(),
+        bridge.getUpdateChannel ? bridge.getUpdateChannel() : Promise.resolve('stable' as const),
+      ])
 
-        if (gen !== resetGeneration || generation !== requestSequence) {
-          return
-        }
+      if (gen !== resetGeneration || generation !== requestSequence) {
+        return
+      }
 
-        const currentVersion =
-          platformResult.status === 'fulfilled' && platformResult.value.version
-            ? platformResult.value.version
-            : get().currentVersion
-        const channel: DesktopUpdateChannel =
-          channelResult.status === 'fulfilled' && channelResult.value === 'prerelease'
-            ? 'prerelease'
-            : 'stable'
+      const currentVersion =
+        platformResult.status === 'fulfilled' && platformResult.value.version
+          ? platformResult.value.version
+          : get().currentVersion
+      const channel: DesktopUpdateChannel =
+        channelResult.status === 'fulfilled' && channelResult.value === 'prerelease'
+          ? 'prerelease'
+          : 'stable'
 
-        set({
-          currentVersion,
-          channel,
-          isInitialized: true,
-        })
+      set({
+        currentVersion,
+        channel,
+        isInitialized: true,
+      })
 
-        if (options?.backgroundCheck && !import.meta.env.DEV) {
-          void get().checkForUpdates({ silent: true })
-        }
-      } finally {
-        if (gen === resetGeneration) {
-          initializePromise = null
-        }
+      if (options?.backgroundCheck && !import.meta.env.DEV) {
+        void get().checkForUpdates({ silent: true })
       }
     })()
 
-    await initializePromise
+    initializePromise = initPromise
+    try {
+      await initPromise
+    } finally {
+      if (gen === resetGeneration && initializePromise === initPromise) {
+        initializePromise = null
+      }
+    }
   },
 
   setChannel: async (channel) => {
@@ -159,14 +160,19 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
         return false
       } finally {
         if (gen === resetGeneration) {
-          pendingChannelSwitch = null
           set({ isSwitchingChannel: false })
         }
       }
     })()
 
     pendingChannelSwitch = switchPromise
-    await switchPromise
+    try {
+      await switchPromise
+    } finally {
+      if (gen === resetGeneration && pendingChannelSwitch === switchPromise) {
+        pendingChannelSwitch = null
+      }
+    }
   },
 
   checkForUpdates: async (options) => {
@@ -272,15 +278,17 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
           downloadProgress: null,
           error: error instanceof Error ? error.message : String(error),
         })
-      } finally {
-        if (gen === resetGeneration) {
-          pendingCheck = null
-        }
       }
     })()
 
     pendingCheck = runCheck
-    await runCheck
+    try {
+      await runCheck
+    } finally {
+      if (gen === resetGeneration && pendingCheck === runCheck) {
+        pendingCheck = null
+      }
+    }
   },
 
   installOrDownloadUpdate: async () => {

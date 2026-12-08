@@ -413,4 +413,52 @@ describe('UpdatesTab & SettingsPage Tauri desktop updates', () => {
       expect(bridge.checkForUpdates).toHaveBeenCalledWith('stable')
     })
   })
+
+  it('does not wedge future checks or channel switches after an early-return check during download', async () => {
+    let failDownload!: (result: { success: boolean; error?: string }) => void
+    const checkForUpdates = vi.fn().mockResolvedValue({
+      available: true,
+      channel: 'stable',
+      currentVersion: '0.3.1',
+      version: '0.3.2',
+      isPrerelease: false,
+      canAutoInstall: true,
+    })
+    const downloadAndInstallUpdate = vi.fn(
+      () =>
+        new Promise<{ success: boolean; error?: string }>((resolve) => {
+          failDownload = resolve
+        })
+    )
+
+    const bridge = createMockBridge({
+      checkForUpdates,
+      downloadAndInstallUpdate,
+    })
+    registerDesktopBridge(bridge)
+
+    await useDesktopUpdateStore.getState().initialize()
+    await useDesktopUpdateStore.getState().checkForUpdates()
+    expect(checkForUpdates).toHaveBeenCalledTimes(1)
+
+    // Start auto-install download
+    const downloadPromise = useDesktopUpdateStore.getState().installOrDownloadUpdate()
+    expect(useDesktopUpdateStore.getState().status).toBe('downloading')
+
+    // Trigger checkForUpdates while downloading (hits early return)
+    await useDesktopUpdateStore.getState().checkForUpdates()
+    expect(checkForUpdates).toHaveBeenCalledTimes(1)
+
+    // Fail the download and ensure retries and channel switches are not wedged
+    failDownload({ success: false, error: 'Signature verification failed' })
+    await downloadPromise
+    expect(useDesktopUpdateStore.getState().status).toBe('error')
+
+    await useDesktopUpdateStore.getState().checkForUpdates()
+    expect(checkForUpdates).toHaveBeenCalledTimes(2)
+
+    await useDesktopUpdateStore.getState().setChannel('prerelease')
+    expect(bridge.setUpdateChannel).toHaveBeenCalledWith('prerelease')
+    expect(useDesktopUpdateStore.getState().channel).toBe('prerelease')
+  })
 })
