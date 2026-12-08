@@ -89,7 +89,7 @@ async def test_llms_txt_respects_safe_forwarded_headers_and_ignores_invalid_valu
             "/api/ingest/llms.txt",
             headers={
                 "X-Forwarded-Proto": "https, http",
-                "X-Forwarded-Host": "reader.example.com, internal:8000",
+                "X-Forwarded-Host": "reader.example.com:8443, internal:8000",
             },
         )
         malformed = await client.get(
@@ -101,8 +101,8 @@ async def test_llms_txt_respects_safe_forwarded_headers_and_ignores_invalid_valu
         )
 
     assert forwarded.status_code == 200
-    assert "https://reader.example.com/api/ingest" in forwarded.text
-    assert "https://reader.example.com/api/llms.txt" in forwarded.text
+    assert "https://reader.example.com:8443/api/ingest" in forwarded.text
+    assert "https://reader.example.com:8443/api/llms.txt" in forwarded.text
 
     assert malformed.status_code == 200
     assert "javascript://" not in malformed.text

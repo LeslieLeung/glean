@@ -104,4 +104,17 @@ describe('ApiDocsPage', () => {
     expect(await screen.findByRole('heading', { name: 'Glean 外部 API 文档' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: '虚拟订阅内容写入 API' })).toBeInTheDocument()
   })
+
+  it('serializes Markdown newlines cleanly in the Single Markdown Entry cURL example', async () => {
+    renderPage()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Single Markdown Entry (cURL)' }))
+    await waitFor(() => expect(writeTextMock).toHaveBeenCalledTimes(1))
+
+    const copiedCurl = writeTextMock.mock.calls[0][0] as string
+    const match = copiedCurl.match(/-d '([\s\S]+)'$/)
+    expect(match).not.toBeNull()
+    const payload = JSON.parse(match![1]) as { content: string }
+    expect(payload.content).toBe('## Key Takeaways\n\n- Point 1\n- Point 2')
+  })
 })

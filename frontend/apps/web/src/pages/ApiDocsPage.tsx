@@ -231,7 +231,7 @@ export default function ApiDocsPage() {
       `curl -X POST "${ingestBaseUrl}/entries" \\\n  -H "Authorization: Bearer YOUR_API_TOKEN" \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(
         {
           title: 'Daily Research Digest',
-          content: '## Key Takeaways\\n\\n- Point 1\\n- Point 2',
+          content: '## Key Takeaways\n\n- Point 1\n- Point 2',
           content_format: 'markdown',
           url: 'https://example.com/digest-2026-12-08',
           author: 'Research Bot',
