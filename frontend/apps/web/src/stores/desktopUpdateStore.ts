@@ -132,6 +132,10 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
 
     const gen = resetGeneration
     requestSequence += 1
+    if (pendingCheckSilent) {
+      pendingCheck = null
+      pendingCheckSilent = false
+    }
     set({ isSwitchingChannel: true, error: null })
 
     const switchPromise = (async (): Promise<boolean> => {
@@ -200,6 +204,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
     const gen = resetGeneration
     pendingCheckSilent = Boolean(options?.silent)
     const runCheck = (async () => {
+      let checkSeq: number | null = null
       try {
         if (initializePromise) {
           await initializePromise
@@ -221,6 +226,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
         }
 
         const nextSeq = ++requestSequence
+        checkSeq = nextSeq
         if (!pendingCheckSilent) {
           set({
             status: 'checking',
@@ -281,7 +287,11 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
           error: null,
         })
       } catch (error) {
-        if (gen !== resetGeneration || pendingCheckSilent) {
+        if (
+          gen !== resetGeneration ||
+          (checkSeq !== null && checkSeq !== requestSequence) ||
+          pendingCheckSilent
+        ) {
           return
         }
         set({
@@ -314,6 +324,10 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
     if (updateInfo.canAutoInstall && bridge.downloadAndInstallUpdate) {
       const gen = resetGeneration
       const nextSeq = ++requestSequence
+      if (pendingCheckSilent) {
+        pendingCheck = null
+        pendingCheckSilent = false
+      }
       set({
         status: 'downloading',
         downloadProgress: { downloaded: 0 },

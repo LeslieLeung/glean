@@ -517,4 +517,64 @@ describe('UpdatesTab & SettingsPage Tauri desktop updates', () => {
     expect(useDesktopUpdateStore.getState().status).toBe('error')
     expect(useDesktopUpdateStore.getState().error).toBe('Connection timed out')
   })
+
+  it('restarts a fresh check on the new channel instead of promoting an invalidated background check', async () => {
+    let resolveStaleSilent!: (result: DesktopUpdateInfo) => void
+    let resolveNewCheck!: (result: DesktopUpdateInfo) => void
+    const checkForUpdates = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<DesktopUpdateInfo>((resolve) => {
+            resolveStaleSilent = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<DesktopUpdateInfo>((resolve) => {
+            resolveNewCheck = resolve
+          })
+      )
+
+    const bridge = createMockBridge({ checkForUpdates })
+    registerDesktopBridge(bridge)
+
+    await useDesktopUpdateStore.getState().initialize()
+
+    // Startup silent background check begins on stable
+    const staleSilentPromise = useDesktopUpdateStore.getState().checkForUpdates({ silent: true })
+    expect(checkForUpdates).toHaveBeenCalledTimes(1)
+    expect(checkForUpdates).toHaveBeenLastCalledWith('stable')
+
+    // User switches channel to prerelease while stale silent check is still in flight
+    await useDesktopUpdateStore.getState().setChannel('prerelease')
+    expect(useDesktopUpdateStore.getState().channel).toBe('prerelease')
+
+    // User clicks Check for Updates before stale silent check completes
+    const freshCheckPromise = useDesktopUpdateStore.getState().checkForUpdates()
+    expect(useDesktopUpdateStore.getState().status).toBe('checking')
+    expect(checkForUpdates).toHaveBeenCalledTimes(2)
+    expect(checkForUpdates).toHaveBeenLastCalledWith('prerelease')
+
+    // Stale silent check finishes first and must be ignored without clobbering status
+    resolveStaleSilent({
+      available: false,
+      channel: 'stable',
+      currentVersion: '0.3.1',
+    })
+    await staleSilentPromise
+    expect(useDesktopUpdateStore.getState().status).toBe('checking')
+
+    // Fresh check completes on prerelease channel
+    resolveNewCheck({
+      available: true,
+      channel: 'prerelease',
+      currentVersion: '0.3.1',
+      version: '0.3.2-beta.1',
+      isPrerelease: true,
+    })
+    await freshCheckPromise
+    expect(useDesktopUpdateStore.getState().status).toBe('available')
+    expect(useDesktopUpdateStore.getState().updateInfo?.version).toBe('0.3.2-beta.1')
+  })
 })
