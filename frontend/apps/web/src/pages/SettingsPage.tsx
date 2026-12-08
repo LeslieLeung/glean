@@ -24,6 +24,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Server,
+  RefreshCw,
 } from 'lucide-react'
 import {
   Label,
@@ -43,8 +44,10 @@ import { SubscriptionsTab } from '../components/tabs/SubscriptionsTab'
 import { ReadingTab } from '../components/tabs/ReadingTab'
 import { PreferenceTab } from '../components/tabs/PreferenceTab'
 import { APITokensTab } from '../components/tabs/APITokensTab'
+import { UpdatesTab } from '../components/tabs/UpdatesTab'
 import { ApiConfigDialog } from '../components/ApiConfigDialog'
 import { useServerConfigStore } from '../stores/serverConfigStore'
+import { useDesktopUpdateStore } from '../stores/desktopUpdateStore'
 import { isDesktopApp } from '@glean/api-client'
 import { ProfileEditDialog } from '../components/dialogs/ProfileEditDialog'
 import { useTranslation } from '@glean/i18n'
@@ -68,6 +71,11 @@ export default function SettingsPage() {
     useThemeStore()
   const { language, setLanguage } = useLanguageStore()
   const { apiUrl: desktopServerUrl } = useServerConfigStore()
+  const isDesktop = isDesktopApp()
+  const desktopUpdateStatus = useDesktopUpdateStore((store) => store.status)
+  const desktopCurrentVersion = useDesktopUpdateStore((store) => store.currentVersion)
+  const isDesktopUpdateInitialized = useDesktopUpdateStore((store) => store.isInitialized)
+  const hasDesktopUpdate = isDesktop && desktopUpdateStatus === 'available'
   const [isSaving, setIsSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
   const [profileSaved, setProfileSaved] = useState<'name' | 'password' | null>(null)
@@ -503,9 +511,25 @@ export default function SettingsPage() {
       icon: Key,
       render: () => <APITokensTab />,
     },
+    ...(isDesktop
+      ? [
+          {
+            id: 'updates',
+            label: t('tabs.updates'),
+            description: t('updates.desc'),
+            icon: RefreshCw,
+            render: () => <UpdatesTab />,
+            hasIndicator: hasDesktopUpdate,
+          },
+        ]
+      : []),
   ]
   const section = sections.find(({ id }) => id === sectionId)
-  const version = t('version', { version: import.meta.env.VITE_APP_VERSION || 'dev' })
+  const displayVersion =
+    isDesktop && isDesktopUpdateInitialized
+      ? desktopCurrentVersion
+      : import.meta.env.VITE_APP_VERSION || 'dev'
+  const version = t('version', { version: displayVersion })
 
   if (!isWideLayout) {
     return (
@@ -545,15 +569,21 @@ export default function SettingsPage() {
                   aria-label={t('title')}
                   className="border-border bg-card divide-border divide-y overflow-hidden rounded-xl border"
                 >
-                  {sections.map(({ id, label, description, icon: Icon }) => (
+                  {sections.map(({ id, label, description, icon: Icon, hasIndicator }) => (
                     <Link
                       key={id}
                       to={`?section=${id}`}
                       state={{ fromSettingsOverview: true }}
                       className="hover:bg-accent focus-visible:bg-accent flex min-h-16 items-center gap-3 px-3 py-2.5 outline-none sm:px-4"
                     >
-                      <span className="bg-primary/10 text-primary flex size-9 shrink-0 items-center justify-center rounded-lg">
+                      <span className="bg-primary/10 text-primary relative flex size-9 shrink-0 items-center justify-center rounded-lg">
                         <Icon className="size-4" />
+                        {hasIndicator && (
+                          <span
+                            aria-hidden="true"
+                            className="bg-primary ring-card absolute -top-0.5 -right-0.5 size-2 rounded-full ring-2"
+                          />
+                        )}
                       </span>
                       <span className="min-w-0 flex-1">
                         <span className="text-foreground block text-sm font-semibold">{label}</span>
@@ -592,14 +622,20 @@ export default function SettingsPage() {
       >
         <div className="border-border/50 from-muted/30 to-muted/10 w-56 shrink-0 overflow-y-auto border-r bg-gradient-to-br">
           <TabsList variant="underline" className="w-full gap-1 p-3">
-            {sections.map(({ id, label, icon: Icon }) => (
+            {sections.map(({ id, label, icon: Icon, hasIndicator }) => (
               <TabsTab
                 key={id}
                 value={id}
                 className="hover:bg-accent/80 data-active:bg-primary/10 data-active:text-primary w-full flex-none justify-start gap-2.5 px-3 py-2.5"
               >
                 <Icon className="size-4" />
-                {label}
+                <span>{label}</span>
+                {hasIndicator && (
+                  <span
+                    aria-hidden="true"
+                    className="bg-primary ml-auto size-2 shrink-0 rounded-full"
+                  />
+                )}
               </TabsTab>
             ))}
           </TabsList>

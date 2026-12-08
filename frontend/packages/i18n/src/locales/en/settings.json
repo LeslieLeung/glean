@@ -7,7 +7,8 @@
     "reading": "Reading",
     "readLater": "Read Later",
     "manageFeeds": "Manage Feeds",
-    "apiTokens": "API Tokens"
+    "apiTokens": "API Tokens",
+    "updates": "Updates"
   },
   "profile": {
     "title": "Profile",
@@ -312,6 +313,47 @@
         "note": "Use HTTPS when connecting to a remote Glean instance. Your API key stays stored locally in the browser."
       }
     }
+  },
+  "updates": {
+    "title": "Updates",
+    "desc": "Check for desktop app updates and choose your release channel",
+    "currentVersion": "Current Version",
+    "lastChecked": "Last checked: {{time}}",
+    "neverChecked": "Not checked yet",
+    "channelTitle": "Update Channel",
+    "channelDesc": "Choose which versions the desktop app checks for. Stable is selected by default.",
+    "channels": {
+      "stable": {
+        "title": "Stable",
+        "badge": "Recommended",
+        "desc": "Receive tested, stable releases only."
+      },
+      "prerelease": {
+        "title": "Alpha / Beta",
+        "badge": "Pre-release",
+        "desc": "Get early access to new features in alpha and beta builds. May be less stable."
+      }
+    },
+    "actions": {
+      "checkForUpdates": "Check for Updates",
+      "checkAgain": "Check Again",
+      "checking": "Checking...",
+      "download": "Download Update",
+      "downloadAndInstall": "Download & Install",
+      "downloading": "Downloading...",
+      "viewReleaseNotes": "View release on GitHub"
+    },
+    "status": {
+      "upToDateTitle": "You're up to date",
+      "upToDateDesc": "Glean {{version}} is the latest version on the {{channel}} channel.",
+      "availableTitle": "Version {{version}} is available",
+      "availableDesc": "A new version is ready to download.",
+      "availableDescWithDate": "Released on {{date}}. Ready to download.",
+      "downloadingTitle": "Downloading {{version}}...",
+      "errorTitle": "Update check failed",
+      "errorFallback": "Could not check for updates. Please try again later."
+    },
+    "viewReleases": "View all releases on GitHub"
   },
   "version": "Glean v{{version}}"
 }

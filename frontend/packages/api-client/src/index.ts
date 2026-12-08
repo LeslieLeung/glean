@@ -15,6 +15,7 @@ export {
   type DesktopBridge,
   type DesktopFetchFn,
   type DesktopPlatformInfo,
+  type DesktopUpdateChannel,
   type DesktopUpdateInfo,
   type OidcCallbackResult,
   type ServerHealthResult,

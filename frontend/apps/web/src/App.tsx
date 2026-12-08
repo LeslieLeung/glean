@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { Layout } from './components/Layout'
+import { DesktopUpdatesHost } from './components/DesktopUpdatesHost'
 import { ServerSetupPage } from './components/ServerSetupPage'
 import { useAuthStore } from './stores/authStore'
 import { useServerConfigStore } from './stores/serverConfigStore'
@@ -80,45 +81,51 @@ function App() {
     })
   }, [isServerInitialized, isServerConfigured, loadUser])
 
+  let content: React.ReactNode
   if (!isServerInitialized || !isAuthInitialized) {
-    return <LoadingSpinner />
-  }
+    content = <LoadingSpinner />
+  } else if (isDesktopApp() && !isServerConfigured) {
+    // First-run desktop onboarding: ask for backend server before login
+    content = <ServerSetupPage />
+  } else {
+    content = (
+      <Suspense fallback={<LoadingSpinner />}>
+        <Routes>
+          {/* Public routes */}
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route path="/auth/callback" element={<AuthCallbackPage />} />
+          <Route path="/docs/api" element={<ApiDocsPage />} />
 
-  // First-run desktop onboarding: ask for backend server before login
-  if (isDesktopApp() && !isServerConfigured) {
-    return <ServerSetupPage />
+          {/* Protected routes */}
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute>
+                <Layout />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<Navigate to="/reader?view=smart&tab=unread" replace />} />
+            <Route path="reader" element={<ReaderPage />} />
+            <Route path="subscriptions" element={<SubscriptionsPage />} />
+            <Route path="bookmarks" element={<BookmarksPage />} />
+            <Route path="preference" element={<PreferencePage />} />
+            <Route path="settings" element={<SettingsPage />} />
+          </Route>
+
+          {/* 404 fallback */}
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    )
   }
 
   return (
-    <Suspense fallback={<LoadingSpinner />}>
-      <Routes>
-        {/* Public routes */}
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/register" element={<RegisterPage />} />
-        <Route path="/auth/callback" element={<AuthCallbackPage />} />
-        <Route path="/docs/api" element={<ApiDocsPage />} />
-
-        {/* Protected routes */}
-        <Route
-          path="/"
-          element={
-            <ProtectedRoute>
-              <Layout />
-            </ProtectedRoute>
-          }
-        >
-          <Route index element={<Navigate to="/reader?view=smart&tab=unread" replace />} />
-          <Route path="reader" element={<ReaderPage />} />
-          <Route path="subscriptions" element={<SubscriptionsPage />} />
-          <Route path="bookmarks" element={<BookmarksPage />} />
-          <Route path="preference" element={<PreferencePage />} />
-          <Route path="settings" element={<SettingsPage />} />
-        </Route>
-
-        {/* 404 fallback */}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </Suspense>
+    <>
+      <DesktopUpdatesHost />
+      {content}
+    </>
   )
 }
 

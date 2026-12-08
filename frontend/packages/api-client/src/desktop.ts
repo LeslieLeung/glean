@@ -30,11 +30,19 @@ export interface OidcCallbackResult {
   cancelled?: boolean
 }
 
+export type DesktopUpdateChannel = 'stable' | 'prerelease'
+
 export interface DesktopUpdateInfo {
   available: boolean
+  channel?: DesktopUpdateChannel
+  currentVersion?: string
   version?: string
+  isPrerelease?: boolean
   date?: string
   body?: string | null
+  releaseUrl?: string
+  downloadUrl?: string
+  canAutoInstall?: boolean
   isDev?: boolean
   error?: string
 }
@@ -74,10 +82,13 @@ export interface DesktopBridge {
   fetch?: DesktopFetchFn
 
   /** Optional auto-updater hooks */
-  checkForUpdates?: () => Promise<DesktopUpdateInfo>
+  getUpdateChannel?: () => Promise<DesktopUpdateChannel>
+  setUpdateChannel?: (channel: DesktopUpdateChannel) => Promise<DesktopUpdateChannel>
+  checkForUpdates?: (channel?: DesktopUpdateChannel) => Promise<DesktopUpdateInfo>
   downloadAndInstallUpdate?: (
     onProgress?: (progress: { downloaded: number; total?: number }) => void
   ) => Promise<{ success: boolean; error?: string }>
+  onOpenUpdatesSettings?: (callback: () => void) => () => void
 }
 
 let activeBridge: DesktopBridge | null = null
