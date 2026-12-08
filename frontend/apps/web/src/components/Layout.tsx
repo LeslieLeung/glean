@@ -70,8 +70,6 @@ export function Layout() {
 
   // Detect if running on macOS desktop shell (for overlay traffic lights)
   const [isMacDesktop, setIsMacDesktop] = useState(false)
-  const initializeDesktopUpdates = useDesktopUpdateStore((store) => store.initialize)
-  const checkDesktopUpdates = useDesktopUpdateStore((store) => store.checkForUpdates)
   const desktopUpdateStatus = useDesktopUpdateStore((store) => store.status)
   const hasDesktopUpdate = Boolean(getDesktopBridge()) && desktopUpdateStatus === 'available'
 
@@ -89,23 +87,6 @@ export function Layout() {
     }
     void checkPlatform()
   }, [])
-
-  useEffect(() => {
-    const bridge = getDesktopBridge()
-    if (!bridge) {
-      return undefined
-    }
-    void initializeDesktopUpdates({ backgroundCheck: true })
-    const unsubscribeMenu =
-      bridge.onOpenUpdatesSettings?.(() => {
-        navigate('/settings?section=updates')
-        void checkDesktopUpdates()
-      }) ?? (() => {})
-
-    return () => {
-      unsubscribeMenu()
-    }
-  }, [initializeDesktopUpdates, checkDesktopUpdates, navigate])
 
   // Sidebar resize state
   const [sidebarWidth, setSidebarWidth] = useState(() => {

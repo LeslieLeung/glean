@@ -1,7 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, useLocation } from 'react-router-dom'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   registerDesktopBridge,
@@ -9,10 +9,12 @@ import {
   type DesktopUpdateChannel,
   type DesktopUpdateInfo,
 } from '@glean/api-client'
+import { DesktopUpdatesHost } from '../../components/DesktopUpdatesHost'
 import { UpdatesTab } from '../../components/tabs/UpdatesTab'
 import SettingsPage from '../../pages/SettingsPage'
 import { useAuthStore } from '../../stores/authStore'
 import { useDesktopUpdateStore } from '../../stores/desktopUpdateStore'
+import { useServerConfigStore } from '../../stores/serverConfigStore'
 import { createMockUser } from '../helpers/mockData'
 
 vi.mock('@glean/i18n', () => ({
@@ -326,5 +328,89 @@ describe('UpdatesTab & SettingsPage Tauri desktop updates', () => {
     expect(useDesktopUpdateStore.getState().status).toBe('error')
     expect(useDesktopUpdateStore.getState().error).toBe('Disk write failed')
     expect(checkForUpdates).not.toHaveBeenCalled()
+  })
+
+  it('opens an unauthenticated update dialog when native menu fires during login or server setup', async () => {
+    let triggerNativeMenu: (() => void) | null = null
+    const bridge = createMockBridge({
+      onOpenUpdatesSettings: vi.fn((cb) => {
+        triggerNativeMenu = cb
+        return () => {
+          triggerNativeMenu = null
+        }
+      }),
+      checkForUpdates: vi.fn().mockResolvedValue({
+        available: true,
+        channel: 'stable',
+        currentVersion: '0.3.1',
+        version: '0.3.2',
+        isPrerelease: false,
+      }),
+    })
+    registerDesktopBridge(bridge)
+    useAuthStore.setState({ user: null, isAuthenticated: false })
+    useServerConfigStore.setState({ isConfigured: false, isInitialized: true, apiUrl: null })
+
+    render(
+      <MemoryRouter initialEntries={['/login']}>
+        <DesktopUpdatesHost />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => expect(bridge.onOpenUpdatesSettings).toHaveBeenCalledTimes(1))
+    expect(screen.queryByRole('dialog')).toBeNull()
+
+    act(() => {
+      triggerNativeMenu?.()
+    })
+
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(bridge.checkForUpdates).toHaveBeenCalledWith('stable')
+      expect(screen.getByText(/updates.status.availableTitle/)).toBeInTheDocument()
+    })
+  })
+
+  it('navigates to settings updates section when native menu fires while authenticated', async () => {
+    let triggerNativeMenu: (() => void) | null = null
+    const bridge = createMockBridge({
+      onOpenUpdatesSettings: vi.fn((cb) => {
+        triggerNativeMenu = cb
+        return () => {
+          triggerNativeMenu = null
+        }
+      }),
+    })
+    registerDesktopBridge(bridge)
+    useAuthStore.setState({ user: createMockUser(), isAuthenticated: true })
+    useServerConfigStore.setState({
+      isConfigured: true,
+      isInitialized: true,
+      apiUrl: 'https://glean.example.com',
+    })
+
+    function LocationSpy() {
+      const loc = useLocation()
+      return <div data-testid="location">{`${loc.pathname}${loc.search}`}</div>
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/reader']}>
+        <DesktopUpdatesHost />
+        <LocationSpy />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => expect(bridge.onOpenUpdatesSettings).toHaveBeenCalledTimes(1))
+
+    act(() => {
+      triggerNativeMenu?.()
+    })
+
+    await waitFor(() => {
+      expect(screen.getByTestId('location').textContent).toBe('/settings?section=updates')
+      expect(screen.queryByRole('dialog')).toBeNull()
+      expect(bridge.checkForUpdates).toHaveBeenCalledWith('stable')
+    })
   })
 })
