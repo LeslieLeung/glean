@@ -140,11 +140,20 @@ export function UpdatesTab() {
           <div className="flex flex-wrap items-center gap-2">
             {status === 'available' && (
               <>
-                <Button variant="outline" size="sm" onClick={() => void checkForUpdates()}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={isSwitchingChannel}
+                  onClick={() => void checkForUpdates()}
+                >
                   <RefreshCw className="mr-1.5 h-4 w-4" />
                   {t('updates.actions.checkAgain')}
                 </Button>
-                <Button size="sm" onClick={() => void installOrDownloadUpdate()}>
+                <Button
+                  size="sm"
+                  disabled={isSwitchingChannel}
+                  onClick={() => void installOrDownloadUpdate()}
+                >
                   <Download className="mr-1.5 h-4 w-4" />
                   {updateInfo?.canAutoInstall
                     ? t('updates.actions.downloadAndInstall')
@@ -168,7 +177,11 @@ export function UpdatesTab() {
             )}
 
             {(status === 'idle' || status === 'not-available' || status === 'error') && (
-              <Button size="sm" onClick={() => void checkForUpdates()}>
+              <Button
+                size="sm"
+                disabled={isSwitchingChannel}
+                onClick={() => void checkForUpdates()}
+              >
                 <RefreshCw className="mr-1.5 h-4 w-4" />
                 {t('updates.actions.checkForUpdates')}
               </Button>

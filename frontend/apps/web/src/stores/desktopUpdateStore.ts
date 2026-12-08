@@ -45,8 +45,11 @@ const INITIAL_DATA = {
   isSwitchingChannel: false,
 }
 
+let resetGeneration = 0
 let requestSequence = 0
 let initializePromise: Promise<void> | null = null
+let pendingChannelSwitch: Promise<boolean> | null = null
+let pendingCheck: Promise<void> | null = null
 
 export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) => ({
   ...INITIAL_DATA,
@@ -64,6 +67,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
       return
     }
 
+    const gen = resetGeneration
     const generation = requestSequence
     initializePromise = (async () => {
       try {
@@ -72,7 +76,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
           bridge.getUpdateChannel ? bridge.getUpdateChannel() : Promise.resolve('stable' as const),
         ])
 
-        if (generation !== requestSequence) {
+        if (gen !== resetGeneration || generation !== requestSequence) {
           return
         }
 
@@ -95,7 +99,9 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
           void get().checkForUpdates({ silent: true })
         }
       } finally {
-        initializePromise = null
+        if (gen === resetGeneration) {
+          initializePromise = null
+        }
       }
     })()
 
@@ -109,42 +115,58 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
     }
 
     const { status, isSwitchingChannel, channel: currentChannel } = get()
-    if (isSwitchingChannel || status === 'checking' || status === 'downloading') {
+    if (
+      isSwitchingChannel ||
+      pendingChannelSwitch ||
+      pendingCheck ||
+      status === 'checking' ||
+      status === 'downloading'
+    ) {
       return
     }
     if (channel === currentChannel) {
       return
     }
 
-    const nextSeq = ++requestSequence
+    const gen = resetGeneration
+    requestSequence += 1
     set({ isSwitchingChannel: true, error: null })
-    try {
-      const savedChannel = bridge.setUpdateChannel
-        ? await bridge.setUpdateChannel(channel)
-        : channel
-      if (nextSeq !== requestSequence) {
-        return
+
+    const switchPromise = (async (): Promise<boolean> => {
+      try {
+        const savedChannel = bridge.setUpdateChannel
+          ? await bridge.setUpdateChannel(channel)
+          : channel
+        if (gen !== resetGeneration) {
+          return false
+        }
+        set({
+          channel: savedChannel,
+          status: 'idle',
+          updateInfo: null,
+          downloadProgress: null,
+          error: null,
+        })
+        return true
+      } catch (error) {
+        if (gen !== resetGeneration) {
+          return false
+        }
+        set({
+          status: 'error',
+          error: error instanceof Error ? error.message : String(error),
+        })
+        return false
+      } finally {
+        if (gen === resetGeneration) {
+          pendingChannelSwitch = null
+          set({ isSwitchingChannel: false })
+        }
       }
-      set({
-        channel: savedChannel,
-        status: 'idle',
-        updateInfo: null,
-        downloadProgress: null,
-        error: null,
-      })
-    } catch (error) {
-      if (nextSeq !== requestSequence) {
-        return
-      }
-      set({
-        status: 'error',
-        error: error instanceof Error ? error.message : String(error),
-      })
-    } finally {
-      if (nextSeq === requestSequence) {
-        set({ isSwitchingChannel: false })
-      }
-    }
+    })()
+
+    pendingChannelSwitch = switchPromise
+    await switchPromise
   },
 
   checkForUpdates: async (options) => {
@@ -153,83 +175,112 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
       return
     }
 
-    const { status, channel } = get()
-    if (status === 'checking' || status === 'downloading') {
+    if (pendingCheck) {
+      await pendingCheck
       return
     }
 
-    const nextSeq = ++requestSequence
-    if (!options?.silent) {
-      set({
-        status: 'checking',
-        error: null,
-        downloadProgress: null,
-      })
-    }
+    const gen = resetGeneration
+    const runCheck = (async () => {
+      try {
+        if (initializePromise) {
+          await initializePromise
+          if (gen !== resetGeneration) {
+            return
+          }
+        }
 
-    try {
-      const result = await bridge.checkForUpdates(channel)
-      if (nextSeq !== requestSequence) {
-        return
-      }
+        if (pendingChannelSwitch) {
+          const switched = await pendingChannelSwitch
+          if (gen !== resetGeneration || !switched) {
+            return
+          }
+        }
 
-      const nowIso = new Date().toISOString()
-      const currentVersion = result.currentVersion || get().currentVersion
-
-      if (result.error) {
-        if (options?.silent) {
+        const { status, channel, isSwitchingChannel } = get()
+        if (isSwitchingChannel || status === 'checking' || status === 'downloading') {
           return
         }
+
+        const nextSeq = ++requestSequence
+        if (!options?.silent) {
+          set({
+            status: 'checking',
+            error: null,
+            downloadProgress: null,
+          })
+        }
+
+        const result = await bridge.checkForUpdates!(channel)
+        if (gen !== resetGeneration || nextSeq !== requestSequence) {
+          return
+        }
+
+        const nowIso = new Date().toISOString()
+        const currentVersion = result.currentVersion || get().currentVersion
+
+        if (result.error) {
+          if (options?.silent) {
+            return
+          }
+          set({
+            status: 'error',
+            currentVersion,
+            lastCheckedAt: nowIso,
+            updateInfo: null,
+            downloadProgress: null,
+            error: result.error,
+          })
+          return
+        }
+
+        if (result.available && result.version) {
+          set({
+            status: 'available',
+            currentVersion,
+            lastCheckedAt: nowIso,
+            updateInfo: result,
+            downloadProgress: null,
+            error: null,
+          })
+          return
+        }
+
+        if (options?.silent) {
+          set({
+            currentVersion,
+            lastCheckedAt: nowIso,
+          })
+          return
+        }
+
         set({
-          status: 'error',
+          status: 'not-available',
           currentVersion,
           lastCheckedAt: nowIso,
           updateInfo: null,
           downloadProgress: null,
-          error: result.error,
-        })
-        return
-      }
-
-      if (result.available && result.version) {
-        set({
-          status: 'available',
-          currentVersion,
-          lastCheckedAt: nowIso,
-          updateInfo: result,
-          downloadProgress: null,
           error: null,
         })
-        return
-      }
-
-      if (options?.silent) {
+      } catch (error) {
+        if (gen !== resetGeneration || options?.silent) {
+          return
+        }
         set({
-          currentVersion,
-          lastCheckedAt: nowIso,
+          status: 'error',
+          lastCheckedAt: new Date().toISOString(),
+          downloadProgress: null,
+          error: error instanceof Error ? error.message : String(error),
         })
-        return
+      } finally {
+        if (gen === resetGeneration) {
+          pendingCheck = null
+        }
       }
+    })()
 
-      set({
-        status: 'not-available',
-        currentVersion,
-        lastCheckedAt: nowIso,
-        updateInfo: null,
-        downloadProgress: null,
-        error: null,
-      })
-    } catch (error) {
-      if (nextSeq !== requestSequence || options?.silent) {
-        return
-      }
-      set({
-        status: 'error',
-        lastCheckedAt: new Date().toISOString(),
-        downloadProgress: null,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    }
+    pendingCheck = runCheck
+    await runCheck
   },
 
   installOrDownloadUpdate: async () => {
@@ -240,6 +291,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
     }
 
     if (updateInfo.canAutoInstall && bridge.downloadAndInstallUpdate) {
+      const gen = resetGeneration
       const nextSeq = ++requestSequence
       set({
         status: 'downloading',
@@ -248,11 +300,11 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
       })
       try {
         const result = await bridge.downloadAndInstallUpdate((progress) => {
-          if (nextSeq === requestSequence) {
+          if (gen === resetGeneration && nextSeq === requestSequence) {
             set({ downloadProgress: progress })
           }
         })
-        if (nextSeq !== requestSequence) {
+        if (gen !== resetGeneration || nextSeq !== requestSequence) {
           return
         }
         if (!result.success) {
@@ -263,7 +315,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
           })
         }
       } catch (error) {
-        if (nextSeq !== requestSequence) {
+        if (gen !== resetGeneration || nextSeq !== requestSequence) {
           return
         }
         set({
@@ -297,8 +349,11 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
   },
 
   reset: () => {
+    resetGeneration += 1
     requestSequence += 1
     initializePromise = null
+    pendingChannelSwitch = null
+    pendingCheck = null
     set({ ...INITIAL_DATA })
   },
 }))

@@ -7,6 +7,8 @@ use url::Url;
 use crate::security::is_safe_external_url;
 use crate::storage::UpdateChannel;
 
+pub const GITHUB_LATEST_RELEASE_API_URL: &str =
+    "https://api.github.com/repos/LeslieLeung/glean/releases/latest";
 pub const GITHUB_RELEASES_API_URL: &str =
     "https://api.github.com/repos/LeslieLeung/glean/releases?per_page=30";
 pub const GITHUB_RELEASES_PAGE_URL: &str = "https://github.com/LeslieLeung/glean/releases";
@@ -255,8 +257,9 @@ pub fn evaluate_releases(
     }
 }
 
-pub async fn check_github_updates_from_url(
-    endpoint: &str,
+pub async fn check_github_updates_from_endpoints(
+    latest_release_endpoint: &str,
+    releases_list_endpoint: &str,
     current_version: &str,
     channel: UpdateChannel,
     os: &str,
@@ -278,6 +281,13 @@ pub async fn check_github_updates_from_url(
         }
     };
 
+    // For Stable, query GitHub's dedicated `/releases/latest` endpoint so that
+    // arbitrarily many prereleases never push the latest stable release off page 1.
+    let endpoint = match channel {
+        UpdateChannel::Stable => latest_release_endpoint,
+        UpdateChannel::Prerelease => releases_list_endpoint,
+    };
+
     let response = match client
         .get(endpoint)
         .header("Accept", "application/vnd.github+json")
@@ -294,6 +304,11 @@ pub async fn check_github_updates_from_url(
         }
     };
 
+    // GitHub returns 404 from `/releases/latest` when no stable release exists yet.
+    if channel == UpdateChannel::Stable && response.status() == reqwest::StatusCode::NOT_FOUND {
+        return evaluate_releases(&[], current_version, channel, os, arch, can_auto_install);
+    }
+
     if !response.status().is_success() {
         return UpdateCheckResult::error(
             channel,
@@ -302,15 +317,27 @@ pub async fn check_github_updates_from_url(
         );
     }
 
-    let releases = match response.json::<Vec<GitHubRelease>>().await {
-        Ok(releases) => releases,
-        Err(err) => {
-            return UpdateCheckResult::error(
-                channel,
-                current_version,
-                format!("Failed to parse release metadata: {err}"),
-            );
-        }
+    let releases = match channel {
+        UpdateChannel::Stable => match response.json::<GitHubRelease>().await {
+            Ok(release) => vec![release],
+            Err(err) => {
+                return UpdateCheckResult::error(
+                    channel,
+                    current_version,
+                    format!("Failed to parse release metadata: {err}"),
+                );
+            }
+        },
+        UpdateChannel::Prerelease => match response.json::<Vec<GitHubRelease>>().await {
+            Ok(releases) => releases,
+            Err(err) => {
+                return UpdateCheckResult::error(
+                    channel,
+                    current_version,
+                    format!("Failed to parse release metadata: {err}"),
+                );
+            }
+        },
     };
 
     evaluate_releases(
@@ -330,7 +357,8 @@ pub async fn check_github_updates(
     arch: &str,
     can_auto_install: bool,
 ) -> UpdateCheckResult {
-    check_github_updates_from_url(
+    check_github_updates_from_endpoints(
+        GITHUB_LATEST_RELEASE_API_URL,
         GITHUB_RELEASES_API_URL,
         current_version,
         channel,
@@ -538,7 +566,58 @@ mod tests {
     }
 
     #[test]
-    fn fetches_and_evaluates_releases_over_http() {
+    fn stable_channel_uses_latest_release_endpoint_even_beyond_first_page() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let handle = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+                assert!(
+                    request.starts_with("GET /releases/latest "),
+                    "expected /releases/latest request, got: {request}"
+                );
+                let body = r#"{
+                    "tag_name": "v0.3.2",
+                    "draft": false,
+                    "prerelease": false,
+                    "published_at": "2026-12-06T09:00:00Z",
+                    "body": "Stable release",
+                    "html_url": "https://github.com/LeslieLeung/glean/releases/tag/v0.3.2",
+                    "assets": []
+                }"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        let latest_url = format!("http://127.0.0.1:{}/releases/latest", addr.port());
+        let list_url = format!("http://127.0.0.1:{}/releases", addr.port());
+        let result = tauri::async_runtime::block_on(check_github_updates_from_endpoints(
+            &latest_url,
+            &list_url,
+            "0.3.1",
+            UpdateChannel::Stable,
+            "linux",
+            "x86_64",
+            false,
+        ));
+        handle.join().unwrap();
+
+        assert!(result.available);
+        assert_eq!(result.version.as_deref(), Some("0.3.2"));
+        assert!(!result.is_prerelease);
+        assert!(result.error.is_none());
+    }
+
+    #[test]
+    fn stable_channel_treats_404_latest_release_as_no_update_available() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
 
@@ -546,6 +625,48 @@ mod tests {
             if let Ok((mut stream, _)) = listener.accept() {
                 let mut buf = [0u8; 1024];
                 let _ = stream.read(&mut buf);
+                let body = r#"{"message":"Not Found"}"#;
+                let response = format!(
+                    "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+
+        let latest_url = format!("http://127.0.0.1:{}/releases/latest", addr.port());
+        let list_url = format!("http://127.0.0.1:{}/releases", addr.port());
+        let result = tauri::async_runtime::block_on(check_github_updates_from_endpoints(
+            &latest_url,
+            &list_url,
+            "0.3.1",
+            UpdateChannel::Stable,
+            "linux",
+            "x86_64",
+            false,
+        ));
+        handle.join().unwrap();
+
+        assert!(!result.available);
+        assert!(result.version.is_none());
+        assert!(result.error.is_none());
+    }
+
+    #[test]
+    fn prerelease_channel_uses_releases_list_endpoint_over_http() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+
+        let handle = thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+                assert!(
+                    request.starts_with("GET /releases "),
+                    "expected /releases request, got: {request}"
+                );
                 let body = r#"[
                     {
                         "tag_name": "v0.4.0-alpha.1",
@@ -575,11 +696,13 @@ mod tests {
             }
         });
 
-        let url = format!("http://127.0.0.1:{}/releases", addr.port());
-        let result = tauri::async_runtime::block_on(check_github_updates_from_url(
-            &url,
+        let latest_url = format!("http://127.0.0.1:{}/releases/latest", addr.port());
+        let list_url = format!("http://127.0.0.1:{}/releases", addr.port());
+        let result = tauri::async_runtime::block_on(check_github_updates_from_endpoints(
+            &latest_url,
+            &list_url,
             "0.3.1",
-            UpdateChannel::Stable,
+            UpdateChannel::Prerelease,
             "linux",
             "x86_64",
             false,
@@ -587,8 +710,8 @@ mod tests {
         handle.join().unwrap();
 
         assert!(result.available);
-        assert_eq!(result.version.as_deref(), Some("0.3.2"));
-        assert!(!result.is_prerelease);
+        assert_eq!(result.version.as_deref(), Some("0.4.0-alpha.1"));
+        assert!(result.is_prerelease);
         assert!(result.error.is_none());
     }
 }

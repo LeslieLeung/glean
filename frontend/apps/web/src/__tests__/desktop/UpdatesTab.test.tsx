@@ -239,4 +239,92 @@ describe('UpdatesTab & SettingsPage Tauri desktop updates', () => {
     expect(await screen.findByText('updates.status.errorTitle')).toBeInTheDocument()
     expect(screen.getByText('GitHub rate limit exceeded')).toBeInTheDocument()
   })
+
+  it('serializes update checks triggered while a channel change is pending', async () => {
+    let resolveSwitch!: (channel: DesktopUpdateChannel) => void
+    const setUpdateChannel = vi.fn(
+      () =>
+        new Promise<DesktopUpdateChannel>((resolve) => {
+          resolveSwitch = resolve
+        })
+    )
+    const checkForUpdates = vi.fn(async (channel?: DesktopUpdateChannel) => ({
+      available: true,
+      channel: channel ?? 'stable',
+      currentVersion: '0.3.1',
+      version: '0.3.2-alpha.1',
+      isPrerelease: true,
+    }))
+
+    const bridge = createMockBridge({
+      setUpdateChannel,
+      checkForUpdates,
+    })
+    registerDesktopBridge(bridge)
+
+    render(<UpdatesTab />)
+    await waitFor(() => expect(bridge.getUpdateChannel).toHaveBeenCalled())
+
+    const stableRadio = screen.getByRole('radio', { name: /updates.channels.stable.title/ })
+    const prereleaseRadio = screen.getByRole('radio', { name: /updates.channels.prerelease.title/ })
+    const checkButton = screen.getByRole('button', { name: /updates.actions.checkForUpdates/ })
+
+    // Start switching channel (kept pending)
+    fireEvent.click(prereleaseRadio)
+
+    await waitFor(() => {
+      expect(useDesktopUpdateStore.getState().isSwitchingChannel).toBe(true)
+      expect(stableRadio).toBeDisabled()
+      expect(prereleaseRadio).toBeDisabled()
+      expect(checkButton).toBeDisabled()
+    })
+
+    // Trigger checkForUpdates while switch is pending (e.g. from native app menu)
+    const pendingCheckPromise = useDesktopUpdateStore.getState().checkForUpdates()
+    expect(checkForUpdates).not.toHaveBeenCalled()
+
+    // Complete channel switch
+    resolveSwitch('prerelease')
+    await pendingCheckPromise
+
+    await waitFor(() => {
+      expect(useDesktopUpdateStore.getState().isSwitchingChannel).toBe(false)
+      expect(useDesktopUpdateStore.getState().channel).toBe('prerelease')
+      expect(checkForUpdates).toHaveBeenCalledTimes(1)
+      expect(checkForUpdates).toHaveBeenCalledWith('prerelease')
+      expect(stableRadio).not.toBeDisabled()
+      expect(prereleaseRadio).toHaveAttribute('aria-checked', 'true')
+    })
+  })
+
+  it('clears switching state and does not run a queued check if channel switch fails', async () => {
+    let rejectSwitch!: (err: Error) => void
+    const setUpdateChannel = vi.fn(
+      () =>
+        new Promise<DesktopUpdateChannel>((_resolve, reject) => {
+          rejectSwitch = reject
+        })
+    )
+    const checkForUpdates = vi.fn()
+
+    const bridge = createMockBridge({
+      setUpdateChannel,
+      checkForUpdates,
+    })
+    registerDesktopBridge(bridge)
+
+    await useDesktopUpdateStore.getState().initialize()
+
+    const switchPromise = useDesktopUpdateStore.getState().setChannel('prerelease')
+    const queuedCheckPromise = useDesktopUpdateStore.getState().checkForUpdates()
+
+    rejectSwitch(new Error('Disk write failed'))
+    await Promise.all([switchPromise, queuedCheckPromise])
+
+    expect(useDesktopUpdateStore.getState().isSwitchingChannel).toBe(false)
+    expect(useDesktopUpdateStore.getState().channel).toBe('stable')
+    expect(useDesktopUpdateStore.getState().status).toBe('error')
+    expect(useDesktopUpdateStore.getState().error).toBe('Disk write failed')
+    expect(checkForUpdates).not.toHaveBeenCalled()
+  })
 })
