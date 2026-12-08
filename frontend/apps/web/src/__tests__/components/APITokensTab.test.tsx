@@ -253,4 +253,48 @@ describe('APITokensTab', () => {
     expect(screen.getByText('2027年6月1日')).toBeInTheDocument()
     expect(screen.getAllByText(/小时前/).length).toBeGreaterThan(0)
   })
+
+  it('copies and previews English agent instructions and links to API docs in the Ingest API tab', async () => {
+    useServerConfigStore.setState({ apiUrl: 'https://glean.example.org' })
+    renderTab()
+    await screen.findByText('Claude Desktop')
+
+    // Connection Guides header links to the unified API docs page
+    const headerDocsLink = screen.getByRole('link', { name: 'apiTokens.guides.apiDocs' })
+    expect(headerDocsLink).toHaveAttribute('href', '/docs/api')
+
+    // Switch to Ingest API tab
+    fireEvent.click(screen.getByRole('tab', { name: 'apiTokens.guides.tabs.ingest' }))
+    expect(
+      await screen.findByText('https://glean.example.org/api/ingest/entries')
+    ).toBeInTheDocument()
+
+    // Full instruction text is hidden inline by default
+    expect(
+      screen.queryByText(/You can push articles, summaries, or digests/i)
+    ).not.toBeInTheDocument()
+
+    // Copy instruction for agents button copies English prompt pointing to /api/ingest/llms.txt
+    fireEvent.click(
+      screen.getByRole('button', { name: 'apiTokens.guides.ingest.copyAgentInstruction' })
+    )
+    await waitFor(() =>
+      expect(writeTextMock).toHaveBeenCalledWith(
+        expect.stringContaining('https://glean.example.org/api/ingest/llms.txt')
+      )
+    )
+    expect(writeTextMock).toHaveBeenCalledWith(
+      expect.stringContaining('https://glean.example.org/api/ingest')
+    )
+
+    // Preview button opens dialog showing the exact instruction and llms.txt link
+    fireEvent.click(
+      screen.getByRole('button', { name: 'apiTokens.guides.ingest.previewAgentInstruction' })
+    )
+    expect(await screen.findByText('apiTokens.guides.ingest.agentPreviewTitle')).toBeInTheDocument()
+    expect(screen.getByText(/You can push articles, summaries, or digests/i)).toBeInTheDocument()
+    expect(
+      screen.getByRole('link', { name: 'apiTokens.guides.ingest.openLlmsTxt' })
+    ).toHaveAttribute('href', 'https://glean.example.org/api/ingest/llms.txt')
+  })
 })

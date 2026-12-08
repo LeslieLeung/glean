@@ -22,6 +22,8 @@ const BookmarksPage = lazy(() => import('./pages/BookmarksPage'))
 const PreferencePage = lazy(() => import('./pages/PreferencePage'))
 // Auth callback
 const AuthCallbackPage = lazy(() => import('./pages/AuthCallbackPage'))
+// Public API documentation
+const ApiDocsPage = lazy(() => import('./pages/ApiDocsPage'))
 
 /**
  * Loading spinner component with branding
@@ -93,6 +95,7 @@ function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/register" element={<RegisterPage />} />
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
+          <Route path="/docs/api" element={<ApiDocsPage />} />
 
           {/* Protected routes */}
           <Route

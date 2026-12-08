@@ -1,4 +1,13 @@
-import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { Link, useInRouterContext } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { apiTokenService } from '@glean/api-client'
 import type {
@@ -20,6 +29,14 @@ import {
   Badge,
   Button,
   buttonVariants,
+  Dialog,
+  DialogClose,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
   Input,
   Label,
   Select,
@@ -36,10 +53,14 @@ import {
 } from '@glean/ui'
 import {
   AlertCircle,
+  BookOpen,
   Bot,
   Check,
   Clock,
   Copy,
+  ExternalLink,
+  Eye,
+  FileText,
   Flame,
   Info,
   Key,
@@ -57,6 +78,11 @@ import { useTranslation } from '@glean/i18n'
 import { useAllSubscriptions } from '../../hooks/useSubscriptions'
 import { useAuthStore } from '../../stores/authStore'
 import { useServerConfigStore } from '../../stores/serverConfigStore'
+import {
+  buildIngestAgentInstruction,
+  getApiServerBaseUrl,
+  getIngestLlmsUrl,
+} from '../../utils/apiDocs'
 import { apiErrorMessage } from '../../utils/apiError'
 
 const ALL_SCOPES: APITokenScope[] = [
@@ -336,6 +362,33 @@ function ScopeSelector({
   )
 }
 
+function ApiDocsNavLink({
+  to,
+  className,
+  children,
+}: {
+  to: string
+  className?: string
+  children: ReactNode
+}) {
+  const inRouter = useInRouterContext()
+  const isTauri = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window
+
+  if (inRouter && isTauri) {
+    return (
+      <Link to={to} className={className}>
+        {children}
+      </Link>
+    )
+  }
+
+  return (
+    <a href={to} target="_blank" rel="noopener noreferrer" className={className}>
+      {children}
+    </a>
+  )
+}
+
 /**
  * API Tokens tab component for Settings.
  *
@@ -368,6 +421,7 @@ export function APITokensTab() {
   const desktopServerUrl = useServerConfigStore((state) => state.apiUrl)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [showRevokeDialog, setShowRevokeDialog] = useState(false)
+  const [showAgentPreviewDialog, setShowAgentPreviewDialog] = useState(false)
   const [tokenToRevoke, setTokenToRevoke] = useState<APIToken | null>(null)
   const [editingToken, setEditingToken] = useState<APIToken | null>(null)
 
@@ -398,15 +452,21 @@ export function APITokensTab() {
     [t]
   )
 
-  const serverBaseUrl = (desktopServerUrl || window.location.origin).replace(/\/+$/, '')
+  const serverBaseUrl = getApiServerBaseUrl(desktopServerUrl)
 
   const mcpUrl = `${serverBaseUrl}/mcp/mcp`
   const ingestSingleUrl = `${serverBaseUrl}/api/ingest/entries`
   const ingestByIdUrl = `${serverBaseUrl}/api/ingest/feeds/{feed_id}/entries`
+  const ingestLlmsUrl = getIngestLlmsUrl(serverBaseUrl)
   const freshrssUrl = `${serverBaseUrl}/api/greader.php`
   const feverUrl = `${serverBaseUrl}/api/fever/`
   const readerUsername = user?.email || user?.id || ''
   const isAccountIdLogin = !user?.email && Boolean(user?.id)
+
+  const ingestAgentInstruction = useMemo(
+    () => buildIngestAgentInstruction(serverBaseUrl),
+    [serverBaseUrl]
+  )
 
   const mcpConfigJson = useMemo(
     () =>
@@ -848,11 +908,21 @@ export function APITokensTab() {
         className="border-border/60 bg-card/40 space-y-4 rounded-xl border p-4 sm:p-5"
         aria-labelledby="api-tokens-guides-heading"
       >
-        <div className="space-y-1">
-          <h3 id="api-tokens-guides-heading" className="text-foreground text-base font-semibold">
-            {t('apiTokens.guides.title')}
-          </h3>
-          <p className="text-muted-foreground text-sm">{t('apiTokens.guides.description')}</p>
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1 space-y-1">
+            <h3 id="api-tokens-guides-heading" className="text-foreground text-base font-semibold">
+              {t('apiTokens.guides.title')}
+            </h3>
+            <p className="text-muted-foreground text-sm">{t('apiTokens.guides.description')}</p>
+          </div>
+          <ApiDocsNavLink
+            to="/docs/api"
+            className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'shrink-0')}
+          >
+            <BookOpen />
+            <span>{t('apiTokens.guides.apiDocs')}</span>
+            <ExternalLink className="size-3 opacity-70" />
+          </ApiDocsNavLink>
         </div>
 
         <Tabs defaultValue="mcp" className="gap-4">
@@ -965,6 +1035,50 @@ export function APITokensTab() {
               <p className="text-muted-foreground text-sm">
                 {t('apiTokens.guides.ingest.description')}
               </p>
+            </div>
+
+            <div className="border-border/60 bg-background/60 flex flex-col gap-3 rounded-lg border px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 space-y-0.5">
+                <div className="flex items-center gap-1.5">
+                  <Bot className="text-primary size-4 shrink-0" />
+                  <span className="text-foreground text-xs font-semibold">
+                    {t('apiTokens.guides.ingest.agentTitle')}
+                  </span>
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  {t('apiTokens.guides.ingest.agentDescription')}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="xs"
+                  onClick={() => void copy('ingest-agent-instruction', ingestAgentInstruction)}
+                >
+                  {copiedKey === 'ingest-agent-instruction' ? (
+                    <>
+                      <Check />
+                      <span>{copiedLabel}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy />
+                      <span>{t('apiTokens.guides.ingest.copyAgentInstruction')}</span>
+                    </>
+                  )}
+                </Button>
+                <Button variant="outline" size="xs" onClick={() => setShowAgentPreviewDialog(true)}>
+                  <Eye />
+                  <span>{t('apiTokens.guides.ingest.previewAgentInstruction')}</span>
+                </Button>
+                <ApiDocsNavLink
+                  to="/docs/api#ingest"
+                  className={cn(buttonVariants({ variant: 'ghost', size: 'xs' }))}
+                >
+                  <BookOpen />
+                  <span>{t('apiTokens.guides.apiDocs')}</span>
+                  <ExternalLink className="size-3 opacity-70" />
+                </ApiDocsNavLink>
+              </div>
             </div>
 
             <div className="border-border/60 bg-background/60 divide-border/60 divide-y overflow-hidden rounded-lg border">
@@ -1408,6 +1522,63 @@ export function APITokensTab() {
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
+
+      {/* Agent Instruction Preview Dialog */}
+      <Dialog open={showAgentPreviewDialog} onOpenChange={setShowAgentPreviewDialog}>
+        <DialogPopup className="sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{t('apiTokens.guides.ingest.agentPreviewTitle')}</DialogTitle>
+            <DialogDescription>
+              {t('apiTokens.guides.ingest.agentPreviewDescription')}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel className="space-y-3">
+            <pre className="border-border/60 bg-muted/40 text-foreground overflow-x-auto rounded-lg border p-3.5 font-mono text-xs leading-relaxed whitespace-pre-wrap">
+              {ingestAgentInstruction}
+            </pre>
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={ingestLlmsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={cn(buttonVariants({ variant: 'outline', size: 'xs' }))}
+              >
+                <FileText />
+                <span>{t('apiTokens.guides.ingest.openLlmsTxt')}</span>
+                <ExternalLink className="size-3 opacity-70" />
+              </a>
+              <ApiDocsNavLink
+                to="/docs/api#ingest"
+                className={cn(buttonVariants({ variant: 'ghost', size: 'xs' }))}
+              >
+                <BookOpen />
+                <span>{t('apiTokens.guides.apiDocs')}</span>
+                <ExternalLink className="size-3 opacity-70" />
+              </ApiDocsNavLink>
+            </div>
+          </DialogPanel>
+          <DialogFooter>
+            <DialogClose className={buttonVariants({ variant: 'ghost' })}>
+              {t('common:actions.close')}
+            </DialogClose>
+            <Button
+              onClick={() => void copy('ingest-agent-instruction-modal', ingestAgentInstruction)}
+            >
+              {copiedKey === 'ingest-agent-instruction-modal' ? (
+                <>
+                  <Check />
+                  <span>{copiedLabel}</span>
+                </>
+              ) : (
+                <>
+                  <Copy />
+                  <span>{t('apiTokens.guides.ingest.copyAgentInstruction')}</span>
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
 
       {/* Revoke Confirmation Dialog */}
       <AlertDialog

@@ -237,6 +237,7 @@
     "guides": {
       "title": "Connection Guides",
       "description": "Select a use case below to copy your server endpoint and set up your client with an API token.",
+      "apiDocs": "API Docs",
       "tabs": {
         "mcp": "MCP",
         "ingest": "Ingest API",
@@ -269,6 +270,13 @@
       "ingest": {
         "title": "Virtual Feed Ingest API",
         "description": "Push HTML, Markdown, or plain text entries from external bots, scripts, or AI agents into your private virtual feeds.",
+        "agentTitle": "For AI Agents",
+        "agentDescription": "Copy a ready-to-paste English prompt that points your AI agent to the Ingest API documentation.",
+        "copyAgentInstruction": "Copy instruction for agents",
+        "previewAgentInstruction": "Preview",
+        "agentPreviewTitle": "Instruction for AI Agents",
+        "agentPreviewDescription": "Paste this instruction into an AI agent (e.g. Claude Code, Codex, Cursor) so it can read the Ingest API docs and push entries to your virtual feeds.",
+        "openLlmsTxt": "Open llms.txt",
         "endpointSingle": "Single Feed Endpoint (feed-scoped token)",
         "endpointById": "Explicit Feed Endpoint",
         "curlTitle": "Example Request (cURL)",
