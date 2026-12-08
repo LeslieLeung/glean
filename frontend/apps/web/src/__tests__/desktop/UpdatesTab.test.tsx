@@ -461,4 +461,60 @@ describe('UpdatesTab & SettingsPage Tauri desktop updates', () => {
     expect(bridge.setUpdateChannel).toHaveBeenCalledWith('prerelease')
     expect(useDesktopUpdateStore.getState().channel).toBe('prerelease')
   })
+
+  it('promotes an in-flight silent background check to foreground feedback when explicitly triggered', async () => {
+    let resolveFirstCheck!: (result: DesktopUpdateInfo) => void
+    let resolveSecondCheck!: (result: DesktopUpdateInfo) => void
+    const checkForUpdates = vi
+      .fn()
+      .mockImplementationOnce(
+        () =>
+          new Promise<DesktopUpdateInfo>((resolve) => {
+            resolveFirstCheck = resolve
+          })
+      )
+      .mockImplementationOnce(
+        () =>
+          new Promise<DesktopUpdateInfo>((resolve) => {
+            resolveSecondCheck = resolve
+          })
+      )
+
+    const bridge = createMockBridge({ checkForUpdates })
+    registerDesktopBridge(bridge)
+
+    await useDesktopUpdateStore.getState().initialize()
+
+    // Case 1: silent check finds up-to-date after explicit foreground join
+    const silentUpToDate = useDesktopUpdateStore.getState().checkForUpdates({ silent: true })
+    expect(useDesktopUpdateStore.getState().status).toBe('idle')
+
+    const explicitJoinUpToDate = useDesktopUpdateStore.getState().checkForUpdates()
+    expect(useDesktopUpdateStore.getState().status).toBe('checking')
+    expect(checkForUpdates).toHaveBeenCalledTimes(1)
+
+    resolveFirstCheck({
+      available: false,
+      channel: 'stable',
+      currentVersion: '0.3.1',
+    })
+    await Promise.all([silentUpToDate, explicitJoinUpToDate])
+    expect(useDesktopUpdateStore.getState().status).toBe('not-available')
+
+    // Case 2: silent check fails after explicit foreground join
+    const silentError = useDesktopUpdateStore.getState().checkForUpdates({ silent: true })
+    const explicitJoinError = useDesktopUpdateStore.getState().checkForUpdates()
+    expect(useDesktopUpdateStore.getState().status).toBe('checking')
+    expect(checkForUpdates).toHaveBeenCalledTimes(2)
+
+    resolveSecondCheck({
+      available: false,
+      channel: 'stable',
+      currentVersion: '0.3.1',
+      error: 'Connection timed out',
+    })
+    await Promise.all([silentError, explicitJoinError])
+    expect(useDesktopUpdateStore.getState().status).toBe('error')
+    expect(useDesktopUpdateStore.getState().error).toBe('Connection timed out')
+  })
 })

@@ -50,6 +50,7 @@ let requestSequence = 0
 let initializePromise: Promise<void> | null = null
 let pendingChannelSwitch: Promise<boolean> | null = null
 let pendingCheck: Promise<void> | null = null
+let pendingCheckSilent = false
 
 export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) => ({
   ...INITIAL_DATA,
@@ -119,7 +120,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
     if (
       isSwitchingChannel ||
       pendingChannelSwitch ||
-      pendingCheck ||
+      (pendingCheck && !pendingCheckSilent) ||
       status === 'checking' ||
       status === 'downloading'
     ) {
@@ -182,11 +183,22 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
     }
 
     if (pendingCheck) {
+      if (!options?.silent && pendingCheckSilent) {
+        pendingCheckSilent = false
+        if (get().status !== 'downloading') {
+          set({
+            status: 'checking',
+            error: null,
+            downloadProgress: null,
+          })
+        }
+      }
       await pendingCheck
       return
     }
 
     const gen = resetGeneration
+    pendingCheckSilent = Boolean(options?.silent)
     const runCheck = (async () => {
       try {
         if (initializePromise) {
@@ -209,7 +221,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
         }
 
         const nextSeq = ++requestSequence
-        if (!options?.silent) {
+        if (!pendingCheckSilent) {
           set({
             status: 'checking',
             error: null,
@@ -226,7 +238,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
         const currentVersion = result.currentVersion || get().currentVersion
 
         if (result.error) {
-          if (options?.silent) {
+          if (pendingCheckSilent) {
             return
           }
           set({
@@ -252,7 +264,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
           return
         }
 
-        if (options?.silent) {
+        if (pendingCheckSilent) {
           set({
             currentVersion,
             lastCheckedAt: nowIso,
@@ -269,7 +281,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
           error: null,
         })
       } catch (error) {
-        if (gen !== resetGeneration || options?.silent) {
+        if (gen !== resetGeneration || pendingCheckSilent) {
           return
         }
         set({
@@ -287,6 +299,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
     } finally {
       if (gen === resetGeneration && pendingCheck === runCheck) {
         pendingCheck = null
+        pendingCheckSilent = false
       }
     }
   },
@@ -362,6 +375,7 @@ export const useDesktopUpdateStore = create<DesktopUpdateStoreState>((set, get) 
     initializePromise = null
     pendingChannelSwitch = null
     pendingCheck = null
+    pendingCheckSilent = false
     set({ ...INITIAL_DATA })
   },
 }))
