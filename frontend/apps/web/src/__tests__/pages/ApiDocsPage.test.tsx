@@ -22,7 +22,7 @@ afterEach(() => {
   cleanup()
 })
 
-function renderPage(initialEntry = '/api-docs') {
+function renderPage(initialEntry = '/docs/api') {
   return render(
     <MemoryRouter initialEntries={[initialEntry]}>
       <ApiDocsPage />

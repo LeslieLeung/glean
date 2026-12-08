@@ -40,7 +40,7 @@ def render_ingest_llms_txt(base_url: str, version: str) -> str:
 > Push HTML, Markdown, or plain-text entries from bots, scripts, or AI agents into creator-private virtual feeds in Glean (v{version}).
 
 - Full external API docs (all Glean APIs): {clean_base}/api/llms.txt
-- Human-readable API docs: {clean_base}/api-docs#ingest
+- Human-readable API docs: {clean_base}/docs/api#ingest
 - Ingest API Base URL: {ingest_base}
 
 ## Authentication & Scopes
@@ -262,7 +262,7 @@ def render_full_llms_txt(base_url: str, version: str) -> str:
 
 > Self-hosted RSS reader and personal knowledge tool — machine-readable documentation for all public and API-token external integrations (v{version}).
 
-- Human-readable API documentation: {clean_base}/api-docs
+- Human-readable API documentation: {clean_base}/docs/api
 - Focused Virtual Feed Ingest API docs: {clean_base}/api/ingest/llms.txt
 - Server Base URL: {clean_base}
 

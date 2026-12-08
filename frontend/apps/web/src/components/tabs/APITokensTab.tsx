@@ -916,7 +916,7 @@ export function APITokensTab() {
             <p className="text-muted-foreground text-sm">{t('apiTokens.guides.description')}</p>
           </div>
           <ApiDocsNavLink
-            to="/api-docs"
+            to="/docs/api"
             className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'shrink-0')}
           >
             <BookOpen />
@@ -1071,7 +1071,7 @@ export function APITokensTab() {
                   <span>{t('apiTokens.guides.ingest.previewAgentInstruction')}</span>
                 </Button>
                 <ApiDocsNavLink
-                  to="/api-docs#ingest"
+                  to="/docs/api#ingest"
                   className={cn(buttonVariants({ variant: 'ghost', size: 'xs' }))}
                 >
                   <BookOpen />
@@ -1548,7 +1548,7 @@ export function APITokensTab() {
                 <ExternalLink className="size-3 opacity-70" />
               </a>
               <ApiDocsNavLink
-                to="/api-docs#ingest"
+                to="/docs/api#ingest"
                 className={cn(buttonVariants({ variant: 'ghost', size: 'xs' }))}
               >
                 <BookOpen />

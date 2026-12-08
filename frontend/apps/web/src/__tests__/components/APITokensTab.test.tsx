@@ -261,7 +261,7 @@ describe('APITokensTab', () => {
 
     // Connection Guides header links to the unified API docs page
     const headerDocsLink = screen.getByRole('link', { name: 'apiTokens.guides.apiDocs' })
-    expect(headerDocsLink).toHaveAttribute('href', '/api-docs')
+    expect(headerDocsLink).toHaveAttribute('href', '/docs/api')
 
     // Switch to Ingest API tab
     fireEvent.click(screen.getByRole('tab', { name: 'apiTokens.guides.tabs.ingest' }))

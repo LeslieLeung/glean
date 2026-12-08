@@ -30,7 +30,7 @@ async def test_all_api_llms_txt_documents_all_external_apis() -> None:
 
     body = response.text
     assert "# Glean External APIs" in body
-    assert "http://glean.local/api-docs" in body
+    assert "http://glean.local/docs/api" in body
     assert "http://glean.local/api/ingest/llms.txt" in body
     assert "http://glean.local/mcp/mcp" in body
     assert "/api/extension/bookmarks" in body
@@ -58,7 +58,7 @@ async def test_ingest_llms_txt_documents_all_endpoints_and_schema_fields() -> No
     body = response.text
     assert "# Glean Virtual Feed Ingest API" in body
     assert "http://glean.local/api/llms.txt" in body
-    assert "http://glean.local/api-docs#ingest" in body
+    assert "http://glean.local/docs/api#ingest" in body
     assert "POST http://glean.local/api/ingest/entries" in body
     assert "POST http://glean.local/api/ingest/feeds/{feed_id}/entries" in body
     assert "POST http://glean.local/api/ingest/feeds/{feed_id}/entries/batch" in body

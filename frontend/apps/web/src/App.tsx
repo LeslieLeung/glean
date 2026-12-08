@@ -96,7 +96,7 @@ function App() {
         <Route path="/login" element={<LoginPage />} />
         <Route path="/register" element={<RegisterPage />} />
         <Route path="/auth/callback" element={<AuthCallbackPage />} />
-        <Route path="/api-docs" element={<ApiDocsPage />} />
+        <Route path="/docs/api" element={<ApiDocsPage />} />
 
         {/* Protected routes */}
         <Route
