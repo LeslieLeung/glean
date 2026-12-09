@@ -264,7 +264,7 @@ jobs:
       - name: Setup pnpm
         uses: pnpm/action-setup@v6
         with:
-          version: 12.26.0
+          version: 12.28.0
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
