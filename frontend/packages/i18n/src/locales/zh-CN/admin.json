@@ -242,6 +242,9 @@
       "clef": {
         "hint": "Cloudflare Workers AI。填写 32 位账户 ID 和 Workers AI API 令牌，模型可选 clef-flash 或 clef。"
       },
+      "gemini": {
+        "hint": "填写 Google AI Studio 的 Gemini API 密钥。启用内容分类时，至少保留两个类别。"
+      },
       "laya": {
         "hint": "连接自行部署的 laya-serve 实例。中文及中英文混排文章推荐使用 multilingual 模型。"
       },
@@ -252,7 +255,7 @@
     "model": "模型",
     "modelPlaceholder": "输入模型名称",
     "modelHint": "可选择推荐模型或输入自定义模型 ID。",
-    "fixedModelHint": "请选择支持的 Workers AI 模型。",
+    "fixedModelHint": "请选择该服务支持的模型。",
     "server": "服务器地址",
     "serverPlaceholder": "https://example.com",
     "serverHint": "填写 API 根地址，例如 {{url}}。",
@@ -267,7 +270,7 @@
     "optionalKeyPlaceholder": "可选，仅当服务端开启鉴权时填写",
     "keyHint": "密钥保存在服务端，不会返回到浏览器。",
     "optionalKeyHint": "密钥保存在服务端，不会返回到浏览器；服务端未启用鉴权时可留空。",
-    "inferenceTestHint": "连接测试会发送一次小型推理请求。Clef 可能产生费用；Laya 首次请求可能需要加载模型权重。",
+    "inferenceTestHint": "连接测试会发送一次小型推理请求，托管服务可能会收费。Laya 首次请求可能需要加载模型权重。",
     "testConnection": "测试连接",
     "connected": "已成功连接 {{provider}}。",
     "showKey": "显示密钥",

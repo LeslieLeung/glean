@@ -123,8 +123,11 @@ For all configuration options, see [.env.example](.env.example).
 
 Configure article AI detection and custom content categories under **Article Classification**
 in the admin panel. Choose a System One model provider (Jev, Clef on Cloudflare Workers AI,
-Laya, or a custom System One-compatible server), configure its credentials, test the connection,
-and enable detection. Results appear on reader list cards.
+Google Gemini Decisions, Laya, or a custom System One-compatible server), configure its credentials,
+test the connection, and enable detection. Results appear on reader list cards.
+
+Google Gemini Decisions uses `gemini-decision-1` and requires a Gemini API key from Google AI Studio.
+Keep at least two categories when enabling content classification. See the [Decisions API docs](https://aistudio.google.com/docs/decisions-api).
 
 ### Automatic article completion
 

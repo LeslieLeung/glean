@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy.sql.dml import Update
 
 from glean_core.schemas.jev import JevConfig
 from glean_core.schemas.systemone import ProviderDescriptor, ProviderProfile, SystemOneConfig
@@ -213,6 +214,44 @@ async def test_provider_enable_validation_rules(client, admin_headers):
     assert custom_ok.json()["model"] == "my-model"
 
 
+async def test_gemini_provider_config_and_content_category_requirement(client, admin_headers):
+    path = "/api/admin/classification/config"
+    response = await client.get(path, headers=admin_headers)
+    assert response.status_code == 200
+    descriptor = next(
+        item for item in response.json()["available_providers"] if item["id"] == "gemini"
+    )
+    assert descriptor["suggested_models"] == ["gemini-decision-1"]
+    assert descriptor["uses_base_url"] is False
+    assert descriptor["uses_account_id"] is False
+    assert descriptor["connection_test_runs_inference"] is True
+
+    settings = {"enabled": True, "provider": "gemini"}
+    response = await client.put(path, json=settings, headers=admin_headers)
+    assert response.status_code == 400
+    assert "API key is required" in response.json()["detail"]
+
+    settings["api_key"] = "gemini-test-key"
+    response = await client.put(
+        path, json={**settings, "model": "gemini-2.5-flash"}, headers=admin_headers
+    )
+    assert response.status_code == 400
+    assert "Unsupported model" in response.json()["detail"]
+
+    settings["categories"] = [{"id": "original", "label": "Original"}]
+    response = await client.put(path, json=settings, headers=admin_headers)
+    assert response.status_code == 400
+    assert "at least 2 categories" in response.json()["detail"]
+
+    response = await client.put(
+        path, json={**settings, "classify_content": False}, headers=admin_headers
+    )
+    assert response.status_code == 200
+    assert response.json()["model"] == "gemini-decision-1"
+    assert response.json()["api_key_set"] is True
+    assert "gemini-test-key" not in response.text
+
+
 @pytest.fixture
 async def classified_entry(db_session, test_user):
     feed = Feed(url="https://example.com/jev.xml", title="Jev feed")
@@ -288,6 +327,7 @@ async def test_legacy_config_and_results_keep_both_scores(
 async def test_reclassification_resets_status_and_changes_generation(
     client, admin_headers, db_session, classified_entry
 ):
+    old_result = classified_entry.classification_result
     service = TypedConfigService(db_session)
     await service.set(
         SystemOneConfig,
@@ -306,7 +346,35 @@ async def test_reclassification_resets_status_and_changes_generation(
     assert response.status_code == 200
     await db_session.refresh(classified_entry)
     assert classified_entry.classification_status == "pending"
+    assert classified_entry.classification_result == old_result
     assert (await service.get(SystemOneConfig)).version != "old"
+
+
+async def test_reclassification_rolls_back_generation_when_entry_reset_fails(
+    client, admin_headers, db_session, classified_entry, monkeypatch
+):
+    service = TypedConfigService(db_session)
+    await service.set(
+        SystemOneConfig, SystemOneConfig(enabled=True, provider="laya", version="old")
+    )
+    entry_id = classified_entry.id
+    execute = db_session.execute
+
+    async def fail_entry_reset(statement, *args, **kwargs):
+        if isinstance(statement, Update) and statement.table.name == Entry.__tablename__:
+            raise RuntimeError("entry reset failed")
+        return await execute(statement, *args, **kwargs)
+
+    with monkeypatch.context() as patch_session:
+        patch_session.setattr(db_session, "execute", fail_entry_reset)
+        with pytest.raises(RuntimeError, match="entry reset failed"):
+            await client.post("/api/admin/classification/reclassify", headers=admin_headers)
+
+    await db_session.rollback()
+    assert (await service.get(SystemOneConfig)).version == "old"
+    entry = await db_session.get(Entry, entry_id)
+    assert entry is not None
+    assert entry.classification_status == "done"
 
 
 async def test_registered_plugin_provider_and_unknown_provider_validation(
