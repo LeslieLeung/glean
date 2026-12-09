@@ -638,6 +638,115 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(calls[2]["args"][-1:], ["up"])
         self.assertEqual(calls[3]["args"][-1:], ["pull"])
 
+    def _write_sidecar_plan(self) -> Path:
+        seccomp = self.deploy_dir / "chromium-seccomp.json"
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_ARTICLE_RENDERER="true",
+            DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json",
+            DEPLOY_IMAGE_TAG="latest",
+        )
+        (self.deploy_dir / ".env").write_text(
+            "SECRET_KEY=0123456789abcdef0123456789abcdef\n",
+            encoding="utf-8",
+        )
+        return seccomp
+
+    def _renderer_container(self, security_opt: str) -> Path:
+        return self.write_mock_containers(
+            [
+                {
+                    "id": "cid-renderer",
+                    "name": "glean-article-renderer-1",
+                    "status": "created",
+                    "image": "glean-article-renderer",
+                    "security_opt": [security_opt],
+                    "labels": {
+                        "com.docker.compose.service": "article-renderer",
+                        "com.docker.compose.project.working_dir": str(self.deploy_dir),
+                    },
+                }
+            ]
+        )
+
+    def test_up_adds_faccessat2_and_replaces_stale_renderer(self) -> None:
+        seccomp = self._write_sidecar_plan()
+        seccomp.write_text(
+            json.dumps(
+                {
+                    "defaultAction": "SCMP_ACT_ERRNO",
+                    "syscalls": [{"names": ["read"], "action": "SCMP_ACT_ALLOW", "args": []}],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        containers = self._renderer_container(
+            'seccomp={"defaultAction":"SCMP_ACT_ERRNO","syscalls":[{"names":["read"]}]}'
+        )
+        res = self.run_deploy("up", env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers)})
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("faccessat2", res.stdout)
+        patched = json.loads(seccomp.read_text(encoding="utf-8"))
+        names = [name for entry in patched["syscalls"] for name in entry["names"]]
+        self.assertIn("read", names)
+        self.assertIn("faccessat2", names)
+        removed = [call["args"] for call in self.read_docker_calls() if call["args"][:2] == ["rm", "-f"]]
+        self.assertEqual(removed, [["rm", "-f", "cid-renderer"]])
+
+    def test_restart_recreates_renderer_when_seccomp_lacks_faccessat2(self) -> None:
+        seccomp = self._write_sidecar_plan()
+        seccomp.write_text(
+            json.dumps(
+                {
+                    "defaultAction": "SCMP_ACT_ERRNO",
+                    "syscalls": [
+                        {"names": ["faccessat2"], "action": "SCMP_ACT_ALLOW", "args": []}
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        before = seccomp.read_text(encoding="utf-8")
+        containers = self._renderer_container(
+            'seccomp={"defaultAction":"SCMP_ACT_ERRNO","syscalls":[{"names":["read"]}]}'
+        )
+        res = self.run_deploy(
+            "restart", env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers)}
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertEqual(seccomp.read_text(encoding="utf-8"), before)
+        calls = [call["args"] for call in self.read_docker_calls()]
+        self.assertIn(["rm", "-f", "cid-renderer"], calls)
+        self.assertTrue(
+            any(args[-4:] == ["up", "-d", "--no-deps", "article-renderer"] for args in calls)
+        )
+
+    def test_up_keeps_profile_that_already_allows_faccessat2(self) -> None:
+        seccomp = self._write_sidecar_plan()
+        body = (
+            json.dumps(
+                {
+                    "defaultAction": "SCMP_ACT_ERRNO",
+                    "syscalls": [
+                        {"names": ["faccessat2"], "action": "SCMP_ACT_ALLOW", "args": []}
+                    ],
+                }
+            )
+            + "\n"
+        )
+        seccomp.write_text(body, encoding="utf-8")
+        containers = self._renderer_container(
+            'seccomp={"defaultAction":"SCMP_ACT_ERRNO","syscalls":[{"names":["faccessat2"]}]}'
+        )
+        res = self.run_deploy("up", env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers)})
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertEqual(seccomp.read_text(encoding="utf-8"), body)
+        self.assertFalse(
+            any(call["args"][:2] == ["rm", "-f"] for call in self.read_docker_calls())
+        )
+
     def test_check_update_pinned_stable_and_prerelease_channels(self) -> None:
         # Pinned v0.2.7 on stable channel -> update available (v0.3.0)
         self.write_plan(
