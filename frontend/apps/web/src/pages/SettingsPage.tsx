@@ -6,10 +6,7 @@ import { useThemeStore } from '../stores/themeStore'
 import { useLanguageStore } from '../stores/languageStore'
 import {
   User,
-  Mail,
-  Shield,
   CheckCircle,
-  AlertCircle,
   Clock,
   Loader2,
   Eye,
@@ -18,12 +15,10 @@ import {
   Monitor,
   ListChecks,
   Sparkles,
-  Languages,
   Key,
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  Server,
   RefreshCw,
 } from 'lucide-react'
 import {
@@ -126,23 +121,22 @@ export default function SettingsPage() {
 
   const renderProfile = () => {
     const displayName = user?.name || user?.username || undefined
-    // Display priority: email > phone for contact info
     const contactInfo = user?.email || user?.phone || t('profile.notSet')
+    const rowClassName = 'flex min-h-14 items-center justify-between gap-4 py-3'
 
     return (
-      <div className="stagger-children space-y-5">
-        {/* Name */}
-        <div className="animate-fade-in">
-          <Label className="text-muted-foreground mb-2 block text-sm font-medium">
-            {t('profile.name')}
-          </Label>
-          <div className="from-muted/50 to-muted/30 ring-border/50 hover:ring-primary/20 flex items-center gap-3 rounded-xl bg-gradient-to-br p-4 ring-1 transition-all">
-            <div className="bg-primary/10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
-              <User className="text-primary h-5 w-5" />
+      <div className="max-w-2xl space-y-3">
+        {user?.is_active === false && (
+          <p className="text-destructive text-sm">{t('profile.inactive')}</p>
+        )}
+        <div className="border-border divide-border divide-y border-y">
+          <div className={rowClassName}>
+            <div className="min-w-0 space-y-1">
+              <p className="text-foreground text-sm font-medium">{t('profile.name')}</p>
+              <p className="text-muted-foreground text-sm wrap-anywhere">
+                {displayName || t('profile.notSet')}
+              </p>
             </div>
-            <span className="text-foreground min-w-0 flex-1 font-medium [overflow-wrap:anywhere]">
-              {displayName || t('profile.notSet')}
-            </span>
             {user && (
               <ProfileEditDialog
                 field="name"
@@ -151,114 +145,47 @@ export default function SettingsPage() {
               />
             )}
           </div>
-        </div>
-
-        {/* Contact Info (Email or Phone) */}
-        <div className="animate-fade-in" style={{ animationDelay: '50ms' }}>
-          <Label className="text-muted-foreground mb-2 block text-sm font-medium">
-            {user?.email ? t('profile.email') : t('profile.phone')}
-          </Label>
-          <div className="from-muted/50 to-muted/30 ring-border/50 hover:ring-primary/20 flex items-center gap-3 rounded-xl bg-gradient-to-br p-4 ring-1 transition-all">
-            <div className="bg-primary/10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
-              <Mail className="text-primary h-5 w-5" />
+          <div className={rowClassName}>
+            <div className="min-w-0 space-y-1">
+              <p className="text-foreground text-sm font-medium">
+                {user?.email ? t('profile.email') : t('profile.phone')}
+              </p>
+              <p className="text-muted-foreground text-sm wrap-anywhere">{contactInfo}</p>
             </div>
-            <span className="text-foreground min-w-0 font-medium [overflow-wrap:anywhere]">
-              {contactInfo}
-            </span>
+            {user?.email && !user.is_verified && (
+              <span className="text-muted-foreground shrink-0 text-xs">
+                {t('profile.notVerified')}
+              </span>
+            )}
           </div>
-        </div>
-
-        {user?.has_local_password && (
-          <div className="animate-fade-in">
-            <Label className="text-muted-foreground mb-2 block text-sm font-medium">
-              {t('profile.password')}
-            </Label>
-            <div className="from-muted/50 to-muted/30 ring-border/50 hover:ring-primary/20 flex items-center justify-between gap-3 rounded-xl bg-gradient-to-br p-4 ring-1 transition-all">
-              <div className="bg-primary/10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
-                <Key className="text-primary h-5 w-5" />
-              </div>
+          {user?.has_local_password && (
+            <div className={rowClassName}>
+              <p className="text-foreground text-sm font-medium">{t('profile.password')}</p>
               <ProfileEditDialog field="password" onSaved={() => setProfileSaved('password')} />
             </div>
-          </div>
-        )}
-
-        {profileSaved && (
-          <p role="status" className="text-muted-foreground text-sm">
-            {t(profileSaved === 'name' ? 'profile.nameSaved' : 'profile.passwordSaved')}
-          </p>
-        )}
-
-        {/* Account Status */}
-        <div className="animate-fade-in" style={{ animationDelay: '100ms' }}>
-          <Label className="text-muted-foreground mb-2 block text-sm font-medium">
-            {t('profile.accountStatus')}
-          </Label>
-          <div className="flex flex-wrap items-center gap-3">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium shadow-sm ring-1 transition-all ${
-                user?.is_active
-                  ? 'bg-success/10 text-success ring-success/20 hover:bg-success/20'
-                  : 'bg-destructive/10 text-destructive ring-destructive/20 hover:bg-destructive/20'
-              }`}
-            >
-              {user?.is_active ? (
-                <CheckCircle className="h-3.5 w-3.5" />
-              ) : (
-                <AlertCircle className="h-3.5 w-3.5" />
-              )}
-              {user?.is_active ? t('profile.active') : t('profile.inactive')}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-medium shadow-sm ring-1 transition-all ${
-                user?.is_verified
-                  ? 'bg-primary/10 text-primary ring-primary/20 hover:bg-primary/20'
-                  : 'bg-muted/50 text-muted-foreground ring-border/50 hover:bg-muted'
-              }`}
-            >
-              <Shield className="h-3.5 w-3.5" />
-              {user?.is_verified ? t('profile.verified') : t('profile.notVerified')}
-            </span>
-          </div>
-        </div>
-
-        {/* Language */}
-        <div className="animate-fade-in" style={{ animationDelay: '150ms' }}>
-          <Label className="text-muted-foreground mb-2 block text-sm font-medium">
-            {t('profile.language')}
-          </Label>
-          <div className="from-muted/50 to-muted/30 ring-border/50 hover:ring-primary/20 flex items-center gap-3 rounded-xl bg-gradient-to-br p-4 ring-1 transition-all">
-            <div className="bg-primary/10 flex h-10 w-10 items-center justify-center rounded-lg">
-              <Languages className="text-primary h-5 w-5" />
-            </div>
+          )}
+          <div className={rowClassName}>
+            <Label htmlFor="profile-language">{t('profile.language')}</Label>
             <Select
               value={language}
               onValueChange={(value) => setLanguage(value as 'en' | 'zh-CN')}
             >
-              <SelectTrigger className="flex-1">
-                <SelectValue>{language === 'en' ? '🇺🇸 English' : '🇨🇳 简体中文'}</SelectValue>
+              <SelectTrigger id="profile-language" className="w-36">
+                <SelectValue>{language === 'en' ? 'English' : '简体中文'}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="en">🇺🇸 English</SelectItem>
-                <SelectItem value="zh-CN">🇨🇳 简体中文</SelectItem>
+                <SelectItem value="en">English</SelectItem>
+                <SelectItem value="zh-CN">简体中文</SelectItem>
               </SelectContent>
             </Select>
           </div>
-        </div>
-
-        {/* Desktop Backend Server */}
-        {isDesktopApp() && (
-          <div className="animate-fade-in" style={{ animationDelay: '200ms' }}>
-            <Label className="text-muted-foreground mb-2 block text-sm font-medium">
-              {t('profile.server')}
-            </Label>
-            <div className="from-muted/50 to-muted/30 ring-border/50 hover:ring-primary/20 flex items-center justify-between gap-3 rounded-xl bg-gradient-to-br p-4 ring-1 transition-all">
-              <div className="flex min-w-0 items-center gap-3">
-                <div className="bg-primary/10 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg">
-                  <Server className="text-primary h-5 w-5" />
-                </div>
-                <span className="text-foreground min-w-0 truncate font-mono text-sm font-medium">
+          {isDesktop && (
+            <div className={rowClassName}>
+              <div className="min-w-0 space-y-1">
+                <p className="text-foreground text-sm font-medium">{t('profile.server')}</p>
+                <p className="text-muted-foreground text-sm wrap-anywhere">
                   {desktopServerUrl || t('profile.notSet')}
-                </span>
+                </p>
               </div>
               <ApiConfigDialog>
                 <Button variant="outline" size="sm" className="shrink-0">
@@ -266,7 +193,12 @@ export default function SettingsPage() {
                 </Button>
               </ApiConfigDialog>
             </div>
-          </div>
+          )}
+        </div>
+        {profileSaved && (
+          <p role="status" className="text-muted-foreground text-sm">
+            {t(profileSaved === 'name' ? 'profile.nameSaved' : 'profile.passwordSaved')}
+          </p>
         )}
       </div>
     )
@@ -604,23 +536,15 @@ export default function SettingsPage() {
 
   return (
     <div className="flex h-full flex-col p-8">
-      <div className="mb-2 flex items-center gap-4">
-        <div className="from-primary/20 to-primary/5 ring-primary/20 flex h-12 w-12 items-center justify-center rounded-xl bg-gradient-to-br ring-1">
-          <User className="text-primary h-6 w-6" />
-        </div>
-        <div>
-          <h1 className="font-display text-foreground text-3xl font-bold">{t('title')}</h1>
-          <p className="text-muted-foreground mt-1 text-sm">{t('subtitle')}</p>
-        </div>
-      </div>
+      <h1 className="font-display text-foreground mb-4 text-2xl font-bold">{t('title')}</h1>
 
       <Tabs
         key={section?.id}
         defaultValue={section?.id ?? 'profile'}
         orientation="vertical"
-        className="border-border/50 bg-card/50 min-h-0 w-full flex-1 gap-0 overflow-hidden rounded-2xl border shadow-xl"
+        className="border-border bg-card min-h-0 w-full flex-1 gap-0 overflow-hidden rounded-lg border"
       >
-        <div className="border-border/50 from-muted/30 to-muted/10 w-56 shrink-0 overflow-y-auto border-r bg-gradient-to-br">
+        <div className="border-border w-56 shrink-0 overflow-y-auto border-r">
           <TabsList variant="underline" className="w-full gap-1 p-3">
             {sections.map(({ id, label, icon: Icon, hasIndicator }) => (
               <TabsTab
@@ -642,16 +566,11 @@ export default function SettingsPage() {
         </div>
 
         <div className="min-w-0 flex-1 overflow-y-auto">
-          {sections.map(({ id, label, description, icon: Icon, render }) => (
+          {sections.map(({ id, label, description, render }) => (
             <TabsPanel key={id} value={id} className="min-w-0 p-6">
-              <div className="mb-8 flex items-center gap-3">
-                <div className="bg-primary/10 ring-primary/20 flex size-10 shrink-0 items-center justify-center rounded-xl ring-1">
-                  <Icon className="text-primary size-5" />
-                </div>
-                <div>
-                  <h2 className="font-display text-foreground text-2xl font-semibold">{label}</h2>
-                  <p className="text-muted-foreground text-sm">{description}</p>
-                </div>
+              <div className="mb-5 space-y-1">
+                <h2 className="font-display text-foreground text-xl font-semibold">{label}</h2>
+                {id !== 'profile' && <p className="text-muted-foreground text-sm">{description}</p>}
               </div>
               {render()}
             </TabsPanel>

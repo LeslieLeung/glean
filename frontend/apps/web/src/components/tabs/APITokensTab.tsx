@@ -671,21 +671,16 @@ export function APITokensTab() {
     <div className="space-y-6 pb-4">
       {/* Token List Section */}
       <section className="space-y-3" aria-labelledby="api-tokens-list-heading">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-1">
-            <div className="flex items-center gap-2">
-              <h3 id="api-tokens-list-heading" className="text-foreground text-base font-semibold">
-                {t('apiTokens.listTitle')}
-              </h3>
-              {!isLoading && !error && (
-                <Badge variant="secondary" size="default">
-                  {tokens.length}
-                </Badge>
-              )}
-            </div>
-            <p className="text-muted-foreground text-sm">{t('apiTokens.description')}</p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <h3 id="api-tokens-list-heading" className="text-foreground text-base font-semibold">
+              {t('apiTokens.listTitle')}
+            </h3>
+            {!isLoading && !error && tokens.length > 0 && (
+              <span className="text-muted-foreground text-sm tabular-nums">{tokens.length}</span>
+            )}
           </div>
-          <Button size="sm" onClick={openCreateDialog} className="btn-glow shrink-0">
+          <Button size="sm" onClick={openCreateDialog} className="shrink-0">
             <Plus data-icon="inline-start" />
             {t('apiTokens.createToken')}
           </Button>
@@ -726,19 +721,7 @@ export function APITokensTab() {
         {!isLoading && !error && (
           <div className="border-border/60 bg-card/40 overflow-hidden rounded-xl border">
             {tokens.length === 0 ? (
-              <div className="flex flex-col items-center justify-center px-6 py-10 text-center">
-                <div className="bg-muted/60 text-muted-foreground mb-3 flex size-10 items-center justify-center rounded-xl">
-                  <Key className="size-5" />
-                </div>
-                <p className="text-foreground text-sm font-medium">{t('apiTokens.noTokens')}</p>
-                <p className="text-muted-foreground mt-1 max-w-sm text-xs">
-                  {t('apiTokens.noTokensDesc')}
-                </p>
-                <Button variant="outline" size="sm" onClick={openCreateDialog} className="mt-4">
-                  <Plus data-icon="inline-start" />
-                  {t('apiTokens.createToken')}
-                </Button>
-              </div>
+              <p className="text-muted-foreground px-4 py-4 text-sm">{t('apiTokens.noTokens')}</p>
             ) : (
               <>
                 <div
@@ -908,13 +891,10 @@ export function APITokensTab() {
         className="border-border/60 bg-card/40 space-y-4 rounded-xl border p-4 sm:p-5"
         aria-labelledby="api-tokens-guides-heading"
       >
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1 space-y-1">
-            <h3 id="api-tokens-guides-heading" className="text-foreground text-base font-semibold">
-              {t('apiTokens.guides.title')}
-            </h3>
-            <p className="text-muted-foreground text-sm">{t('apiTokens.guides.description')}</p>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 id="api-tokens-guides-heading" className="text-foreground text-base font-semibold">
+            {t('apiTokens.guides.title')}
+          </h3>
           <ApiDocsNavLink
             to="/docs/api"
             className={cn(buttonVariants({ variant: 'outline', size: 'xs' }), 'shrink-0')}
