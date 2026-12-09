@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy.sql.dml import Update
 
 from glean_core.schemas.jev import JevConfig
 from glean_core.schemas.systemone import ProviderDescriptor, ProviderProfile, SystemOneConfig
@@ -326,6 +327,7 @@ async def test_legacy_config_and_results_keep_both_scores(
 async def test_reclassification_resets_status_and_changes_generation(
     client, admin_headers, db_session, classified_entry
 ):
+    old_result = classified_entry.classification_result
     service = TypedConfigService(db_session)
     await service.set(
         SystemOneConfig,
@@ -344,7 +346,35 @@ async def test_reclassification_resets_status_and_changes_generation(
     assert response.status_code == 200
     await db_session.refresh(classified_entry)
     assert classified_entry.classification_status == "pending"
+    assert classified_entry.classification_result == old_result
     assert (await service.get(SystemOneConfig)).version != "old"
+
+
+async def test_reclassification_rolls_back_generation_when_entry_reset_fails(
+    client, admin_headers, db_session, classified_entry, monkeypatch
+):
+    service = TypedConfigService(db_session)
+    await service.set(
+        SystemOneConfig, SystemOneConfig(enabled=True, provider="laya", version="old")
+    )
+    entry_id = classified_entry.id
+    execute = db_session.execute
+
+    async def fail_entry_reset(statement, *args, **kwargs):
+        if isinstance(statement, Update) and statement.table.name == Entry.__tablename__:
+            raise RuntimeError("entry reset failed")
+        return await execute(statement, *args, **kwargs)
+
+    with monkeypatch.context() as patch_session:
+        patch_session.setattr(db_session, "execute", fail_entry_reset)
+        with pytest.raises(RuntimeError, match="entry reset failed"):
+            await client.post("/api/admin/classification/reclassify", headers=admin_headers)
+
+    await db_session.rollback()
+    assert (await service.get(SystemOneConfig)).version == "old"
+    entry = await db_session.get(Entry, entry_id)
+    assert entry is not None
+    assert entry.classification_status == "done"
 
 
 async def test_registered_plugin_provider_and_unknown_provider_validation(
