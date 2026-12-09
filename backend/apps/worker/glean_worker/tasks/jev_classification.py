@@ -10,8 +10,17 @@ from sqlalchemy import select
 
 from glean_core.schemas.systemone import SystemOneConfig
 from glean_core.services import TypedConfigService
+from glean_core.services.entry_automation import (
+    lock_ad_automation_subscribers,
+    mark_ad_read_for_subscribers,
+)
 from glean_core.services.systemone_providers import get_provider
-from glean_core.services.systemone_service import article_text, classify_text, is_configured
+from glean_core.services.systemone_service import (
+    article_text,
+    classify_text,
+    is_advertisement,
+    is_configured,
+)
 from glean_database.models import (
     Entry,
     Feed,
@@ -66,6 +75,10 @@ async def classify_entry(ctx: dict[str, Any], entry_id: str) -> dict[str, str]:
             entry.classification_status = "skipped"
             entry.classification_error = None
             return {"status": "skipped"}
+        feed_id, created_at = entry.feed_id, entry.created_at
+        first_classification = (
+            not entry.classification_is_backfill and entry.classification_result is None
+        )
         snapshot_title = entry.title
         snapshot_url = entry.url
         snapshot_content = entry.content
@@ -100,6 +113,10 @@ async def classify_entry(ctx: dict[str, Any], entry_id: str) -> dict[str, str]:
         current = SystemOneConfig.model_validate(row.value) if row else SystemOneConfig()
         if not current.enabled or current.version != config.version:
             return {"status": "stale"}
+        raw_result = result.model_dump(mode="json") if result is not None else None
+        user_ids = ()
+        if current.classify_content and first_classification and is_advertisement(raw_result):
+            user_ids = await lock_ad_automation_subscribers(session, feed_id, created_at)
         entry = await session.get(Entry, entry_id, with_for_update=True)
         if not entry:
             return {"status": "missing"}
@@ -116,11 +133,17 @@ async def classify_entry(ctx: dict[str, Any], entry_id: str) -> dict[str, str]:
             or entry.summary != snapshot_summary
         ):
             return {"status": "stale"}
+        if raw_result is not None:
+            if (
+                user_ids
+                and not entry.classification_is_backfill
+                and entry.classification_result is None
+            ):
+                await mark_ad_read_for_subscribers(session, entry, user_ids)
+            entry.classification_result = raw_result
         entry.classification_status = status
         entry.classification_error = error
         entry.classified_at = datetime.now(UTC)
-        if result is not None:
-            entry.classification_result = result.model_dump(mode="json")
     if retry:
         raise Retry(defer=60 * ctx.get("job_try", 1))
     return {"status": status}

@@ -13,6 +13,7 @@ import type {
   OPMLImportResponse,
   BatchDeleteSubscriptionsRequest,
   BatchDeleteSubscriptionsResponse,
+  BatchSubscriptionAutomationRequest,
 } from '@glean/types'
 import { ApiClient } from '../client'
 
@@ -118,6 +119,10 @@ export class FeedService {
     data: UpdateSubscriptionRequest
   ): Promise<Subscription> {
     return this.client.patch<Subscription>(`/feeds/${subscriptionId}`, data)
+  }
+
+  async batchUpdateSubscriptionAutomation(data: BatchSubscriptionAutomationRequest): Promise<void> {
+    await this.client.patch<void>('/feeds/automations/batch', data)
   }
 
   /**

@@ -17,7 +17,11 @@ from glean_core.published_at import effective_published_at
 from glean_core.schemas.bookmark import BookmarkCreate
 from glean_core.services import BookmarkService, EntryService
 from glean_core.services.article_content import article_content_for
-from glean_core.services.entry_dedup import linkless_entry_id, url_user_entry_id
+from glean_core.services.entry_dedup import (
+    linkless_entry_id,
+    lock_user_entry_state,
+    url_user_entry_id,
+)
 from glean_core.services.entry_ranker import EmbeddingReader
 from glean_database.models import (
     Bookmark,
@@ -331,6 +335,7 @@ class ReaderSync:
     ) -> None:
         identity = (Entry.url, linkless_entry_id())
         if read is not None:
+            await lock_user_entry_state(self.session, self.user_id)
             entries = (
                 query.with_only_columns(
                     func.coalesce(UserEntry.entry_id, Entry.id).label("entry_id")
@@ -340,7 +345,7 @@ class ReaderSync:
                 .subquery()
             )
             changes = insert(UserEntry).from_select(
-                ["id", "user_id", "entry_id", "is_read", "read_at", "read_later"],
+                ["id", "user_id", "entry_id", "is_read", "read_at", "read_later", "manual_unread"],
                 select(
                     cast(func.gen_random_uuid(), String),
                     literal(self.user_id),
@@ -348,6 +353,7 @@ class ReaderSync:
                     literal(read),
                     func.now() if read else null(),
                     literal(False),
+                    literal(not read),
                 ).order_by(entries.c.entry_id),
                 include_defaults=False,
             )
@@ -357,9 +363,13 @@ class ReaderSync:
                     set_={
                         "is_read": read,
                         "read_at": changes.excluded.read_at,
+                        "manual_unread": changes.excluded.manual_unread,
                         "updated_at": func.now(),
                     },
-                    where=UserEntry.is_read.is_distinct_from(read),
+                    where=or_(
+                        UserEntry.is_read.is_distinct_from(read),
+                        UserEntry.manual_unread.is_distinct_from(not read),
+                    ),
                 )
             )
             await self.session.commit()

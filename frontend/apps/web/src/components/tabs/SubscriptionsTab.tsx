@@ -7,6 +7,14 @@ import {
   AlertDescription,
   Badge,
   Button,
+  Checkbox,
+  Dialog,
+  DialogPopup,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogPanel,
+  DialogFooter,
   Input,
   Skeleton,
   AlertDialog,
@@ -25,6 +33,7 @@ import {
   EmptyHeader,
   EmptyTitle,
   EmptyDescription,
+  Switch,
   cn,
 } from '@glean/ui'
 import {
@@ -37,9 +46,12 @@ import {
   Pencil,
   Trash2,
   ExternalLink,
+  X,
+  Zap,
 } from 'lucide-react'
 import {
   useSubscriptions,
+  useBatchUpdateSubscriptionAutomation,
   useDeleteSubscription,
   useImportOPML,
   useExportOPML,
@@ -56,6 +68,7 @@ import { apiErrorMessage } from '../../utils/apiError'
 const ALL = '__all__'
 const FAILED = '__failed__'
 const UNGROUPED = '__ungrouped__'
+const MAX_AUTOMATION_SUBSCRIPTIONS = 500
 
 function FolderBranch({
   nodes,
@@ -130,6 +143,7 @@ export function SubscriptionsTab() {
     loading: foldersLoading,
   } = useFolderStore()
   const remove = useDeleteSubscription()
+  const batchAutomation = useBatchUpdateSubscriptionAutomation()
   const importOPML = useImportOPML()
   const exportOPML = useExportOPML()
   const [selected, setSelected] = useState(ALL)
@@ -139,6 +153,10 @@ export function SubscriptionsTab() {
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<Subscription | null>(null)
   const [deleting, setDeleting] = useState<Subscription | null>(null)
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set())
+  const [showBatchAutomation, setShowBatchAutomation] = useState(false)
+  const [batchAutoReadAds, setBatchAutoReadAds] = useState(true)
+  const [automationResult, setAutomationResult] = useState<{ count: number; enabled: boolean }>()
   const [importResult, setImportResult] = useState<OPMLImportResponse | null>(null)
   const [operationError, setOperationError] = useState<string | null>(null)
   const [addedId, setAddedId] = useState<string | null>(null)
@@ -160,6 +178,34 @@ export function SubscriptionsTab() {
     per_page: 10,
   })
   const data = subscriptions.data
+  const visibleIds = (data?.items ?? []).map((subscription) => subscription.id)
+  const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedIds.has(id))
+  const selectedCount = selectedIds.size
+
+  const selectSubscriptions = (ids: string[], checked: boolean) => {
+    setSelectedIds((previous) => {
+      const next = new Set(previous)
+      for (const id of ids) {
+        if (checked) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
+  }
+
+  const applyAutomation = () => {
+    const subscriptionIds = [...selectedIds]
+    batchAutomation.mutate(
+      { subscription_ids: subscriptionIds, auto_read_ads: batchAutoReadAds },
+      {
+        onSuccess: () => {
+          setAutomationResult({ count: subscriptionIds.length, enabled: batchAutoReadAds })
+          setShowBatchAutomation(false)
+        },
+      }
+    )
+  }
+
   const chooseFolder = (id: string) => {
     setSelected(id)
     setPage(1)
@@ -211,6 +257,7 @@ export function SubscriptionsTab() {
     setOperationError(null)
     try {
       await remove.mutateAsync(deleting.id)
+      selectSubscriptions([deleting.id], false)
       setDeleting(null)
     } catch (error) {
       setOperationError(apiErrorMessage(error))
@@ -341,6 +388,59 @@ export function SubscriptionsTab() {
               {t('subscription.count', { count: data?.total ?? 0 })}
             </span>
           </div>
+          {(selectedCount > 0 || (visibleIds.length > 0 && !subscriptions.isPlaceholderData)) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {visibleIds.length > 0 && !subscriptions.isPlaceholderData && (
+                <label className="text-muted-foreground flex items-center gap-2 pl-4 text-sm">
+                  <Checkbox
+                    aria-label={t('automations.selectPage')}
+                    checked={allVisibleSelected}
+                    indeterminate={
+                      !allVisibleSelected && visibleIds.some((id) => selectedIds.has(id))
+                    }
+                    onCheckedChange={(checked) => selectSubscriptions(visibleIds, checked)}
+                  />
+                  {t('automations.selectPage')}
+                </label>
+              )}
+              {selectedCount > 0 && (
+                <div className="ml-auto flex flex-wrap items-center gap-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={t('manageSubscriptions.clearSelection', { count: selectedCount })}
+                    onClick={() => setSelectedIds(new Set())}
+                  >
+                    {t('automations.selected', { count: selectedCount })}
+                    <X data-icon="inline-end" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      batchAutomation.reset()
+                      setAutomationResult(undefined)
+                      setBatchAutoReadAds(true)
+                      setShowBatchAutomation(true)
+                    }}
+                  >
+                    <Zap data-icon="inline-start" />
+                    {t('automations.batchAction')}
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
+          {automationResult && (
+            <p role="status" className="text-muted-foreground text-sm">
+              {t(
+                automationResult.enabled
+                  ? 'automations.enabledResult'
+                  : 'automations.disabledResult',
+                { count: automationResult.count }
+              )}
+            </p>
+          )}
           <div className="min-w-0 rounded-lg border" aria-busy={subscriptions.isFetching}>
             {subscriptions.isLoading || subscriptions.isPlaceholderData ? (
               <div className="flex flex-col gap-6 p-4">
@@ -376,6 +476,19 @@ export function SubscriptionsTab() {
                     )}
                   >
                     <div className="flex min-w-0 flex-1 gap-3">
+                      <Checkbox
+                        className="mt-1.5"
+                        aria-label={t('automations.selectSubscription', {
+                          title:
+                            subscription.custom_title ||
+                            subscription.feed.title ||
+                            subscription.feed.url,
+                        })}
+                        checked={selectedIds.has(subscription.id)}
+                        onCheckedChange={(checked) =>
+                          selectSubscriptions([subscription.id], checked)
+                        }
+                      />
                       <FeedIcon
                         src={subscription.feed.icon_url}
                         sourceType={subscription.feed.source_type}
@@ -395,6 +508,16 @@ export function SubscriptionsTab() {
                               subscription.feed.title ||
                               t('manager.untitled')}
                           </span>
+                          {subscription.auto_read_ads && (
+                            <span
+                              className="text-muted-foreground shrink-0"
+                              role="img"
+                              aria-label={t('automations.autoReadAds')}
+                              title={t('automations.autoReadAds')}
+                            >
+                              <Zap className="size-3.5" />
+                            </span>
+                          )}
                           {subscription.feed.source_type === 'virtual' && (
                             <Badge variant="secondary" size="sm" className="shrink-0">
                               {t('dialogs.editFeed.virtualBadge')}
@@ -532,6 +655,60 @@ export function SubscriptionsTab() {
       )}
       {editing && <EditFeedDialog subscription={editing} onClose={() => setEditing(null)} />}
       <OPMLImportResultDialog result={importResult} onClose={() => setImportResult(null)} />
+      <Dialog
+        open={showBatchAutomation}
+        onOpenChange={(open) => {
+          if (!batchAutomation.isPending) setShowBatchAutomation(open)
+        }}
+      >
+        <DialogPopup showCloseButton={!batchAutomation.isPending}>
+          <DialogHeader>
+            <DialogTitle>{t('automations.batchAction')}</DialogTitle>
+            <DialogDescription>
+              {selectedCount > MAX_AUTOMATION_SUBSCRIPTIONS
+                ? t('automations.batchLimit', { count: MAX_AUTOMATION_SUBSCRIPTIONS })
+                : t('automations.batchDescription', { count: selectedCount })}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogPanel className="space-y-3">
+            <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+              <span id="batch-auto-read-ads-label" className="text-sm font-medium">
+                {t('automations.autoReadAds')}
+              </span>
+              <Switch
+                aria-labelledby="batch-auto-read-ads-label"
+                checked={batchAutoReadAds}
+                onCheckedChange={setBatchAutoReadAds}
+                disabled={batchAutomation.isPending}
+              />
+            </div>
+            {batchAutomation.isError && (
+              <Alert variant="error">
+                <AlertDescription>{apiErrorMessage(batchAutomation.error)}</AlertDescription>
+              </Alert>
+            )}
+          </DialogPanel>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => setShowBatchAutomation(false)}
+              disabled={batchAutomation.isPending}
+            >
+              {t('common.cancel')}
+            </Button>
+            <Button
+              onClick={applyAutomation}
+              disabled={
+                batchAutomation.isPending ||
+                selectedCount === 0 ||
+                selectedCount > MAX_AUTOMATION_SUBSCRIPTIONS
+              }
+            >
+              {batchAutomation.isPending ? t('common.saving') : t('automations.apply')}
+            </Button>
+          </DialogFooter>
+        </DialogPopup>
+      </Dialog>
       <AlertDialog
         open={!!deleting}
         onOpenChange={(open) => {

@@ -6,6 +6,7 @@ import type {
   UpdateSubscriptionRequest,
   UpdateVirtualFeedRequest,
   BatchDeleteSubscriptionsRequest,
+  BatchSubscriptionAutomationRequest,
   SubscriptionListParams,
   Subscription,
   FeedRefreshResponse,
@@ -204,6 +205,19 @@ export function useUpdateSubscription() {
       queryClient.invalidateQueries({
         queryKey: subscriptionKeys.detail(variables.subscriptionId),
       })
+    },
+  })
+}
+
+export function useBatchUpdateSubscriptionAutomation() {
+  const queryClient = useQueryClient()
+
+  return useMutation({
+    mutationFn: (data: BatchSubscriptionAutomationRequest) =>
+      feedService.batchUpdateSubscriptionAutomation(data),
+    onSuccess: () => {
+      clearSubscriptionCache()
+      return queryClient.invalidateQueries({ queryKey: subscriptionKeys.all })
     },
   })
 }

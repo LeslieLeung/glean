@@ -153,12 +153,13 @@ class TypedConfigService:
         # Production mode: DB only, defaults from schema
         return config_class(**(db_data or {}))
 
-    async def update(self, config_class: type[T], **updates: Any) -> T:
+    async def update(self, config_class: type[T], *, commit: bool = True, **updates: Any) -> T:
         """
         Partially update configuration.
 
         Args:
             config_class: The configuration class to update.
+            commit: Commit immediately unless the caller owns the transaction.
             **updates: Fields to update.
 
         Returns:
@@ -201,7 +202,10 @@ class TypedConfigService:
             existing.value = data
         else:
             self.session.add(SystemConfig(key=namespace, value=data))
-        await self.session.commit()
+        if commit:
+            await self.session.commit()
+        else:
+            await self.session.flush()
 
         return updated
 

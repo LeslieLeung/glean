@@ -36,7 +36,7 @@ from glean_database.models import (
 from glean_database.models.base import generate_uuid
 
 from .api_token_service import APITokenService
-from .entry_dedup import count_distinct_articles, url_user_entry_id
+from .entry_dedup import count_distinct_articles, lock_user_entry_state, url_user_entry_id
 
 # Sentinel for unset values
 UNSET: object = object()
@@ -113,6 +113,7 @@ class FeedService:
                 "created_at": sub.created_at,
                 "feed": sub.feed,
                 "unread_count": unread_count,
+                "auto_read_ads": sub.auto_read_ads,
             }
             responses.append(SubscriptionResponse.model_validate(response_dict))
 
@@ -170,7 +171,7 @@ class FeedService:
                 f"{sub.feed.site_url or ''}:{sub.feed.language or ''}:"
                 f"{ingest_config_json}:"
                 f"{sub.feed.last_fetched_at or ''}:{sub.unread_count}:"
-                f"{sub.custom_title or ''}:{sub.folder_id or ''}:"
+                f"{sub.custom_title or ''}:{sub.folder_id or ''}:{sub.auto_read_ads}:"
                 f"{sub.feed.status}:{sub.feed.error_count}:{sub.feed.last_success_at or ''}:"
                 f"{sub.feed.fetch_error_message or ''}"
             )
@@ -295,6 +296,7 @@ class FeedService:
                 "created_at": sub.created_at,
                 "feed": sub.feed,
                 "unread_count": unread_count,
+                "auto_read_ads": sub.auto_read_ads,
             }
             responses.append(SubscriptionResponse.model_validate(response_dict))
 
@@ -485,9 +487,14 @@ class FeedService:
             )
             .options(selectinload(Subscription.feed))
         )
+        if data.auto_read_ads is not None:
+            stmt = stmt.with_for_update(of=Subscription)
         subscription = (await self.session.execute(stmt)).scalar_one_or_none()
         if subscription is None:
             raise ValueError("Virtual feed not found")
+
+        if data.auto_read_ads is not None:
+            self._set_auto_read_ads([subscription], data.auto_read_ads)
 
         feed = subscription.feed
         fields = data.model_fields_set
@@ -547,6 +554,7 @@ class FeedService:
         Raises:
             ValueError: If subscription not found or unauthorized.
         """
+        await lock_user_entry_state(self.session, user_id)
         stmt = select(Subscription).where(
             Subscription.id == subscription_id, Subscription.user_id == user_id
         )
@@ -612,6 +620,7 @@ class FeedService:
                 target = UserEntry(user_id=user_id, entry_id=target_id)
                 self.session.add(target)
             target.is_read = state.is_read
+            target.manual_unread = state.manual_unread
             target.is_liked = state.is_liked
             target.read_later = state.read_later
             target.read_later_until = state.read_later_until
@@ -696,6 +705,7 @@ class FeedService:
         folder_id: str | None | object = UNSET,
         *,
         article_fetch_rules: ArticleFetchRuleUpdate | None = None,
+        auto_read_ads: bool | None = None,
     ) -> SubscriptionResponse:
         """
         Update subscription settings.
@@ -718,7 +728,7 @@ class FeedService:
             .where(Subscription.id == subscription_id, Subscription.user_id == user_id)
             .options(selectinload(Subscription.feed))
         )
-        if article_fetch_rules is not None:
+        if article_fetch_rules is not None or auto_read_ads is not None:
             stmt = stmt.with_for_update()
         result = await self.session.execute(stmt)
         subscription = result.scalar_one_or_none()
@@ -728,6 +738,9 @@ class FeedService:
 
         if custom_title is not UNSET:
             subscription.custom_title = custom_title  # type: ignore[assignment]
+
+        if auto_read_ads is not None:
+            self._set_auto_read_ads([subscription], auto_read_ads)
 
         # Only update folder_id if explicitly provided (not the sentinel)
         if folder_id is not UNSET:
@@ -770,6 +783,29 @@ class FeedService:
 
         return SubscriptionResponse.model_validate(subscription)
 
+    @staticmethod
+    def _set_auto_read_ads(subscriptions: list[Subscription], enabled: bool) -> None:
+        enabled_since = datetime.now(UTC) if enabled else None
+        for subscription in subscriptions:
+            if subscription.auto_read_ads != enabled:
+                subscription.auto_read_ads_since = enabled_since
+
+    async def batch_update_automation(
+        self, subscription_ids: set[str], user_id: str, *, auto_read_ads: bool
+    ) -> None:
+        subscriptions = list(
+            await self.session.scalars(
+                select(Subscription)
+                .where(Subscription.user_id == user_id, Subscription.id.in_(subscription_ids))
+                .order_by(Subscription.id)
+                .with_for_update()
+            )
+        )
+        if len(subscriptions) != len(subscription_ids):
+            raise ValueError("Subscription not found")
+        self._set_auto_read_ads(subscriptions, auto_read_ads)
+        await self.session.commit()
+
     async def batch_delete_subscriptions(
         self, subscription_ids: list[str], user_id: str
     ) -> tuple[int, int, dict[str, list[str]]]:
@@ -788,6 +824,7 @@ class FeedService:
             orphaned_feeds is a dict mapping feed_id to list of entry_ids
             for feeds that were deleted because they no longer have any subscribers.
         """
+        await lock_user_entry_state(self.session, user_id)
         deleted_count = 0
         failed_count = 0
         feeds_to_check: list[str] = []

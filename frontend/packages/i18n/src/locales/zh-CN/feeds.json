@@ -89,11 +89,12 @@
       "virtualBadge": "虚拟",
       "copied": "已复制",
       "copy": "复制",
+      "general": "常规",
       "customTitle": "自定义标题",
       "folder": "文件夹",
       "save": "保存",
       "saving": "保存中...",
-      "description": "自定义此订阅在阅读器中的展示方式。",
+      "description": "管理此订阅的设置。",
       "urlReadOnly": "订阅地址不可修改；如需更换，请取消订阅后重新添加。",
       "articleFetch": {
         "title": "文章抓取规则",
@@ -214,12 +215,28 @@
   "bookmarks": {
     "allBookmarks": "全部收藏"
   },
+  "automations": {
+    "title": "自动化",
+    "autoReadAds": "广告自动标为已读",
+    "autoReadAdsDescription": "仅对开启后收到的新文章生效。",
+    "classificationUnavailable": "请联系管理员，在「文章分类」中启用内容分类，并确保内置广告类别可用。",
+    "selectPage": "选择本页",
+    "selectSubscription": "选择 {{title}}",
+    "selected": "已选 {{count}} 个",
+    "batchAction": "应用自动化",
+    "batchDescription": "为所选的 {{count}} 个订阅设置此规则。规则对新文章生效。",
+    "batchLimit": "每次最多可更新 {{count}} 个订阅。",
+    "apply": "应用",
+    "enabledResult": "已为 {{count}} 个订阅启用广告自动标为已读。",
+    "disabledResult": "已为 {{count}} 个订阅关闭广告自动标为已读。"
+  },
   "manageSubscriptions": {
     "title": "管理订阅",
     "subscriptionCount_one": "{{count}} 个订阅",
     "subscriptionCount_other": "{{count}} 个订阅",
     "searchPlaceholder": "搜索订阅...",
     "selected": "已选择",
+    "clearSelection": "清除所选（已选 {{count}} 个）",
     "deleteSelected": "删除所选",
     "feed": "订阅",
     "status": "状态",

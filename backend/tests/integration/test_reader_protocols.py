@@ -217,6 +217,9 @@ async def test_google_reader_pagination_and_bulk_state(
     await client.post(
         f"{READER}/edit-tag", data={"i": ids[0], "r": [READ, STARRED]}, headers=headers
     )
+    unread_state = next(state for state in states if state.entry_id == entries[-1].id)
+    await db_session.refresh(unread_state)
+    assert unread_state.manual_unread and not unread_state.is_read
     assert (
         len(
             (await client.get(f"{READER}/stream/items/ids", params=params, headers=headers)).json()[
@@ -235,6 +238,8 @@ async def test_google_reader_pagination_and_bulk_state(
     assert (await client.get(f"{READER}/stream/items/ids", params=params, headers=headers)).json()[
         "itemRefs"
     ] == []
+    await db_session.refresh(unread_state)
+    assert unread_state.is_read and not unread_state.manual_unread
 
     duplicate_feed = Feed(url="https://duplicate.example/feed")
     db_session.add(duplicate_feed)

@@ -224,6 +224,62 @@ class TestCreateSubscription:
 class TestUpdateSubscription:
     """Test updating subscription settings."""
 
+    async def test_apply_automation_to_selected_subscriptions(
+        self, client, auth_headers, test_user, test_subscription, db_session
+    ):
+        from glean_database.models import Feed, Subscription, User
+
+        other_feed = Feed(url="https://example.com/other.xml", title="Other")
+        other_user = User()
+        db_session.add_all([other_feed, other_user])
+        await db_session.flush()
+        own_subscription = Subscription(user_id=test_user.id, feed_id=other_feed.id)
+        foreign_subscription = Subscription(user_id=other_user.id, feed_id=other_feed.id)
+        db_session.add_all([own_subscription, foreign_subscription])
+        await db_session.commit()
+
+        before = await client.get("/api/feeds/sync/all", headers=auth_headers)
+        assert all(not sub["auto_read_ads"] for sub in before.json()["items"])
+        patch = await client.patch(
+            f"/api/feeds/{test_subscription.id}", headers=auth_headers, json={"auto_read_ads": True}
+        )
+        assert patch.status_code == 200
+        assert patch.json()["auto_read_ads"] is True
+        enabled_since = test_subscription.auto_read_ads_since
+        assert enabled_since is not None
+
+        batch_path = "/api/feeds/automations/batch"
+        rejected = await client.patch(
+            batch_path,
+            headers=auth_headers,
+            json={
+                "subscription_ids": [own_subscription.id, foreign_subscription.id],
+                "auto_read_ads": True,
+            },
+        )
+        assert rejected.status_code == 404
+        await db_session.refresh(own_subscription)
+        assert own_subscription.auto_read_ads_since is None
+
+        ids = [test_subscription.id, own_subscription.id]
+        applied = await client.patch(
+            batch_path, headers=auth_headers, json={"subscription_ids": ids, "auto_read_ads": True}
+        )
+        assert applied.status_code == 204
+        assert test_subscription.auto_read_ads_since == enabled_since
+        after = await client.get(
+            "/api/feeds/sync/all", headers={**auth_headers, "If-None-Match": before.headers["ETag"]}
+        )
+        assert after.status_code == 200
+        assert all(sub["auto_read_ads"] for sub in after.json()["items"])
+
+        disabled = await client.patch(
+            batch_path, headers=auth_headers, json={"subscription_ids": ids, "auto_read_ads": False}
+        )
+        assert disabled.status_code == 204
+        listed = await client.get("/api/feeds", headers=auth_headers)
+        assert all(not sub["auto_read_ads"] for sub in listed.json()["items"])
+
     @pytest.mark.asyncio
     async def test_update_subscription_custom_title(
         self, client: AsyncClient, auth_headers, test_subscription

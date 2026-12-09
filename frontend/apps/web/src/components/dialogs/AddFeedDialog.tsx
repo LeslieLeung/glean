@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { feedService } from '@glean/api-client'
 import type {
@@ -31,6 +32,7 @@ import {
   SelectPopup,
   SelectGroup,
   SelectItem,
+  Switch,
   Tabs,
   TabsList,
   TabsTab,
@@ -42,6 +44,7 @@ import {
   useUpdateSubscription,
   useUpdateVirtualFeed,
 } from '../../hooks/useSubscriptions'
+import { useContentCategories } from '../../hooks/useEntries'
 import { useFolderStore } from '../../stores/folderStore'
 import { useServerConfigStore } from '../../stores/serverConfigStore'
 import { flattenFeedFolders } from '../../utils/feedFolders'
@@ -62,6 +65,23 @@ export function EditFeedDialog(props: FeedDialogProps & { subscription: Subscrip
   return <FeedDialog key={props.subscription.id} {...props} />
 }
 
+function FeedSettingsSection({
+  title,
+  open,
+  children,
+}: {
+  title: string
+  open?: boolean
+  children: ReactNode
+}) {
+  return (
+    <details open={open} className="rounded-lg border px-3 py-2">
+      <summary className="cursor-pointer text-sm font-medium">{title}</summary>
+      <div className="mt-3 grid gap-3">{children}</div>
+    </details>
+  )
+}
+
 function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: FeedDialogProps) {
   const { t } = useTranslation('feeds')
   const id = useId()
@@ -75,6 +95,10 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
   const [url, setUrl] = useState('')
   const [customTitle, setCustomTitle] = useState(subscription?.custom_title || '')
   const [folderId, setFolderId] = useState(subscription?.folder_id ?? defaultFolderId)
+  const [autoReadAds, setAutoReadAds] = useState<boolean>()
+  const contentCategories = useContentCategories(!!subscription)
+  const adClassificationUnavailable =
+    contentCategories.data && !contentCategories.data.some((category) => category.id === 'ad')
   const queryClient = useQueryClient()
   const rulesKey = ['article-fetch-rules', subscription?.id] as const
   const savedRules = useQuery({
@@ -195,6 +219,7 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
           feedId: subscription.feed_id,
           data: {
             title: virtualTitle.trim(),
+            ...(autoReadAds !== undefined && { auto_read_ads: autoReadAds }),
             description: virtualDescription.trim() || null,
             ingest_config: {
               default_author: defaultAuthor.trim() || null,
@@ -229,6 +254,7 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
             custom_title: customTitle.trim() || null,
             folder_id: folderId,
             ...(rules && { article_fetch_rules: rules }),
+            ...(autoReadAds !== undefined && { auto_read_ads: autoReadAds }),
           },
         })
         if (rules) void queryClient.invalidateQueries({ queryKey: rulesKey })
@@ -268,6 +294,107 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
   const ingestEndpoint = subscription
     ? `${serverBaseUrl}/api/ingest/feeds/${subscription.feed_id}/entries`
     : ''
+
+  const generalFields = (
+    <>
+      <Field>
+        <FieldLabel htmlFor={`${id}-url`}>{t('manageSubscriptions.feedUrlOrWebsite')}</FieldLabel>
+        <Input
+          id={`${id}-url`}
+          type="url"
+          required
+          value={subscription?.feed.url ?? url}
+          readOnly={!!subscription}
+          disabled={pending}
+          aria-invalid={!!error}
+          onChange={(event) => {
+            setUrl(event.target.value)
+            setPreview(null)
+            validation.reset()
+            discover.reset()
+          }}
+          placeholder="https://example.com/feed.xml"
+        />
+        {subscription && <FieldDescription>{t('dialogs.editFeed.urlReadOnly')}</FieldDescription>}
+      </Field>
+      {subscription && (
+        <Field>
+          <FieldLabel htmlFor={`${id}-title`}>{t('dialogs.editFeed.customTitle')}</FieldLabel>
+          <Input
+            id={`${id}-title`}
+            value={customTitle}
+            disabled={pending}
+            onChange={(event) => setCustomTitle(event.target.value)}
+            placeholder={subscription.feed.title || subscription.feed.url}
+          />
+          <FieldDescription>{t('manageSubscriptions.leaveEmpty')}</FieldDescription>
+        </Field>
+      )}
+      {preview && (
+        <Alert variant={preview.existing_subscription_id ? 'warning' : 'success'}>
+          <AlertDescription>
+            <span>{preview.title || t('manager.untitled')}</span>
+            <span className="break-all">{preview.url}</span>
+            {preview.existing_subscription_id && (
+              <span>
+                {t('dialogs.addFeed.alreadySubscribed')}{' '}
+                {folders.find((folder) => folder.id === preview.existing_folder_id)?.path ||
+                  t('common.noFolder')}
+              </span>
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      <Field>
+        <FieldLabel htmlFor={`${id}-folder`}>{t('dialogs.editFeed.folder')}</FieldLabel>
+        <Select
+          items={items}
+          value={folderId ?? '__ungrouped__'}
+          disabled={pending}
+          onValueChange={(value) => setFolderId(value === '__ungrouped__' ? null : value)}
+        >
+          <SelectTrigger id={`${id}-folder`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectPopup>
+            <SelectGroup>
+              {items.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectPopup>
+        </Select>
+      </Field>
+    </>
+  )
+
+  const automationSection = subscription && (
+    <FeedSettingsSection title={t('automations.title')} open>
+      <div className="flex items-center justify-between gap-4">
+        <div className="min-w-0 space-y-1">
+          <p id={`${id}-auto-read-ads-label`} className="text-sm font-medium">
+            {t('automations.autoReadAds')}
+          </p>
+          <p id={`${id}-auto-read-ads-description`} className="text-muted-foreground text-sm">
+            {t(
+              adClassificationUnavailable || (isEditingVirtual && skipClassification)
+                ? 'automations.classificationUnavailable'
+                : 'automations.autoReadAdsDescription'
+            )}
+          </p>
+        </div>
+        <Switch
+          aria-labelledby={`${id}-auto-read-ads-label`}
+          aria-describedby={`${id}-auto-read-ads-description`}
+          checked={autoReadAds ?? subscription.auto_read_ads ?? false}
+          disabled={pending}
+          onCheckedChange={setAutoReadAds}
+        />
+      </div>
+    </FeedSettingsSection>
+  )
 
   return (
     <Dialog
@@ -497,84 +624,14 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
                 </>
               ) : (
                 <>
-                  <Field>
-                    <FieldLabel htmlFor={`${id}-url`}>
-                      {t('manageSubscriptions.feedUrlOrWebsite')}
-                    </FieldLabel>
-                    <Input
-                      id={`${id}-url`}
-                      type="url"
-                      required
-                      value={subscription?.feed.url ?? url}
-                      readOnly={!!subscription}
-                      disabled={pending}
-                      aria-invalid={!!error}
-                      onChange={(event) => {
-                        setUrl(event.target.value)
-                        setPreview(null)
-                        validation.reset()
-                        discover.reset()
-                      }}
-                      placeholder="https://example.com/feed.xml"
-                    />
-                    {subscription && (
-                      <FieldDescription>{t('dialogs.editFeed.urlReadOnly')}</FieldDescription>
-                    )}
-                  </Field>
-                  {subscription && (
-                    <Field>
-                      <FieldLabel htmlFor={`${id}-title`}>
-                        {t('dialogs.editFeed.customTitle')}
-                      </FieldLabel>
-                      <Input
-                        id={`${id}-title`}
-                        value={customTitle}
-                        disabled={pending}
-                        onChange={(event) => setCustomTitle(event.target.value)}
-                        placeholder={subscription.feed.title || subscription.feed.url}
-                      />
-                      <FieldDescription>{t('manageSubscriptions.leaveEmpty')}</FieldDescription>
-                    </Field>
+                  {subscription ? (
+                    <FeedSettingsSection title={t('dialogs.editFeed.general')} open>
+                      {generalFields}
+                    </FeedSettingsSection>
+                  ) : (
+                    generalFields
                   )}
-                  {preview && (
-                    <Alert variant={preview.existing_subscription_id ? 'warning' : 'success'}>
-                      <AlertDescription>
-                        <span>{preview.title || t('manager.untitled')}</span>
-                        <span className="break-all">{preview.url}</span>
-                        {preview.existing_subscription_id && (
-                          <span>
-                            {t('dialogs.addFeed.alreadySubscribed')}{' '}
-                            {folders.find((folder) => folder.id === preview.existing_folder_id)
-                              ?.path || t('common.noFolder')}
-                          </span>
-                        )}
-                      </AlertDescription>
-                    </Alert>
-                  )}
-                  <Field>
-                    <FieldLabel htmlFor={`${id}-folder`}>{t('dialogs.editFeed.folder')}</FieldLabel>
-                    <Select
-                      items={items}
-                      value={folderId ?? '__ungrouped__'}
-                      disabled={pending}
-                      onValueChange={(value) =>
-                        setFolderId(value === '__ungrouped__' ? null : value)
-                      }
-                    >
-                      <SelectTrigger id={`${id}-folder`}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectGroup>
-                          {items.map((item) => (
-                            <SelectItem key={item.value} value={item.value}>
-                              {item.label}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      </SelectPopup>
-                    </Select>
-                  </Field>
+                  {automationSection}
                   {subscription && (
                     <details className="rounded-lg border px-3 py-2">
                       <summary className="cursor-pointer text-sm font-medium">
@@ -740,6 +797,7 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
                   )}
                 </>
               )}
+              {isVirtualForm && automationSection}
             </Fieldset>
           </DialogPanel>
           <DialogFooter>

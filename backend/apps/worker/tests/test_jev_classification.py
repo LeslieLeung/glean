@@ -1,22 +1,30 @@
 """Worker System One persistence, retry and stale-generation handling."""
 
 from contextlib import asynccontextmanager
+from datetime import timedelta
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
 from arq import Retry
+from sqlalchemy import select
 
+from glean_core.schemas.entry import UpdateEntryStateRequest
 from glean_core.schemas.jev import EntryClassification, JevConfig
-from glean_core.schemas.systemone import ProviderDescriptor, ProviderProfile, SystemOneConfig
-from glean_core.services import TypedConfigService
+from glean_core.schemas.systemone import (
+    ContentClassification,
+    ProviderDescriptor,
+    ProviderProfile,
+    SystemOneConfig,
+)
+from glean_core.services import EntryService, TypedConfigService
 from glean_core.services.systemone_providers import (
     ResolvedConnection,
     SystemOneProvider,
     provider_registry,
     register_provider,
 )
-from glean_database.models import Entry, Feed
+from glean_database.models import Entry, Feed, Subscription, User, UserEntry
 from glean_worker.tasks import jev_classification as worker
 
 
@@ -60,6 +68,77 @@ async def test_classification_is_persisted_and_not_repeated(db_session, context)
     assert "<p>" not in classify.call_args.args[1]
     assert await worker.classify_entry({}, entry.id) == {"status": "done"}
     assert classify.await_count == 1
+
+
+@pytest.mark.parametrize(
+    ("scenario", "should_mark_read"),
+    [
+        ("ad", True),
+        ("non_ad", False),
+        ("old_article", False),
+        ("backfill", False),
+        ("manual_unread", False),
+        ("disabled_inflight", False),
+    ],
+)
+async def test_subscription_ad_automation(
+    db_session, context, test_user, scenario, should_mark_read
+):
+    entry, _, classify = context
+    other_user = User()
+    alias_feed = Feed(url="https://example.com/alias.xml", title="Alias")
+    db_session.add_all([other_user, alias_feed])
+    await db_session.flush()
+    enabled_since = entry.created_at - timedelta(seconds=1)
+    subscription = Subscription(
+        user_id=test_user.id,
+        feed_id=entry.feed_id,
+        auto_read_ads_since=entry.created_at + timedelta(seconds=1)
+        if scenario == "old_article"
+        else enabled_since,
+    )
+    alias = Entry(feed_id=alias_feed.id, url=entry.url, title=entry.title)
+    db_session.add_all(
+        [
+            subscription,
+            Subscription(user_id=other_user.id, feed_id=entry.feed_id),
+            Subscription(user_id=test_user.id, feed_id=alias_feed.id),
+            alias,
+        ]
+    )
+    entry.classification_is_backfill = scenario == "backfill"
+    await db_session.commit()
+    state_service = EntryService(db_session)
+    if scenario == "manual_unread":
+        await state_service.update_entry_state(
+            alias.id, test_user.id, UpdateEntryStateRequest(is_read=False)
+        )
+
+    async def classify_article(*_args):
+        if scenario == "disabled_inflight":
+            subscription.auto_read_ads_since = None
+            await db_session.commit()
+        return EntryClassification(
+            label="human",
+            score=0.9,
+            model_id="jev-test",
+            content=ContentClassification(
+                label="news" if scenario == "non_ad" else "ad", name="Category", confidence=0.9
+            ),
+        )
+
+    classify.side_effect = classify_article
+    assert await worker.classify_entry({}, entry.id) == {"status": "done"}
+    assert (await state_service.get_entry(alias.id, test_user.id)).is_read is should_mark_read
+    assert not (await state_service.get_entry(entry.id, other_user.id)).is_read
+    if should_mark_read:
+        await state_service.update_entry_state(
+            entry.id, test_user.id, UpdateEntryStateRequest(is_read=False)
+        )
+        assert await worker.classify_entry({}, entry.id) == {"status": "done"}
+        state = await db_session.scalar(select(UserEntry).where(UserEntry.user_id == test_user.id))
+        assert state is not None and state.manual_unread and not state.is_read
+        classify.assert_awaited_once()
 
 
 async def test_short_article_is_classified_without_skipping(db_session, context):
