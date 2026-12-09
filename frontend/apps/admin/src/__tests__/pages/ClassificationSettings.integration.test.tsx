@@ -30,6 +30,18 @@ const { save, test, reclassify, initial, configState } = vi.hoisted(() => {
       connection_test_runs_inference: true,
     },
     {
+      id: 'gemini',
+      name: 'Google Gemini Decisions',
+      default_base_url: null,
+      default_model: 'gemini-decision-1',
+      suggested_models: ['gemini-decision-1'],
+      allow_custom_model: false,
+      requires_api_key: true,
+      uses_base_url: false,
+      uses_account_id: false,
+      connection_test_runs_inference: true,
+    },
+    {
       id: 'laya',
       name: 'Laya',
       default_base_url: 'http://localhost:8000',
@@ -61,6 +73,7 @@ const { save, test, reclassify, initial, configState } = vi.hoisted(() => {
     providers: {
       jev: { base_url: 'https://api.typesafe.ai', model: 'jev-latest', account_id: null },
       clef: { base_url: null, model: 'clef-flash', account_id: null },
+      gemini: { base_url: null, model: 'gemini-decision-1', account_id: null },
       laya: { base_url: 'http://localhost:8000', model: 'multilingual', account_id: null },
       custom: { base_url: null, model: null, account_id: null },
     },
@@ -79,6 +92,7 @@ const { save, test, reclassify, initial, configState } = vi.hoisted(() => {
     providers: {
       jev: { ...defaults.providers.jev, api_key_set: true },
       clef: { ...defaults.providers.clef, api_key_set: false },
+      gemini: { ...defaults.providers.gemini, api_key_set: false },
       laya: { ...defaults.providers.laya, api_key_set: false },
       custom: { ...defaults.providers.custom, api_key_set: false },
     },
@@ -219,6 +233,34 @@ describe('Classification admin settings', () => {
     })
     expect((screen.getByLabelText('classification.server') as HTMLInputElement).value).toBe('')
     expect((screen.getByLabelText('classification.model') as HTMLInputElement).value).toBe('')
+  })
+
+  it('tests Google Gemini Decisions with a draft Gemini API key and a fixed model', async () => {
+    render(<ClassificationSettingsPage />)
+    expect(screen.getByRole('option', { name: 'Google Gemini Decisions' })).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('classification.provider'), {
+      target: { value: 'gemini' },
+    })
+
+    const model = screen.getByLabelText<HTMLSelectElement>('classification.model')
+    expect(model.value).toBe('gemini-decision-1')
+    expect(model.options).toHaveLength(1)
+    expect(screen.queryByLabelText('classification.server')).toBeNull()
+    expect(screen.queryByLabelText('classification.accountId')).toBeNull()
+    expect(screen.getByText('classification.providers.gemini.hint')).toBeTruthy()
+    fireEvent.change(screen.getByLabelText('classification.apiKey'), {
+      target: { value: 'gemini-draft-key' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'classification.testConnection' }))
+
+    await waitFor(() => expect(test).toHaveBeenCalledOnce())
+    expect(test.mock.calls[0][0]).toMatchObject({
+      provider: 'gemini',
+      providers: { gemini: { base_url: null, account_id: null, model: 'gemini-decision-1' } },
+      provider_api_keys: { gemini: 'gemini-draft-key' },
+    })
+    expect(save).not.toHaveBeenCalled()
+    expect(await screen.findByText('classification.connected')).toBeTruthy()
   })
 
   it('auto-expands a newly added category and explicitly clears the active provider saved key', async () => {

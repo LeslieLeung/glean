@@ -213,6 +213,44 @@ async def test_provider_enable_validation_rules(client, admin_headers):
     assert custom_ok.json()["model"] == "my-model"
 
 
+async def test_gemini_provider_config_and_content_category_requirement(client, admin_headers):
+    path = "/api/admin/classification/config"
+    response = await client.get(path, headers=admin_headers)
+    assert response.status_code == 200
+    descriptor = next(
+        item for item in response.json()["available_providers"] if item["id"] == "gemini"
+    )
+    assert descriptor["suggested_models"] == ["gemini-decision-1"]
+    assert descriptor["uses_base_url"] is False
+    assert descriptor["uses_account_id"] is False
+    assert descriptor["connection_test_runs_inference"] is True
+
+    settings = {"enabled": True, "provider": "gemini"}
+    response = await client.put(path, json=settings, headers=admin_headers)
+    assert response.status_code == 400
+    assert "API key is required" in response.json()["detail"]
+
+    settings["api_key"] = "gemini-test-key"
+    response = await client.put(
+        path, json={**settings, "model": "gemini-2.5-flash"}, headers=admin_headers
+    )
+    assert response.status_code == 400
+    assert "Unsupported model" in response.json()["detail"]
+
+    settings["categories"] = [{"id": "original", "label": "Original"}]
+    response = await client.put(path, json=settings, headers=admin_headers)
+    assert response.status_code == 400
+    assert "at least 2 categories" in response.json()["detail"]
+
+    response = await client.put(
+        path, json={**settings, "classify_content": False}, headers=admin_headers
+    )
+    assert response.status_code == 200
+    assert response.json()["model"] == "gemini-decision-1"
+    assert response.json()["api_key_set"] is True
+    assert "gemini-test-key" not in response.text
+
+
 @pytest.fixture
 async def classified_entry(db_session, test_user):
     feed = Feed(url="https://example.com/jev.xml", title="Jev feed")

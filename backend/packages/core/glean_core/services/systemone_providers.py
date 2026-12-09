@@ -1,5 +1,6 @@
 """Pluggable System One decision-model providers and registry."""
 
+import json
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any, cast
@@ -34,6 +35,7 @@ class SystemOneProvider(ABC):
     descriptor: ProviderDescriptor
     timeout: float = 30.0
     test_timeout: float = 30.0
+    min_content_categories: int = 1
 
     def validate_connection(
         self,
@@ -200,6 +202,43 @@ class ClefProvider(SystemOneProvider):
         return data
 
 
+class GeminiDecisionsProvider(SystemOneProvider):
+    """Google Gemini Decisions API provider."""
+
+    descriptor = PROVIDER_DESCRIPTOR_MAP["gemini"]
+    min_content_categories = 2
+
+    def inference_url(self, connection: ResolvedConnection) -> str:
+        return "https://generativelanguage.googleapis.com/v1beta/decisions"
+
+    def build_headers(self, connection: ResolvedConnection) -> dict[str, str]:
+        return {"x-goog-api-key": connection.api_key} if connection.api_key else {}
+
+    def build_request_body(
+        self,
+        connection: ResolvedConnection,
+        state: dict[str, Any],
+        questions: dict[str, Any],
+    ) -> dict[str, Any]:
+        ai_question = questions["ai_generated"]
+        if criteria := ai_question.get("criteria"):
+            questions = {
+                **questions,
+                "ai_generated": {
+                    **ai_question,
+                    "criteria": {
+                        "true_description": criteria["true"],
+                        "false_description": criteria["false"],
+                    },
+                },
+            }
+        return {
+            "model": connection.model,
+            "input": json.dumps(state, ensure_ascii=False),
+            "questions": questions,
+        }
+
+
 class LayaProvider(SystemOneProvider):
     """Self-hosted Laya (laya-serve) System One provider."""
 
@@ -242,6 +281,7 @@ class SystemOneProviderRegistry:
         self._providers: dict[str, SystemOneProvider] = {}
         self.register(JevProvider())
         self.register(ClefProvider())
+        self.register(GeminiDecisionsProvider())
         self.register(LayaProvider())
         self.register(CustomSystemOneProvider())
 
