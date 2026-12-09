@@ -820,6 +820,21 @@ class DeployScriptTest(unittest.TestCase):
             any(args[-4:] == ["restart", "--timeout", "30", "worker"] for args in calls)
         )
 
+    def test_dry_run_does_not_remove_stale_renderer(self) -> None:
+        seccomp = self._write_sidecar_plan()
+        seccomp.write_text("{}\n", encoding="utf-8")
+        containers = self._renderer_container(
+            'seccomp={"defaultAction":"SCMP_ACT_ERRNO","syscalls":[{"names":["read"]}]}'
+        )
+        env_extra = {"MOCK_DOCKER_CONTAINERS_FILE": str(containers)}
+        for args in (("up", "--dry-run"), ("restart", "--dry-run"), ("start", "--dry-run")):
+            self.docker_log.write_text("", encoding="utf-8")
+            res = self.run_deploy(*args, env_extra=env_extra)
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            calls = [call["args"] for call in self.read_docker_calls()]
+            self.assertFalse(any(call[:2] == ["rm", "-f"] for call in calls), msg=args)
+            self.assertTrue(any("--dry-run" in call for call in calls), msg=args)
+
     def test_check_update_pinned_stable_and_prerelease_channels(self) -> None:
         # Pinned v0.2.7 on stable channel -> update available (v0.3.0)
         self.write_plan(

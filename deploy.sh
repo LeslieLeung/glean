@@ -2377,9 +2377,11 @@ cmd_up() {
             parse_compose_service_args up
         fi
         # `up worker` must not delete the renderer: Compose will not recreate a
-        # service that was not requested. --no-recreate likewise leaves it in place.
+        # service that was not requested. --no-recreate and --dry-run likewise
+        # leave the running container in place.
         if compose_parsed_includes_article_renderer \
-            && ! compose_args_has_flag --no-recreate ${user_args[@]+"${user_args[@]}"}; then
+            && ! compose_args_has_flag --no-recreate ${user_args[@]+"${user_args[@]}"} \
+            && ! compose_args_has_flag --dry-run ${user_args[@]+"${user_args[@]}"}; then
             drop_stale_article_renderer
         fi
     fi
@@ -2410,7 +2412,9 @@ compose_lifecycle_with_fresh_renderer() {
         parse_compose_service_args "$action"
     fi
     ARTICLE_RENDERER_STALE_REMOVED="false"
-    if compose_parsed_includes_article_renderer; then
+    # --dry-run must not delete the container; Compose only simulates the restart.
+    if compose_parsed_includes_article_renderer \
+        && ! compose_args_has_flag --dry-run ${@+"$@"}; then
         drop_stale_article_renderer
     fi
 
