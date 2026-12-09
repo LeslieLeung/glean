@@ -158,12 +158,16 @@ async def reclassify_entries(
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     # Bump the generation so an in-flight request cannot overwrite this reset.
-    await service.update(SystemOneConfig, version=str(uuid4()))
+    await service.update(SystemOneConfig, version=str(uuid4()), commit=False)
     opted_out_feed_ids = classification_opted_out_feed_ids_stmt()
     await session.execute(
         update(Entry)
         .where(Entry.feed_id.not_in(opted_out_feed_ids))
-        .values(classification_status="pending", classification_error=None)
+        .values(
+            classification_status="pending",
+            classification_error=None,
+            classification_is_backfill=True,
+        )
     )
     await session.commit()
     return {"success": True}

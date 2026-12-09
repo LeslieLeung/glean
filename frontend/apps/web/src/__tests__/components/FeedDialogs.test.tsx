@@ -1,13 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { feedService } from '@glean/api-client'
+import { entryService, feedService } from '@glean/api-client'
 import { AddFeedDialog, EditFeedDialog } from '@/components/dialogs/AddFeedDialog'
 import { useFolderStore } from '@/stores/folderStore'
 import { createQueryWrapper } from '../helpers/queryWrapper'
 import { createMockSubscription } from '../helpers/mockData'
 
 vi.mock('@glean/api-client', () => ({
+  entryService: { getContentCategories: vi.fn() },
   feedService: {
     validateFeed: vi.fn(),
     discoverFeed: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock('@glean/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key
 
 beforeEach(() => {
   vi.clearAllMocks()
+  vi.mocked(entryService.getContentCategories).mockResolvedValue([{ id: 'ad', label: 'Ads' }])
   vi.mocked(feedService.getArticleFetchRules).mockResolvedValue({
     force_fulltext: false,
     css_selector: null,
@@ -173,5 +175,28 @@ describe('Feed dialogs', () => {
         headers: { Referer: 'https://example.com/' },
       },
     })
+  })
+
+  it('saves the ad automation independently of article fetch rules', async () => {
+    const { wrapper } = createQueryWrapper()
+    const subscription = createMockSubscription({ auto_read_ads: true })
+    vi.mocked(entryService.getContentCategories).mockResolvedValue([])
+    vi.mocked(feedService.updateSubscription).mockResolvedValue(subscription)
+    render(<EditFeedDialog subscription={subscription} onClose={vi.fn()} />, { wrapper })
+
+    expect(screen.getByText('dialogs.editFeed.general')).toBeVisible()
+    expect(await screen.findByText('automations.classificationUnavailable')).toBeVisible()
+    const rule = screen.getByRole('switch', { name: 'automations.autoReadAds' })
+    expect(rule).toBeChecked()
+    fireEvent.click(rule)
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() =>
+      expect(feedService.updateSubscription).toHaveBeenCalledWith(subscription.id, {
+        custom_title: null,
+        folder_id: null,
+        auto_read_ads: false,
+      })
+    )
   })
 })

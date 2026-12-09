@@ -4,9 +4,10 @@ Subscription model definition.
 This module defines the Subscription model for user-feed associations.
 """
 
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, ForeignKey, String, UniqueConstraint
+from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, generate_uuid
@@ -49,6 +50,7 @@ class Subscription(Base, TimestampMixin):
     custom_title: Mapped[str | None] = mapped_column(String(500))
 
     article_fetch_rules: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    auto_read_ads_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # Folder organization (M2)
     folder_id: Mapped[str | None] = mapped_column(
@@ -65,3 +67,7 @@ class Subscription(Base, TimestampMixin):
 
     # Constraints: User can only subscribe to a feed once
     __table_args__ = (UniqueConstraint("user_id", "feed_id", name="uq_user_feed"),)
+
+    @property
+    def auto_read_ads(self) -> bool:
+        return self.auto_read_ads_since is not None

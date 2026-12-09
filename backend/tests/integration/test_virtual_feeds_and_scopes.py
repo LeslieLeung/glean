@@ -110,12 +110,13 @@ class TestVirtualFeedLifecycle:
         # Update virtual feed metadata
         patch_resp = await client.patch(
             f"/api/feeds/virtual/{feed_id}",
-            json={"title": "Updated Research Bot", "language": "en"},
+            json={"title": "Updated Research Bot", "language": "en", "auto_read_ads": True},
             headers=auth_headers,
         )
         assert patch_resp.status_code == 200
         assert patch_resp.json()["feed"]["title"] == "Updated Research Bot"
         assert patch_resp.json()["feed"]["language"] == "en"
+        assert patch_resp.json()["auto_read_ads"] is True
 
         # Another user cannot update or subscribe to this private virtual feed
         other_user, other_headers = await _create_second_user(client, db_session)

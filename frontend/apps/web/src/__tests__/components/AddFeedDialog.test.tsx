@@ -1,12 +1,14 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { FeedStatus, type Subscription } from '@glean/types'
+import { feedService } from '@glean/api-client'
 import { EditFeedDialog } from '@/components/dialogs/AddFeedDialog'
 import { useServerConfigStore } from '@/stores/serverConfigStore'
 import { createQueryWrapper } from '../helpers/queryWrapper'
 
 vi.mock('@glean/api-client', () => ({
+  entryService: { getContentCategories: vi.fn().mockResolvedValue([{ id: 'ad', label: 'Ads' }]) },
   feedService: {
     getArticleFetchRules: vi.fn(),
     validateFeed: vi.fn(),
@@ -96,5 +98,23 @@ describe('EditFeedDialog virtual feed ingest endpoint', () => {
     expect(
       await screen.findByText(`${expectedOrigin}/api/ingest/feeds/vf-123/entries`)
     ).toBeInTheDocument()
+  })
+
+  it('saves the automation from an existing virtual subscription', async () => {
+    const { wrapper } = createQueryWrapper()
+    vi.mocked(feedService.updateVirtualFeed).mockResolvedValue(virtualSubscription)
+    render(<EditFeedDialog subscription={virtualSubscription} onClose={vi.fn()} />, { wrapper })
+
+    const rule = await screen.findByRole('switch', { name: 'automations.autoReadAds' })
+    expect(screen.getByText('automations.classificationUnavailable')).toBeVisible()
+    fireEvent.click(rule)
+    fireEvent.click(screen.getByRole('button', { name: 'common.save' }))
+
+    await waitFor(() =>
+      expect(feedService.updateVirtualFeed).toHaveBeenCalledWith(
+        virtualSubscription.feed_id,
+        expect.objectContaining({ auto_read_ads: true })
+      )
+    )
   })
 })
