@@ -747,6 +747,79 @@ class DeployScriptTest(unittest.TestCase):
             any(call["args"][:2] == ["rm", "-f"] for call in self.read_docker_calls())
         )
 
+    def test_up_named_service_does_not_remove_stale_renderer(self) -> None:
+        seccomp = self._write_sidecar_plan()
+        seccomp.write_text(
+            json.dumps(
+                {
+                    "defaultAction": "SCMP_ACT_ERRNO",
+                    "syscalls": [{"names": ["read"], "action": "SCMP_ACT_ALLOW", "args": []}],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        containers = self._renderer_container(
+            'seccomp={"defaultAction":"SCMP_ACT_ERRNO","syscalls":[{"names":["read"]}]}'
+        )
+        res = self.run_deploy(
+            "up", "worker", env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers)}
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        calls = [call["args"] for call in self.read_docker_calls()]
+        self.assertFalse(any(args[:2] == ["rm", "-f"] for args in calls))
+        self.assertTrue(any(args[-3:] == ["up", "-d", "worker"] for args in calls))
+
+    def test_restart_timeout_flag_still_replaces_stale_renderer(self) -> None:
+        seccomp = self._write_sidecar_plan()
+        seccomp.write_text(
+            json.dumps(
+                {
+                    "defaultAction": "SCMP_ACT_ERRNO",
+                    "syscalls": [
+                        {"names": ["faccessat2"], "action": "SCMP_ACT_ALLOW", "args": []}
+                    ],
+                }
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        containers = self._renderer_container(
+            'seccomp={"defaultAction":"SCMP_ACT_ERRNO","syscalls":[{"names":["read"]}]}'
+        )
+        res = self.run_deploy(
+            "restart",
+            "-t",
+            "30",
+            env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers)},
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        calls = [call["args"] for call in self.read_docker_calls()]
+        self.assertIn(["rm", "-f", "cid-renderer"], calls)
+        self.assertTrue(
+            any(args[-4:] == ["up", "-d", "--no-deps", "article-renderer"] for args in calls)
+        )
+
+    def test_restart_timeout_for_other_service_keeps_renderer(self) -> None:
+        seccomp = self._write_sidecar_plan()
+        seccomp.write_text("{}\n", encoding="utf-8")
+        containers = self._renderer_container(
+            'seccomp={"defaultAction":"SCMP_ACT_ERRNO","syscalls":[{"names":["read"]}]}'
+        )
+        res = self.run_deploy(
+            "restart",
+            "--timeout",
+            "30",
+            "worker",
+            env_extra={"MOCK_DOCKER_CONTAINERS_FILE": str(containers)},
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        calls = [call["args"] for call in self.read_docker_calls()]
+        self.assertFalse(any(args[:2] == ["rm", "-f"] for args in calls))
+        self.assertTrue(
+            any(args[-4:] == ["restart", "--timeout", "30", "worker"] for args in calls)
+        )
+
     def test_check_update_pinned_stable_and_prerelease_channels(self) -> None:
         # Pinned v0.2.7 on stable channel -> update available (v0.3.0)
         self.write_plan(

@@ -1258,19 +1258,93 @@ ensure_seccomp_profile() {
 
 # Docker stores the seccomp document inside the container at create time.
 # A profile file fixed later is not read again until that container is replaced.
-restart_targets_article_renderer() {
-    local saw_service="false"
+compose_flag_takes_value() {
+    local action="$1"
+    local flag="$2"
+    case "$flag" in
+        --*=*) return 1 ;;
+    esac
+    case "$action" in
+        up)
+            case "$flag" in
+                -t|--timeout|--wait-timeout|--exit-code-from|--pull|--scale|--attach|--no-attach)
+                    return 0
+                    ;;
+            esac
+            ;;
+        restart)
+            case "$flag" in
+                -t|--timeout)
+                    return 0
+                    ;;
+            esac
+            ;;
+        start)
+            case "$flag" in
+                --wait-timeout)
+                    return 0
+                    ;;
+            esac
+            ;;
+    esac
+    return 1
+}
+
+# Split Compose arguments into flags (plus the values they consume) and service names.
+parse_compose_service_args() {
+    local action="$1"
+    shift
+    COMPOSE_PARSED_FLAGS=()
+    COMPOSE_PARSED_SERVICES=()
+    local take_value="false"
     local arg
     for arg in "$@"; do
+        if [ "$take_value" = "true" ]; then
+            COMPOSE_PARSED_FLAGS+=("$arg")
+            take_value="false"
+            continue
+        fi
         case "$arg" in
-            -*) continue ;;
+            --*=*|-t=*|--timeout=*|--wait-timeout=*|--exit-code-from=*|--pull=*|--scale=*|--attach=*|--no-attach=*)
+                COMPOSE_PARSED_FLAGS+=("$arg")
+                ;;
+            -*)
+                COMPOSE_PARSED_FLAGS+=("$arg")
+                if compose_flag_takes_value "$action" "$arg"; then
+                    take_value="true"
+                fi
+                ;;
+            *)
+                COMPOSE_PARSED_SERVICES+=("$arg")
+                ;;
         esac
-        saw_service="true"
-        if [ "$arg" = "article-renderer" ]; then
+    done
+}
+
+# No service names means the command applies to the whole project, including article-renderer.
+compose_parsed_includes_article_renderer() {
+    if [ "${#COMPOSE_PARSED_SERVICES[@]}" -eq 0 ]; then
+        return 0
+    fi
+    local svc
+    for svc in "${COMPOSE_PARSED_SERVICES[@]}"; do
+        if [ "$svc" = "article-renderer" ]; then
             return 0
         fi
     done
-    [ "$saw_service" = "false" ]
+    return 1
+}
+
+compose_args_has_flag() {
+    local needle="$1"
+    shift
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            "$needle"|"${needle}="*) return 0 ;;
+        esac
+    done
+    return 1
 }
 
 drop_stale_article_renderer() {
@@ -2297,7 +2371,17 @@ cmd_up() {
     fi
 
     if [ "$has_help" = "false" ]; then
-        drop_stale_article_renderer
+        if [ "${#user_args[@]}" -gt 0 ]; then
+            parse_compose_service_args up "${user_args[@]}"
+        else
+            parse_compose_service_args up
+        fi
+        # `up worker` must not delete the renderer: Compose will not recreate a
+        # service that was not requested. --no-recreate likewise leaves it in place.
+        if compose_parsed_includes_article_renderer \
+            && ! compose_args_has_flag --no-recreate ${user_args[@]+"${user_args[@]}"}; then
+            drop_stale_article_renderer
+        fi
     fi
 
     info "Running: $(format_compose_command) ${final_args[*]}"
@@ -2320,13 +2404,24 @@ compose_lifecycle_with_fresh_renderer() {
     shift
     ensure_seccomp_profile || return $?
 
+    if [ "$#" -gt 0 ]; then
+        parse_compose_service_args "$action" "$@"
+    else
+        parse_compose_service_args "$action"
+    fi
     ARTICLE_RENDERER_STALE_REMOVED="false"
-    if restart_targets_article_renderer "$@"; then
+    if compose_parsed_includes_article_renderer; then
         drop_stale_article_renderer
     fi
 
-    if [ "$ARTICLE_RENDERER_STALE_REMOVED" = "true" ] && [ "$#" -eq 0 ]; then
-        local listed svc rest=() rc=0
+    if [ "$ARTICLE_RENDERER_STALE_REMOVED" != "true" ]; then
+        run_compose_checked "false" "$action" "$@"
+        return $?
+    fi
+
+    local rest=() svc rc=0
+    if [ "${#COMPOSE_PARSED_SERVICES[@]}" -eq 0 ]; then
+        local listed
         listed="$(run_compose config --services 2>/dev/null || true)"
         while IFS= read -r svc; do
             svc="$(trim_whitespace "$svc")"
@@ -2336,18 +2431,21 @@ compose_lifecycle_with_fresh_renderer() {
         done <<EOF
 $listed
 EOF
-        if [ "${#rest[@]}" -gt 0 ]; then
-            run_compose_checked "false" "$action" "${rest[@]}" || rc=$?
-        fi
-        recreate_article_renderer || return $?
-        return "$rc"
+    else
+        for svc in "${COMPOSE_PARSED_SERVICES[@]}"; do
+            [ "$svc" = "article-renderer" ] && continue
+            rest+=("$svc")
+        done
     fi
 
-    local rc=0
-    run_compose_checked "false" "$action" "$@" || rc=$?
-    if [ "$ARTICLE_RENDERER_STALE_REMOVED" = "true" ]; then
-        recreate_article_renderer || return $?
+    if [ "${#rest[@]}" -gt 0 ]; then
+        if [ "${#COMPOSE_PARSED_FLAGS[@]}" -gt 0 ]; then
+            run_compose_checked "false" "$action" "${COMPOSE_PARSED_FLAGS[@]}" "${rest[@]}" || rc=$?
+        else
+            run_compose_checked "false" "$action" "${rest[@]}" || rc=$?
+        fi
     fi
+    recreate_article_renderer || return $?
     return "$rc"
 }
 
