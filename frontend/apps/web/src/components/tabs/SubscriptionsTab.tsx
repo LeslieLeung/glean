@@ -216,12 +216,15 @@ export function SubscriptionsTab() {
     void fetchFolders('feed')
   }, [fetchFolders])
   useEffect(() => {
+    const query = search.trim()
+    if (query === debouncedSearch) return
+
     const timer = setTimeout(() => {
-      setDebouncedSearch(search.trim())
+      setDebouncedSearch(query)
       setPage(1)
     }, 250)
     return () => clearTimeout(timer)
-  }, [search])
+  }, [search, debouncedSearch])
   useEffect(() => {
     if (data && !subscriptions.isPlaceholderData && page > Math.max(1, data.total_pages))
       setPage(Math.max(1, data.total_pages))
