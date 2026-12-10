@@ -1347,6 +1347,10 @@ compose_args_has_flag() {
     return 1
 }
 
+compose_args_requests_help() {
+    compose_args_has_flag --help "$@" || compose_args_has_flag -h "$@"
+}
+
 drop_stale_article_renderer() {
     ARTICLE_RENDERER_STALE_REMOVED="false"
     if [ "$DEPLOY_ARTICLE_RENDERER" != "true" ]; then
@@ -2405,6 +2409,12 @@ compose_lifecycle_with_fresh_renderer() {
     local action="$1"
     shift
     ensure_seccomp_profile || return $?
+
+    # --help only prints usage. Replacing the renderer here would stop or start it.
+    if compose_args_requests_help ${@+"$@"}; then
+        run_compose_checked "false" "$action" "$@"
+        return $?
+    fi
 
     if [ "$#" -gt 0 ]; then
         parse_compose_service_args "$action" "$@"
