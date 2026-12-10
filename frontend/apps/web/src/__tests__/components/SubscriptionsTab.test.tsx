@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { feedService } from '@glean/api-client'
 import { SubscriptionsTab } from '@/components/tabs/SubscriptionsTab'
 import { useFolderStore } from '@/stores/folderStore'
@@ -62,7 +62,10 @@ beforeEach(() => {
     feed_id: subscription.feed_id,
   })
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 function renderTab() {
   const { wrapper } = createQueryWrapper()
@@ -71,6 +74,7 @@ function renderTab() {
 
 describe('Manage Feeds', () => {
   it('applies one automation to subscriptions selected across pages', async () => {
+    vi.useFakeTimers()
     vi.mocked(feedService.getSubscriptions).mockImplementation(async ({ page } = {}) => ({
       items: [
         page === 2
@@ -89,11 +93,16 @@ describe('Manage Feeds', () => {
     vi.mocked(feedService.batchUpdateSubscriptionAutomation).mockResolvedValue(undefined)
     renderTab()
 
-    await screen.findByText('My Feed')
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText('My Feed')).toBeVisible()
     fireEvent.click(screen.getByRole('checkbox', { name: 'automations.selectPage' }))
     expect(screen.getByRole('checkbox', { name: 'automations.selectSubscription' })).toBeChecked()
     fireEvent.click(screen.getByRole('button', { name: 'manageSubscriptions.nextPage' }))
-    await screen.findByText('Other Feed')
+
+    // The initial search value should leave page two active past the debounce interval.
+    await act(() => vi.advanceTimersByTimeAsync(250))
+    expect(screen.getByText('Other Feed')).toBeVisible()
+    vi.useRealTimers()
     fireEvent.click(screen.getByRole('checkbox', { name: 'automations.selectSubscription' }))
     fireEvent.click(screen.getByRole('button', { name: 'automations.batchAction' }))
     const rule = await screen.findByRole('switch', { name: 'automations.autoReadAds' })
