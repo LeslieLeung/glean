@@ -75,6 +75,7 @@ COMPOSE_ARGS=()
 NORM_RELEASE_TAG=""
 NORM_IMAGE_TAG=""
 LAST_ERROR_REPORTED="false"
+ARTICLE_RENDERER_STALE_REMOVED="false"
 
 # =============================================================================
 # Output Formatting
@@ -1143,6 +1144,80 @@ download_repo_file() {
     fi
 }
 
+# Playwright's Docker seccomp profile (through v1.65) does not allow faccessat2.
+# runc 1.2+ calls that syscall while creating the container. The profile's
+# default action is EPERM, which runc does not treat as ENOSYS, so init exits
+# and Docker fails to bind-mount /proc/<pid>/ns/net.
+patch_chromium_seccomp_profile() {
+    local seccomp_path="$1"
+    [ -f "$seccomp_path" ] || return 0
+
+    if ! command -v python3 >/dev/null 2>&1 && ! command -v jq >/dev/null 2>&1; then
+        warn "Cannot check ${seccomp_path} for faccessat2 without python3 or jq."
+        return 0
+    fi
+
+    local tmp rc
+    tmp="$(mktemp "$(dirname "$seccomp_path")/.seccomp.XXXXXX")" || return 1
+    rc=0
+    if command -v python3 >/dev/null 2>&1; then
+        python3 - "$seccomp_path" "$tmp" <<'PY' || rc=$?
+import json
+import sys
+
+src, dst = sys.argv[1], sys.argv[2]
+with open(src, encoding="utf-8") as fh:
+    data = json.load(fh)
+if not isinstance(data, dict):
+    sys.exit(2)
+syscalls = data.get("syscalls")
+if syscalls is None:
+    syscalls = []
+    data["syscalls"] = syscalls
+if not isinstance(syscalls, list):
+    sys.exit(2)
+for entry in syscalls:
+    if isinstance(entry, dict) and "faccessat2" in (entry.get("names") or []):
+        sys.exit(0)
+syscalls.append(
+    {
+        "names": ["faccessat2"],
+        "action": "SCMP_ACT_ALLOW",
+        "args": [],
+    }
+)
+with open(dst, "w", encoding="utf-8") as fh:
+    json.dump(data, fh, indent=2)
+    fh.write("\n")
+sys.exit(10)
+PY
+    else
+        if jq -e '[(.syscalls // [])[]?.names[]? | select(. == "faccessat2")] | length > 0' "$seccomp_path" >/dev/null 2>&1; then
+            rc=0
+        elif jq '.syscalls = ((.syscalls // []) + [{"names":["faccessat2"],"action":"SCMP_ACT_ALLOW","args":[]}])' "$seccomp_path" > "$tmp"; then
+            rc=10
+        else
+            rc=2
+        fi
+    fi
+
+    if [ "$rc" -eq 0 ]; then
+        rm -f "$tmp"
+        return 0
+    fi
+    if [ "$rc" -eq 10 ]; then
+        if ! mv "$tmp" "$seccomp_path"; then
+            rm -f "$tmp"
+            return 1
+        fi
+        info "Allowed faccessat2 in Chromium seccomp profile ${seccomp_path}."
+        return 0
+    fi
+    rm -f "$tmp"
+    warn "Could not parse Chromium seccomp profile ${seccomp_path}; left it unchanged."
+    return 0
+}
+
 ensure_seccomp_profile() {
     if [ "$DEPLOY_ARTICLE_RENDERER" != "true" ]; then
         return 0
@@ -1155,6 +1230,7 @@ ensure_seccomp_profile() {
     local seccomp_path
     seccomp_path="$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")"
     if [ -f "$seccomp_path" ]; then
+        patch_chromium_seccomp_profile "$seccomp_path" || return $?
         return 0
     fi
 
@@ -1170,6 +1246,7 @@ ensure_seccomp_profile() {
                 die "Failed to save Chromium seccomp profile to ${seccomp_path}"
             fi
             success "Downloaded seccomp profile to ${seccomp_path}"
+            patch_chromium_seccomp_profile "$seccomp_path" || return $?
         else
             rm -f "$tmp"
             die "Failed to download Chromium seccomp profile from ${GLEAN_SECCOMP_URL}"
@@ -1177,6 +1254,144 @@ ensure_seccomp_profile() {
     else
         die "Chromium article-renderer sidecar requires GLEAN_CHROMIUM_SECCOMP_PROFILE to point to an existing seccomp JSON file."
     fi
+}
+
+# Docker stores the seccomp document inside the container at create time.
+# A profile file fixed later is not read again until that container is replaced.
+compose_flag_takes_value() {
+    local action="$1"
+    local flag="$2"
+    case "$flag" in
+        --*=*) return 1 ;;
+    esac
+    case "$action" in
+        up)
+            case "$flag" in
+                -t|--timeout|--wait-timeout|--exit-code-from|--pull|--scale|--attach|--no-attach)
+                    return 0
+                    ;;
+            esac
+            ;;
+        restart)
+            case "$flag" in
+                -t|--timeout)
+                    return 0
+                    ;;
+            esac
+            ;;
+        start)
+            case "$flag" in
+                --wait-timeout)
+                    return 0
+                    ;;
+            esac
+            ;;
+    esac
+    return 1
+}
+
+# Split Compose arguments into flags (plus the values they consume) and service names.
+parse_compose_service_args() {
+    local action="$1"
+    shift
+    COMPOSE_PARSED_FLAGS=()
+    COMPOSE_PARSED_SERVICES=()
+    local take_value="false"
+    local arg
+    for arg in "$@"; do
+        if [ "$take_value" = "true" ]; then
+            COMPOSE_PARSED_FLAGS+=("$arg")
+            take_value="false"
+            continue
+        fi
+        case "$arg" in
+            --*=*|-t=*|--timeout=*|--wait-timeout=*|--exit-code-from=*|--pull=*|--scale=*|--attach=*|--no-attach=*)
+                COMPOSE_PARSED_FLAGS+=("$arg")
+                ;;
+            -*)
+                COMPOSE_PARSED_FLAGS+=("$arg")
+                if compose_flag_takes_value "$action" "$arg"; then
+                    take_value="true"
+                fi
+                ;;
+            *)
+                COMPOSE_PARSED_SERVICES+=("$arg")
+                ;;
+        esac
+    done
+}
+
+# No service names means the command applies to the whole project, including article-renderer.
+compose_parsed_includes_article_renderer() {
+    if [ "${#COMPOSE_PARSED_SERVICES[@]}" -eq 0 ]; then
+        return 0
+    fi
+    local svc
+    for svc in "${COMPOSE_PARSED_SERVICES[@]}"; do
+        if [ "$svc" = "article-renderer" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+compose_args_has_flag() {
+    local needle="$1"
+    shift
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            "$needle"|"${needle}="*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+compose_args_requests_help() {
+    compose_args_has_flag --help "$@" || compose_args_has_flag -h "$@"
+}
+
+drop_stale_article_renderer() {
+    ARTICLE_RENDERER_STALE_REMOVED="false"
+    if [ "$DEPLOY_ARTICLE_RENDERER" != "true" ]; then
+        return 0
+    fi
+
+    local ids id sec_opt line stale
+    ids="$("$GLEAN_DOCKER_CMD" ps -aq \
+        --filter "label=com.docker.compose.service=article-renderer" \
+        --filter "label=com.docker.compose.project.working_dir=${DEPLOY_DIR}" 2>/dev/null || true)"
+    for id in $ids; do
+        [ -n "$id" ] || continue
+        sec_opt="$("$GLEAN_DOCKER_CMD" inspect --format '{{range .HostConfig.SecurityOpt}}{{println .}}{{end}}' "$id" 2>/dev/null || true)"
+        stale="false"
+        while IFS= read -r line; do
+            case "$line" in
+                seccomp=unconfined|seccomp:unconfined) ;;
+                seccomp=*|seccomp:*)
+                    case "$line" in
+                        *faccessat2*) ;;
+                        *) stale="true" ;;
+                    esac
+                    ;;
+            esac
+        done <<EOF
+$sec_opt
+EOF
+        if [ "$stale" = "true" ]; then
+            info "Removing article-renderer container ${id} so it is recreated with an updated seccomp profile."
+            if "$GLEAN_DOCKER_CMD" rm -f "$id" >/dev/null; then
+                ARTICLE_RENDERER_STALE_REMOVED="true"
+            else
+                warn "Failed to remove stale article-renderer container ${id}."
+            fi
+        fi
+    done
+}
+
+recreate_article_renderer() {
+    info "Recreating article-renderer with the updated seccomp profile."
+    run_compose_checked "false" up -d --no-deps article-renderer
 }
 
 ensure_compose_files() {
@@ -2159,6 +2374,22 @@ cmd_up() {
         final_args+=("${user_args[@]}")
     fi
 
+    if [ "$has_help" = "false" ]; then
+        if [ "${#user_args[@]}" -gt 0 ]; then
+            parse_compose_service_args up "${user_args[@]}"
+        else
+            parse_compose_service_args up
+        fi
+        # `up worker` must not delete the renderer: Compose will not recreate a
+        # service that was not requested. --no-recreate and --dry-run likewise
+        # leave the running container in place.
+        if compose_parsed_includes_article_renderer \
+            && ! compose_args_has_flag --no-recreate ${user_args[@]+"${user_args[@]}"} \
+            && ! compose_args_has_flag --dry-run ${user_args[@]+"${user_args[@]}"}; then
+            drop_stale_article_renderer
+        fi
+    fi
+
     info "Running: $(format_compose_command) ${final_args[*]}"
     if [ "$has_help" = "true" ] || [ "$is_foreground" = "true" ]; then
         run_compose_checked "false" "${final_args[@]}"
@@ -2174,16 +2405,74 @@ cmd_down() {
     run_compose_checked "false" down "$@"
 }
 
+compose_lifecycle_with_fresh_renderer() {
+    local action="$1"
+    shift
+    ensure_seccomp_profile || return $?
+
+    # --help only prints usage. Replacing the renderer here would stop or start it.
+    if compose_args_requests_help ${@+"$@"}; then
+        run_compose_checked "false" "$action" "$@"
+        return $?
+    fi
+
+    if [ "$#" -gt 0 ]; then
+        parse_compose_service_args "$action" "$@"
+    else
+        parse_compose_service_args "$action"
+    fi
+    ARTICLE_RENDERER_STALE_REMOVED="false"
+    # --dry-run must not delete the container; Compose only simulates the restart.
+    if compose_parsed_includes_article_renderer \
+        && ! compose_args_has_flag --dry-run ${@+"$@"}; then
+        drop_stale_article_renderer
+    fi
+
+    if [ "$ARTICLE_RENDERER_STALE_REMOVED" != "true" ]; then
+        run_compose_checked "false" "$action" "$@"
+        return $?
+    fi
+
+    local rest=() svc rc=0
+    if [ "${#COMPOSE_PARSED_SERVICES[@]}" -eq 0 ]; then
+        local listed
+        listed="$(run_compose config --services 2>/dev/null || true)"
+        while IFS= read -r svc; do
+            svc="$(trim_whitespace "$svc")"
+            [ -n "$svc" ] || continue
+            [ "$svc" = "article-renderer" ] && continue
+            rest+=("$svc")
+        done <<EOF
+$listed
+EOF
+    else
+        for svc in "${COMPOSE_PARSED_SERVICES[@]}"; do
+            [ "$svc" = "article-renderer" ] && continue
+            rest+=("$svc")
+        done
+    fi
+
+    if [ "${#rest[@]}" -gt 0 ]; then
+        if [ "${#COMPOSE_PARSED_FLAGS[@]}" -gt 0 ]; then
+            run_compose_checked "false" "$action" "${COMPOSE_PARSED_FLAGS[@]}" "${rest[@]}" || rc=$?
+        else
+            run_compose_checked "false" "$action" "${rest[@]}" || rc=$?
+        fi
+    fi
+    recreate_article_renderer || return $?
+    return "$rc"
+}
+
 cmd_restart() {
     require_saved_config || return $?
     ensure_compose_files || return $?
-    run_compose_checked "false" restart "$@"
+    compose_lifecycle_with_fresh_renderer restart "$@"
 }
 
 cmd_start() {
     require_saved_config || return $?
     ensure_compose_files || return $?
-    run_compose_checked "false" start "$@"
+    compose_lifecycle_with_fresh_renderer start "$@"
 }
 
 cmd_stop() {
