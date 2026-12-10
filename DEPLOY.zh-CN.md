@@ -112,6 +112,46 @@ docker compose up -d
 - 密码：`Admin123!`
 - ⚠️ **生产环境请修改此密码！**
 
+### 可选：Floo（实验性）
+
+[Floo](https://getfloo.com) 以各服务 Dockerfile 构建的容器运行应用，并在同一个
+`floo.app.toml` 文件中声明托管 PostgreSQL 与 Redis。它可以承载上文的 pgvector
+部署而无需自备服务器，但 Glean 尚未在 Floo 上完成端到端验证：请将本节视为
+起点，而非开箱即用的路径。服务映射如下：
+
+| Compose 服务 | 在 Floo 上 |
+| --- | --- |
+| `backend` | `[services.backend]`，`type = "api"`，`path = "backend"`，端口 8000 |
+| `worker` | `[services.worker]`，`type = "worker"`，同一 `path`，命令 `uv run --no-sync arq glean_worker.main.WorkerSettings` |
+| `postgres` | `[managed.default]`，`type = "postgres"` 且 `engine = "neon"` |
+| `redis` | `[managed.queue]`，`type = "redis"` |
+| `web`、`admin` | `[services.web]` / `[services.admin]`，`type = "web"`，端口 8080 |
+| `firecrawl-local` | 省略，并设置 `GLEAN_FIRECRAWL_URL=`（空）以禁用 Firecrawl 文章补全 |
+
+运行前需要三处适配：
+
+1. **pgvector 需要 Neon 引擎。** Floo 默认的 PostgreSQL 引擎不包含 pgvector；
+   以 `engine = "neon"` 创建的数据库包含该扩展（默认未启用）。Glean 的 pgvector
+   客户端已在首次连接时执行 `CREATE EXTENSION IF NOT EXISTS vector`，
+   `VECTOR_BACKEND=pgvector` 与 Compose 文件保持一致。见
+   [Floo 的 PostgreSQL 指南](https://getfloo.com/docs/guides/postgres)。
+2. **为 asyncpg 改写 `DATABASE_URL`。** Floo 注入的是普通的
+   `postgresql://...?sslmode=require` URL，而 Glean 期望
+   `docker-compose.pgvector.yml` 中的 `postgresql+asyncpg://` 方案，且 asyncpg
+   不接受 `sslmode` 参数。将 `DATABASE_URL` 设为注入值改写后的形式（更换方案，
+   并将 `sslmode=require` 替换为 `ssl=require`），`PGVECTOR_DATABASE_URL` 留空
+   以便回退到它。同样，命名 Redis 实例注入 `REDIS_URL_QUEUE`，将 Glean 的
+   `REDIS_URL` 指向该值。注意 Floo 的托管 Redis 仅作缓存、无持久性保证，排队
+   任务必须能从 PostgreSQL 重新生成。
+3. **前端构建上下文与 API 代理。** `web` 与 `admin` 的 Dockerfile 期望以
+   `frontend/` 为构建上下文，其 nginx 配置将 `/api` 代理到 Compose 主机名
+   `backend:8000`。两者都需针对 Floo 的构建上下文与内部服务路由调整，前端才能
+   构建并访问 API。
+
+与 Compose 路径相同的生产密钥（`SECRET_KEY`、`CREATE_ADMIN`、`ADMIN_USERNAME`、
+`ADMIN_PASSWORD`、`DEBUG=false`，以及包含你的 Floo 域名的 `CORS_ORIGINS`）应
+设为 Floo 环境变量而非 `.env` 文件，并如上文所述在首次登录时修改默认管理员密码。
+
 ### 测试预发布版本
 
 预发布版本（alpha/beta/rc）可用于测试即将发布的功能：
