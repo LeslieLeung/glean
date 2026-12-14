@@ -1,11 +1,18 @@
 """URL-based article identity while preserving each feed's entries."""
 
 from sqlalchemy import case, func, or_, select, tuple_
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute, aliased
 from sqlalchemy.sql.elements import ColumnElement
 from sqlalchemy.sql.selectable import ScalarSelect
 
-from glean_database.models import Entry, UserEntry
+from glean_database.models import Entry, User, UserEntry
+
+
+async def lock_user_entry_state(session: AsyncSession, user_id: str) -> None:
+    # URL aliases can resolve to different rows when a user has no state yet.
+    # Serialize state mutations for the user before resolving that shared state.
+    await session.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=True))
 
 
 def linkless_entry_id() -> ColumnElement[str | None]:

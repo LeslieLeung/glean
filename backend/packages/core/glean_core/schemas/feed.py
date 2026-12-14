@@ -7,6 +7,7 @@ Request and response models for feed-related operations.
 from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
@@ -76,6 +77,7 @@ class UpdateVirtualFeedRequest(BaseModel):
     icon_url: str | None = Field(default=None, max_length=500)
     site_url: str | None = Field(default=None, max_length=2000)
     language: str | None = Field(default=None, max_length=10)
+    auto_read_ads: bool | None = None
     ingest_config: VirtualFeedIngestConfig | None = None
 
     @field_validator("title")
@@ -139,6 +141,7 @@ class SubscriptionResponse(BaseModel):
     created_at: datetime
     feed: FeedResponse
     unread_count: int = 0
+    auto_read_ads: bool = False
 
 
 class DiscoverFeedRequest(BaseModel):
@@ -161,6 +164,16 @@ class UpdateSubscriptionRequest(BaseModel):
     # Use __unset__ sentinel to detect if folder_id was explicitly provided
     folder_id: str | None = "__unset__"
     article_fetch_rules: ArticleFetchRuleUpdate | None = None
+    auto_read_ads: bool | None = None
+
+
+class BatchSubscriptionAutomationRequest(BaseModel):
+    """Apply one automation setting to multiple subscriptions."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    subscription_ids: list[UUID] = Field(min_length=1, max_length=500)
+    auto_read_ads: bool
 
 
 class ValidateFeedResponse(BaseModel):

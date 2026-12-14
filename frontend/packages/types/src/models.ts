@@ -90,6 +90,7 @@ export interface Subscription {
   created_at: string
   feed: Feed
   unread_count: number
+  auto_read_ads?: boolean
 }
 
 /** Feed entry (article) */

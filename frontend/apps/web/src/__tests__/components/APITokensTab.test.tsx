@@ -107,12 +107,12 @@ describe('APITokensTab', () => {
     expect(screen.getByText('2')).toBeInTheDocument()
   })
 
-  it('shows empty state when no tokens exist', async () => {
+  it('shows one create action when no tokens exist', async () => {
     vi.mocked(apiTokenService.getTokens).mockResolvedValue({ tokens: [] })
     renderTab()
 
     await screen.findByText('apiTokens.noTokens')
-    expect(screen.getByText('apiTokens.noTokensDesc')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'apiTokens.createToken' })).toBeInTheDocument()
   })
 
   it('creates a token and lets the user copy the generated secret', async () => {

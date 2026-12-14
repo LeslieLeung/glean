@@ -17,11 +17,8 @@
     "notSet": "Not set",
     "email": "Email",
     "phone": "Phone",
-    "accountStatus": "Account Status",
-    "active": "Active",
-    "inactive": "Inactive",
-    "verified": "Verified",
-    "notVerified": "Not Verified",
+    "inactive": "Account inactive",
+    "notVerified": "Unverified",
     "language": "Language",
     "server": "Backend Server",
     "changeServer": "Change Server",
@@ -162,9 +159,8 @@
   },
   "apiTokens": {
     "title": "API Tokens",
-    "desc": "Manage API tokens for RSS clients, MCP integrations, and the browser extension",
-    "listTitle": "Active Tokens",
-    "description": "Create scoped long-lived tokens for third-party RSS apps (FreshRSS / Fever), MCP AI assistants, browser extension, and virtual feed ingestion.",
+    "desc": "Connect RSS readers, AI assistants, or the browser extension to Glean, or send content to a virtual feed.",
+    "listTitle": "Token List",
     "createToken": "Create Token",
     "createDescription": "Create a new API token and choose the exact permissions it should have.",
     "editToken": "Edit Token Permissions",
@@ -216,7 +212,6 @@
     "copied": "Copied",
     "copy": "Copy",
     "noTokens": "No API tokens yet",
-    "noTokensDesc": "Create a token to connect RSS apps, AI assistants, or the browser extension to your Glean account.",
     "columns": {
       "token": "Token",
       "lastUsed": "Last Used",
@@ -236,7 +231,6 @@
     "revokeAriaLabel": "Revoke token {{name}}",
     "guides": {
       "title": "Connection Guides",
-      "description": "Select a use case below to copy your server endpoint and set up your client with an API token.",
       "apiDocs": "API Docs",
       "tabs": {
         "mcp": "MCP",

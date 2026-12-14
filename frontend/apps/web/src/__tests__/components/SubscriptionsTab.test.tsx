@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { feedService } from '@glean/api-client'
 import { SubscriptionsTab } from '@/components/tabs/SubscriptionsTab'
 import { useFolderStore } from '@/stores/folderStore'
@@ -8,11 +8,13 @@ import { createQueryWrapper } from '../helpers/queryWrapper'
 import { createMockSubscription } from '../helpers/mockData'
 
 vi.mock('@glean/api-client', () => ({
+  entryService: { getContentCategories: vi.fn().mockResolvedValue([]) },
   feedService: {
     getSubscriptions: vi.fn(),
     getRefreshStatus: vi.fn(),
     updateSubscription: vi.fn(),
     importOPML: vi.fn(),
+    batchUpdateSubscriptionAutomation: vi.fn(),
   },
   folderService: {},
 }))
@@ -60,7 +62,10 @@ beforeEach(() => {
     feed_id: subscription.feed_id,
   })
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 function renderTab() {
   const { wrapper } = createQueryWrapper()
@@ -68,6 +73,52 @@ function renderTab() {
 }
 
 describe('Manage Feeds', () => {
+  it('applies one automation to subscriptions selected across pages', async () => {
+    vi.useFakeTimers()
+    vi.mocked(feedService.getSubscriptions).mockImplementation(async ({ page } = {}) => ({
+      items: [
+        page === 2
+          ? {
+              ...subscription,
+              id: 'second-sub',
+              feed: { ...subscription.feed, title: 'Other Feed' },
+            }
+          : subscription,
+      ],
+      page: page ?? 1,
+      per_page: 10,
+      total: 2,
+      total_pages: 2,
+    }))
+    vi.mocked(feedService.batchUpdateSubscriptionAutomation).mockResolvedValue(undefined)
+    renderTab()
+
+    await act(() => vi.advanceTimersByTimeAsync(1))
+    expect(screen.getByText('My Feed')).toBeVisible()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'automations.selectPage' }))
+    expect(screen.getByRole('checkbox', { name: 'automations.selectSubscription' })).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'manageSubscriptions.nextPage' }))
+
+    // The initial search value should leave page two active past the debounce interval.
+    await act(() => vi.advanceTimersByTimeAsync(250))
+    expect(screen.getByText('Other Feed')).toBeVisible()
+    vi.useRealTimers()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'automations.selectSubscription' }))
+    fireEvent.click(screen.getByRole('button', { name: 'automations.batchAction' }))
+    const rule = await screen.findByRole('switch', { name: 'automations.autoReadAds' })
+    expect(rule).toBeChecked()
+    fireEvent.click(rule)
+    fireEvent.click(screen.getByRole('button', { name: 'automations.apply' }))
+
+    await waitFor(() =>
+      expect(feedService.batchUpdateSubscriptionAutomation).toHaveBeenCalledWith({
+        subscription_ids: [subscription.id, 'second-sub'],
+        auto_read_ads: false,
+      })
+    )
+    expect(await screen.findByText('automations.disabledResult')).toBeVisible()
+  })
+
   it('shows the default RSS icon when a feed icon is missing or fails to load', async () => {
     const iconUrl = 'https://example.com/favicon.ico'
     vi.mocked(feedService.getSubscriptions).mockResolvedValue({

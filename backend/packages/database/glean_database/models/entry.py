@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy import (
     JSON,
     BigInteger,
+    Boolean,
     DateTime,
     ForeignKey,
     Integer,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -87,6 +89,9 @@ class Entry(Base, TimestampMixin):
     classification_result: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     classification_error: Mapped[str | None] = mapped_column(Text)
     classified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    classification_is_backfill: Mapped[bool] = mapped_column(
+        Boolean, server_default=false(), nullable=False
+    )
 
     # Relationships
     feed = relationship("Feed", back_populates="entries")

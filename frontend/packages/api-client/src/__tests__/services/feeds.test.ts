@@ -164,6 +164,12 @@ describe('FeedService', () => {
     expect(result).toEqual(response)
   })
 
+  it('applies an automation rule to the selected subscriptions', async () => {
+    const data = { subscription_ids: ['s1', 's2'], auto_read_ads: false }
+    await service.batchUpdateSubscriptionAutomation(data)
+    expect(mockClient.patch).toHaveBeenCalledWith('/feeds/automations/batch', data)
+  })
+
   it('should refresh a feed', async () => {
     const response = { status: 'queued', job_id: 'j1', feed_id: 'f1' }
     vi.mocked(mockClient.post).mockResolvedValue(response)

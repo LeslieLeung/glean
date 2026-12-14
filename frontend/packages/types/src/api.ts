@@ -89,6 +89,7 @@ export interface UpdateVirtualFeedRequest {
   icon_url?: string | null
   site_url?: string | null
   language?: string | null
+  auto_read_ads?: boolean
   ingest_config?: VirtualFeedIngestConfig | null
 }
 
@@ -114,6 +115,12 @@ export interface UpdateSubscriptionRequest {
   custom_title?: string | null
   folder_id?: string | null
   article_fetch_rules?: ArticleFetchRuleUpdate
+  auto_read_ads?: boolean
+}
+
+export interface BatchSubscriptionAutomationRequest {
+  subscription_ids: string[]
+  auto_read_ads: boolean
 }
 
 /** Update entry state request */

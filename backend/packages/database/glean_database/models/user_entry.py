@@ -6,7 +6,7 @@ This module defines the UserEntry model for user-specific entry state.
 
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint, false
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .base import Base, TimestampMixin, generate_uuid
@@ -54,6 +54,7 @@ class UserEntry(Base, TimestampMixin):
 
     # User state
     is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    manual_unread: Mapped[bool] = mapped_column(Boolean, server_default=false(), nullable=False)
     is_liked: Mapped[bool | None] = mapped_column(Boolean)
     read_later: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 

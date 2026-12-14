@@ -28,6 +28,7 @@ from glean_core.schemas import (
 )
 from glean_core.schemas.article_fetch import ArticleFetchRuleResponse
 from glean_core.schemas.feed import (
+    BatchSubscriptionAutomationRequest,
     FeedRefreshResponse,
     OPMLImportFailure,
     OPMLImportResponse,
@@ -252,6 +253,7 @@ async def update_subscription(
             data.custom_title if "custom_title" in data.model_fields_set else UNSET,
             data.folder_id if should_update_folder else UNSET,
             article_fetch_rules=data.article_fetch_rules,
+            auto_read_ads=data.auto_read_ads,
         )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from None
@@ -303,6 +305,22 @@ async def delete_subscription(
                 )
     except ValueError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e)) from None
+
+
+@router.patch("/automations/batch", status_code=status.HTTP_204_NO_CONTENT)
+async def batch_update_automation(
+    data: BatchSubscriptionAutomationRequest,
+    current_user: Annotated[UserResponse, Depends(get_current_user)],
+    feed_service: Annotated[FeedService, Depends(get_feed_service)],
+) -> None:
+    try:
+        await feed_service.batch_update_automation(
+            {str(subscription_id) for subscription_id in data.subscription_ids},
+            current_user.id,
+            auto_read_ads=data.auto_read_ads,
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from None
 
 
 @router.post("/batch-delete")

@@ -33,7 +33,7 @@ from glean_database.models import (
 )
 
 from .article_content import article_content_for
-from .entry_dedup import linkless_entry_id, url_user_entry_id
+from .entry_dedup import linkless_entry_id, lock_user_entry_state, url_user_entry_id
 from .entry_rank_snapshot import SmartSnapshot, smart_scope
 from .entry_ranker import (
     FEEDBACK_LIMIT,
@@ -681,6 +681,7 @@ class EntryService:
         Raises:
             ValueError: If entry not found.
         """
+        await lock_user_entry_state(self.session, user_id)
         # Verify entry exists and user has access
         entry_stmt = select(Entry).where(Entry.id == entry_id)
         entry_result = await self.session.execute(entry_stmt)
@@ -716,6 +717,7 @@ class EntryService:
 
         if "is_read" in update_data and update.is_read is not None:
             user_entry.is_read = update.is_read
+            user_entry.manual_unread = not update.is_read
             if update.is_read:
                 user_entry.read_at = now
 
@@ -768,6 +770,7 @@ class EntryService:
             feed_id: Optional feed filter.
             folder_id: Optional folder filter.
         """
+        await lock_user_entry_state(self.session, user_id)
         # Get user's subscribed feed IDs
         subscriptions_stmt = select(Subscription.feed_id).where(Subscription.user_id == user_id)
 
@@ -807,6 +810,7 @@ class EntryService:
 
             if user_entry:
                 user_entry.is_read = True
+                user_entry.manual_unread = False
                 user_entry.read_at = now
             else:
                 user_entry = UserEntry(

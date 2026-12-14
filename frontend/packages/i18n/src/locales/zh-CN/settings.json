@@ -17,10 +17,7 @@
     "notSet": "未设置",
     "email": "邮箱",
     "phone": "手机",
-    "accountStatus": "账号状态",
-    "active": "激活",
-    "inactive": "未激活",
-    "verified": "已验证",
+    "inactive": "账号未激活",
     "notVerified": "未验证",
     "language": "语言",
     "server": "后端服务器",
@@ -162,9 +159,8 @@
   },
   "apiTokens": {
     "title": "API 令牌",
-    "desc": "管理用于 RSS 客户端、MCP 集成和浏览器扩展的 API 令牌",
+    "desc": "将 RSS 阅读器、AI 助手或浏览器扩展连接到 Glean，或向虚拟订阅写入内容。",
     "listTitle": "令牌列表",
-    "description": "创建带权限范围（Scope）的长期令牌，用于第三方 RSS 阅读器（FreshRSS / Fever）、MCP AI 助手、浏览器扩展及虚拟订阅内容写入。",
     "createToken": "创建令牌",
     "createDescription": "创建新的 API 令牌，并按最小权限原则勾选所需能力。",
     "editToken": "编辑令牌权限",
@@ -216,7 +212,6 @@
     "copied": "已复制",
     "copy": "复制",
     "noTokens": "暂无 API 令牌",
-    "noTokensDesc": "创建一个令牌即可将第三方 RSS 阅读器、AI 助手或浏览器扩展连接到您的 Glean 账号。",
     "columns": {
       "token": "令牌",
       "lastUsed": "最近使用",
@@ -236,7 +231,6 @@
     "revokeAriaLabel": "撤销令牌 {{name}}",
     "guides": {
       "title": "使用指引",
-      "description": "根据使用场景切换标签页，一键复制服务器地址和账号信息，配合上方创建的 API 令牌完成配置。",
       "apiDocs": "API 文档",
       "tabs": {
         "mcp": "MCP",
