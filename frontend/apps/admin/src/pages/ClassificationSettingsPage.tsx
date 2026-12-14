@@ -37,7 +37,7 @@ import {
   type SystemOneProviderId,
 } from '../hooks/useClassificationConfig'
 
-const BUILTIN_PROVIDER_IDS = ['jev', 'clef', 'laya', 'custom'] as const
+const BUILTIN_PROVIDER_IDS = ['jev', 'clef', 'gemini', 'laya', 'custom'] as const
 
 const FALLBACK_DESCRIPTORS: Record<string, ProviderDescriptor> = {
   jev: {
@@ -62,6 +62,18 @@ const FALLBACK_DESCRIPTORS: Record<string, ProviderDescriptor> = {
     requires_api_key: true,
     uses_base_url: false,
     uses_account_id: true,
+    connection_test_runs_inference: true,
+  },
+  gemini: {
+    id: 'gemini',
+    name: 'Google Gemini Decisions',
+    default_base_url: null,
+    default_model: 'gemini-decision-1',
+    suggested_models: ['gemini-decision-1'],
+    allow_custom_model: false,
+    requires_api_key: true,
+    uses_base_url: false,
+    uses_account_id: false,
     connection_test_runs_inference: true,
   },
   laya: {

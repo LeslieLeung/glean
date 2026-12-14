@@ -180,6 +180,79 @@ async def test_clef_invalid_configuration_fails_before_http_request(
         await systemone_service.test_connection(config)
 
 
+@pytest.mark.parametrize("classify_content", [True, False])
+async def test_gemini_decisions_classifies_articles_and_tests_connection(
+    systemone_http, classify_content
+):
+    config = SystemOneConfig(
+        provider="gemini",
+        provider_api_keys={"gemini": "gemini-key", "jev": "unrelated-key"},
+        classify_content=classify_content,
+    )
+    requests = []
+
+    def handler(request):
+        assert request.method == "POST"
+        assert request.url == "https://generativelanguage.googleapis.com/v1beta/decisions"
+        assert request.headers["x-goog-api-key"] == "gemini-key"
+        assert "authorization" not in request.headers
+        body = json.loads(request.content)
+        assert body.keys() == {"model", "input", "questions"}
+        assert body["model"] == "gemini-decision-1"
+        requests.append(body)
+        answers = {"ai_generated": {"type": "noul", "noul": 0.25, "confidence": 0.75}}
+        if "content_type" in body["questions"]:
+            answers["content_type"] = {
+                "type": "choice",
+                "choice": "ad",
+                "probabilities": {"ad": 0.9, "original": 0.1},
+                "confidence": 0.9,
+            }
+        return httpx.Response(200, json={"answers": answers, "usage": {"total_output_tokens": 0}})
+
+    systemone_http(handler)
+    result = await systemone_service.classify_text(
+        config, "中文正文" * 2000, "标题", "https://example.com/article"
+    )
+    assert result.provider == "gemini"
+    assert result.model_id == "gemini-decision-1"
+    assert result.label == "human"
+    assert result.score == 0.75
+    assert json.loads(requests[0]["input"]) == {
+        "text": "中文正文" * 1500,
+        "title": "标题",
+        "url": "https://example.com/article",
+    }
+    questions = requests[0]["questions"]
+    assert questions["ai_generated"] == {
+        "type": "noul",
+        "instructions": config.ai_prompt,
+        "criteria": {
+            "true_description": "The text was written by an AI language model.",
+            "false_description": "The text was written by a human.",
+        },
+    }
+    if classify_content:
+        assert (
+            questions["content_type"] == systemone_service.build_questions(config)["content_type"]
+        )
+        assert result.content is not None
+        assert result.content.label == "ad"
+        assert result.content.confidence == 0.9
+    else:
+        assert "content_type" not in questions
+        assert result.content is None
+
+    await systemone_service.test_connection(config)
+    assert json.loads(requests[1]["input"]) == {"text": "This is a connection test."}
+    assert requests[1]["questions"] == {
+        "ai_generated": {
+            "type": "noul",
+            "instructions": "Does the text describe a connection test?",
+        }
+    }
+
+
 async def test_laya_supports_keyless_auth_multilingual_window_and_custom_prefix(systemone_http):
     config = SystemOneConfig(
         provider="laya",

@@ -15,7 +15,7 @@ from pydantic import (
 )
 
 ProviderId = str
-PROVIDER_IDS: tuple[str, ...] = ("jev", "clef", "laya", "custom")
+PROVIDER_IDS: tuple[str, ...] = ("jev", "clef", "gemini", "laya", "custom")
 CLOUDFLARE_ACCOUNT_ID_PATTERN = re.compile(r"^[a-fA-F0-9]{32}$")
 _ENDPOINT_SUFFIX_RE = re.compile(r"/v1(?:/(?:systemone|models))?$", re.IGNORECASE)
 
@@ -143,6 +143,15 @@ BUILTIN_PROVIDER_DESCRIPTORS: tuple[ProviderDescriptor, ...] = (
         requires_api_key=True,
         uses_base_url=False,
         uses_account_id=True,
+        connection_test_runs_inference=True,
+    ),
+    ProviderDescriptor(
+        id="gemini",
+        name="Google Gemini Decisions",
+        default_model="gemini-decision-1",
+        suggested_models=["gemini-decision-1"],
+        allow_custom_model=False,
+        uses_base_url=False,
         connection_test_runs_inference=True,
     ),
     ProviderDescriptor(

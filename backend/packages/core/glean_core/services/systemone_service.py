@@ -60,6 +60,11 @@ def resolve_connection(
         config.api_key,
         require_credentials=require_credentials,
     )
+    if config.classify_content and len(config.categories) < provider.min_content_categories:
+        raise ValueError(
+            f"{provider.descriptor.name} requires at least {provider.min_content_categories} "
+            "categories for content classification"
+        )
     return provider, connection
 
 

@@ -122,8 +122,11 @@ curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/.env.example
 所有配置选项请参见 [.env.example](.env.example)。
 
 文章 AI 检测和自定义内容分类可在管理面板的 **文章分类** 中配置。
-选择 System One 模型服务（Jev、Cloudflare Workers AI 的 Clef、Laya 或自定义 System One 兼容服务），
+选择 System One 模型服务（Jev、Cloudflare Workers AI 的 Clef、Google Gemini Decisions、Laya 或自定义 System One 兼容服务），
 填写连接信息并测试连接后启用检测，结果会显示在阅读列表卡片上。
+
+Google Gemini Decisions 使用 `gemini-decision-1`，需要填写 Google AI Studio 的 Gemini API 密钥。
+启用内容分类时至少保留两个类别。详见 [Decisions API 文档](https://aistudio.google.com/docs/decisions-api)。
 
 ### 自动补全文章
 
