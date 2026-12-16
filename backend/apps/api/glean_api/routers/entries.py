@@ -227,8 +227,8 @@ async def dislike_entry(
     """
     Mark entry as disliked.
 
-    This is a convenience endpoint that sets is_liked=False and
-    supplies feedback for recommendation scoring.
+    This is a convenience endpoint that sets is_liked=False,
+    marks the article as read, and supplies feedback for recommendation scoring.
 
     Args:
         entry_id: Entry identifier.
