@@ -27,7 +27,15 @@ export function PreferenceButtons({
   const isLiked = isPending ? reaction.variables.data.is_liked : entry.is_liked
 
   const toggleReaction = (liked: boolean) => {
-    reaction.mutate({ entryId: entry.id, data: { is_liked: isLiked === liked ? null : liked } })
+    const nextLiked = isLiked === liked ? null : liked
+    reaction.mutate({
+      entryId: entry.id,
+      data: {
+        is_liked: nextLiked,
+        // Disliking an unread article in the feed also marks it read.
+        ...(nextLiked === false && !entry.is_read ? { is_read: true } : {}),
+      },
+    })
   }
 
   if (mobileStyle) {

@@ -419,13 +419,14 @@ describe('ReaderPage pagination', () => {
       expect(action('dislike').getAttribute('aria-pressed')).toBe('true')
       expect(action('dislike').hasAttribute('disabled')).toBe(false)
     })
-    expectSharedState({ is_liked: false })
+    await card.findByRole('button', { name: 'actions.markUnread' })
+    expectSharedState({ is_liked: false, is_read: true })
     fireEvent.click(action('dislike'))
     await waitFor(() => {
       expect(action('dislike').getAttribute('aria-pressed')).toBe('false')
       expect(action('dislike').hasAttribute('disabled')).toBe(false)
     })
-    expectSharedState({ is_liked: null })
+    expectSharedState({ is_liked: null, is_read: true })
 
     fireEvent.click(action('readLater'))
     await card.findByRole('button', { name: 'actions.savedForLater' })
@@ -446,7 +447,7 @@ describe('ReaderPage pagination', () => {
       [entry.id, { is_read: true }],
       [entry.id, { is_read: false }],
       [entry.id, { is_liked: true }],
-      [entry.id, { is_liked: false }],
+      [entry.id, { is_liked: false, is_read: true }],
       [entry.id, { is_liked: null }],
       [entry.id, { read_later: true }],
       [entry.id, { read_later: false }],

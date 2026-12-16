@@ -252,6 +252,62 @@ class TestUpdateEntryState:
         data = response.json()
 
         assert data["is_liked"] is True
+        assert data["is_read"] is False
+
+    @pytest.mark.asyncio
+    async def test_dislike_marks_unread_entry_as_read(
+        self, client: AsyncClient, auth_headers, test_entries
+    ):
+        """Disliking an unread article also marks it as read."""
+        entry_id = test_entries[0].id
+        response = await client.post(f"/api/entries/{entry_id}/dislike", headers=auth_headers)
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["is_liked"] is False
+        assert data["is_read"] is True
+        assert data["read_at"] is not None
+
+        cleared = await client.delete(f"/api/entries/{entry_id}/reaction", headers=auth_headers)
+        assert cleared.status_code == 200
+        assert cleared.json()["is_liked"] is None
+        assert cleared.json()["is_read"] is True
+        assert cleared.json()["read_at"] == data["read_at"]
+
+    @pytest.mark.asyncio
+    async def test_dislike_preserves_existing_read_timestamp(
+        self, client: AsyncClient, auth_headers, test_entries
+    ):
+        """Disliking an article that is already read does not refresh read_at."""
+        entry_id = test_entries[0].id
+        read = await client.patch(
+            f"/api/entries/{entry_id}", headers=auth_headers, json={"is_read": True}
+        )
+        assert read.status_code == 200
+        read_at = read.json()["read_at"]
+
+        disliked = await client.post(f"/api/entries/{entry_id}/dislike", headers=auth_headers)
+        assert disliked.status_code == 200
+        assert disliked.json()["is_liked"] is False
+        assert disliked.json()["is_read"] is True
+        assert disliked.json()["read_at"] == read_at
+
+    @pytest.mark.asyncio
+    async def test_explicit_unread_wins_over_dislike(
+        self, client: AsyncClient, auth_headers, test_entries
+    ):
+        """A request that sets both fields can dislike an article and leave it unread."""
+        entry_id = test_entries[0].id
+        response = await client.patch(
+            f"/api/entries/{entry_id}",
+            headers=auth_headers,
+            json={"is_liked": False, "is_read": False},
+        )
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["is_liked"] is False
+        assert data["is_read"] is False
 
     @pytest.mark.asyncio
     async def test_mark_entry_for_read_later(self, client: AsyncClient, auth_headers, test_entries):

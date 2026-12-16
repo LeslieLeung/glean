@@ -729,6 +729,11 @@ class EntryService:
             # Update liked_at timestamp when like/dislike is set (not when cleared to null)
             if new_is_liked is not None:
                 user_entry.liked_at = now
+            # Disliking finishes the article. An explicit is_read in the same request wins.
+            if new_is_liked is False and "is_read" not in update_data and not user_entry.is_read:
+                user_entry.is_read = True
+                user_entry.manual_unread = False
+                user_entry.read_at = now
 
         if "read_later" in update_data and update.read_later is not None:
             user_entry.read_later = update.read_later
