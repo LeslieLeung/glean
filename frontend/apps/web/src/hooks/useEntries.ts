@@ -150,7 +150,10 @@ export function useUpdateEntryState(scopeEntryId?: string) {
         (entry) => entry.id === entryId || (!!updated.url && entry.url === updated.url),
         (entry) => ({
           ...entry,
-          ...(data.is_read !== undefined && { is_read: updated.is_read, read_at: updated.read_at }),
+          ...((data.is_read !== undefined || (data.is_liked === false && updated.is_read)) && {
+            is_read: updated.is_read,
+            read_at: updated.read_at,
+          }),
           ...(data.is_liked !== undefined && { is_liked: updated.is_liked }),
           ...(data.read_later !== undefined && {
             read_later: updated.read_later,
