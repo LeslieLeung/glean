@@ -15,7 +15,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from glean_database.models import Bookmark, Entry, Feed, FeedStatus, User
-from glean_rss import ParsedEntry
+from glean_rss import FetchedPage, ParsedEntry
 from glean_worker.tasks.bookmark_metadata import fetch_bookmark_metadata_task
 from glean_worker.tasks.feed_fetcher import (
     MAX_ENTRIES_PER_FETCH,
@@ -98,7 +98,9 @@ class TestFeedFetcherSecurity:
             entries=[ParsedEntry(item) for item in raw_entries],
         )
 
-        mock_fulltext = AsyncMock(return_value="<p>Full text</p>")
+        mock_fulltext = AsyncMock(
+            return_value=FetchedPage(url="https://example.com", content="<p>Full text</p>")
+        )
         with (
             patch(
                 "glean_worker.tasks.feed_fetcher.get_session_context", _session_ctx_for(db_session)
@@ -114,7 +116,7 @@ class TestFeedFetcherSecurity:
             patch(
                 "glean_worker.tasks.feed_fetcher.parse_feed", AsyncMock(return_value=parsed_feed)
             ),
-            patch("glean_worker.tasks.feed_fetcher.fetch_and_extract_fulltext", mock_fulltext),
+            patch("glean_worker.tasks.feed_fetcher.fetch_page_content", mock_fulltext),
         ):
             result = await fetch_feed_task({"redis": AsyncMock()}, feed.id)
 
@@ -307,8 +309,10 @@ class TestBookmarkMetadataWorkerSecurity:
         assert bm.snapshot_status == "failed"
 
     async def test_rejects_non_html_content_type_and_marks_failed(
-        self, db_session: AsyncSession
+        self, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        monkeypatch.delenv("GLEAN_FIRECRAWL_URL", raising=False)
+        monkeypatch.delenv("GLEAN_ARTICLE_RENDERER_URL", raising=False)
         bm = await self._create_bookmark(db_session, "https://example.com/archive.zip")
 
         mock_client = httpx.AsyncClient(
@@ -327,7 +331,7 @@ class TestBookmarkMetadataWorkerSecurity:
                 _session_ctx_for(db_session),
             ),
             patch(
-                "glean_worker.tasks.bookmark_metadata.safe_async_client",
+                "glean_rss.fetchers.standard.safe_async_client",
                 return_value=mock_client,
             ),
         ):

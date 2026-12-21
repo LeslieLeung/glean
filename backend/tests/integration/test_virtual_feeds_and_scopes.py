@@ -696,7 +696,19 @@ async def test_fetch_public_article_preserves_virtual_feed_embedding_opt_out(
     monkeypatch.setenv("GLEAN_FIRECRAWL_URL", "http://firecrawl:3002")
     monkeypatch.setattr(article_fetch, "get_session_context", session_context)
     fulltext = "<p>Extracted full article body that is much longer than the empty initial body.</p>"
-    monkeypatch.setattr(article_fetch, "fetch_firecrawl_article", AsyncMock(return_value=fulltext))
+    from glean_rss import FetchedPage
+
+    monkeypatch.setattr(
+        article_fetch,
+        "fetch_page_content",
+        AsyncMock(
+            return_value=FetchedPage(
+                url="https://example.com/virtual-fulltext",
+                content=fulltext,
+                source="firecrawl",
+            )
+        ),
+    )
 
     await article_fetch.fetch_public_article({"redis": test_mock_redis}, entry_id)
 

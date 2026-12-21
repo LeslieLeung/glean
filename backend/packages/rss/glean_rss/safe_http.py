@@ -465,7 +465,7 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def _default_policy() -> SSRFPolicy:
+def default_ssrf_policy() -> SSRFPolicy:
     """Build the default policy, allowing self-hosters to opt into private access.
 
     Environment variables (secure defaults):
@@ -485,6 +485,9 @@ def _default_policy() -> SSRFPolicy:
         block_k8s_internal=True,
         allowed_hosts=allowed_hosts,
     )
+
+
+_default_policy = default_ssrf_policy
 
 
 # ---------------------------------------------------------------------------
