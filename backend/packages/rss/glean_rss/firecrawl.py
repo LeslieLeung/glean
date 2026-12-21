@@ -9,6 +9,8 @@ import httpx
 from bs4 import BeautifulSoup
 
 from .extractor import MIN_CONTENT_LENGTH, postprocess_html
+from .fetchers.base import FetchedPage
+from .fetchers.html_metadata import is_js_disabled_shell, normalize_text
 from .safe_http import (
     DEFAULT_MAX_RESPONSE_BYTES,
     SSRFPolicy,
@@ -70,10 +72,10 @@ def improves_article(candidate: str, current: str | None) -> bool:
     return len(new_text) >= len(old_text) + max(50, len(old_text) // 5)
 
 
-async def fetch_firecrawl_article(
+async def fetch_firecrawl_page(
     url: str, service_url: str, *, token: str | None = None, language: str | None = None
-) -> str | None:
-    """Return sanitized locally extracted HTML, or let the caller use its fallback."""
+) -> FetchedPage | None:
+    """Return normalized metadata and locally extracted HTML, or let the caller fall back."""
     if not _public_url(url):
         return None
     locale = language.replace("_", "-") if language and _LANGUAGE.fullmatch(language) else "*"
@@ -132,6 +134,28 @@ async def fetch_firecrawl_article(
             return None
         html = await postprocess_html(body, base_url=final_url)
         text, images = await asyncio.to_thread(_reading_content, html)
-        return html if len(text) >= MIN_CONTENT_LENGTH or images else None
+        if len(text) < MIN_CONTENT_LENGTH and not images:
+            return None
+        raw_title = metadata.get("title") or metadata.get("ogTitle")
+        raw_excerpt = metadata.get("description") or metadata.get("ogDescription")
+        title = normalize_text(raw_title) if isinstance(raw_title, str) else None
+        excerpt = normalize_text(raw_excerpt) if isinstance(raw_excerpt, str) else None
+        if is_js_disabled_shell(url=final_url, title=title, content=html):
+            return None
+        return FetchedPage(
+            url=final_url,
+            title=title,
+            excerpt=excerpt,
+            content=html,
+            source="firecrawl",
+        )
     except (TimeoutError, httpx.HTTPError, ValueError):
         return None
+
+
+async def fetch_firecrawl_article(
+    url: str, service_url: str, *, token: str | None = None, language: str | None = None
+) -> str | None:
+    """Return sanitized locally extracted HTML, or let the caller use its fallback."""
+    page = await fetch_firecrawl_page(url, service_url, token=token, language=language)
+    return page.content if page else None

@@ -231,6 +231,26 @@ async def _render_article(
         return body.decode("utf-8"), response.headers["X-Glean-Article-URL"]
 
 
+async def render_article_html(
+    renderer_url: str,
+    url: str,
+    *,
+    selector: str | None = None,
+    origin: str | None = None,
+    headers: Mapping[str, str] | None = None,
+    cookie: str | None = None,
+) -> tuple[str, str]:
+    """Render an article URL using the configured headless renderer sidecar."""
+    return await _render_article(
+        renderer_url,
+        url,
+        selector,
+        origin,
+        headers or {},
+        cookie,
+    )
+
+
 async def fetch_and_extract_fulltext(
     url: str,
     *,

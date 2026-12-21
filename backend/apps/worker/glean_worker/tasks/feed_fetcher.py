@@ -21,7 +21,8 @@ from glean_core.schemas.config import EmbeddingConfig, VectorizationStatus
 from glean_core.services import TypedConfigService
 from glean_database.models import Entry, Feed, FeedSourceType, FeedStatus, Subscription
 from glean_database.session import get_session_context
-from glean_rss import fetch_and_extract_fulltext, fetch_feed, parse_feed, postprocess_html
+from glean_rss import FetchOptions, fetch_feed, fetch_page_content, parse_feed, postprocess_html
+from glean_rss.article_request import ARTICLE_USER_AGENT
 from glean_vector.config import is_active_embedding_model, is_active_vector_backend
 
 from ._vector_client import ensure_vector_client
@@ -266,7 +267,15 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                         extra={"feed_id": feed_id, "url": parsed_entry.url},
                     )
                     try:
-                        extracted_content = await fetch_and_extract_fulltext(parsed_entry.url)
+                        page = await fetch_page_content(
+                            parsed_entry.url,
+                            FetchOptions(
+                                allow_firecrawl=False,
+                                allow_renderer=False,
+                                user_agent=ARTICLE_USER_AGENT,
+                            ),
+                        )
+                        extracted_content = page.content if page else None
                         if extracted_content:
                             entry_content = extracted_content
                             logger.info(

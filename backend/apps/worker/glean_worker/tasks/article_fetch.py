@@ -10,8 +10,9 @@ from sqlalchemy.dialects.postgresql import insert
 from glean_core import get_logger
 from glean_database.models import Entry, Feed, Subscription, SubscriptionEntryContent
 from glean_database.session import get_session_context
-from glean_rss import fetch_and_extract_fulltext
-from glean_rss.firecrawl import fetch_firecrawl_article, improves_article
+from glean_rss import FetchOptions, fetch_and_extract_fulltext, fetch_page_content
+from glean_rss.article_request import ARTICLE_USER_AGENT
+from glean_rss.firecrawl import improves_article
 
 logger = get_logger(__name__)
 
@@ -35,17 +36,19 @@ async def fetch_public_article(ctx: dict[str, Any], entry_id: str) -> None:
     if row is None or not row.url:
         return
 
-    candidate = await fetch_firecrawl_article(
-        row.url, service_url, token=os.getenv("GLEAN_FIRECRAWL_TOKEN"), language=row.language
+    page = await fetch_page_content(
+        row.url,
+        FetchOptions(
+            firecrawl_url=service_url,
+            firecrawl_token=os.getenv("GLEAN_FIRECRAWL_TOKEN"),
+            renderer_url=os.getenv("GLEAN_ARTICLE_RENDERER_URL"),
+            language=row.language,
+            user_agent=ARTICLE_USER_AGENT,
+        ),
     )
-    extracted_by_firecrawl = candidate is not None
-    if candidate is None:
-        logger.debug("Firecrawl Local returned no article", extra={"entry_id": entry_id})
-        candidate = await fetch_and_extract_fulltext(
-            row.url, renderer_url=os.getenv("GLEAN_ARTICLE_RENDERER_URL")
-        )
-    if not candidate:
+    if page is None or not page.content:
         return
+    candidate = page.content
 
     regenerate_embedding = False
     async with get_session_context() as session:
@@ -64,8 +67,8 @@ async def fetch_public_article(ctx: dict[str, Any], entry_id: str) -> None:
             entry.embedding_error = None
             entry.embedding_at = None
             entry.word_count = None
-        if extracted_by_firecrawl:
-            entry.fulltext_source = "firecrawl"
+        if page.source in {"firecrawl", "x_oembed"}:
+            entry.fulltext_source = page.source
 
     if regenerate_embedding and (redis := ctx.get("redis")) is not None:
         try:

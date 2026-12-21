@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from glean_core.services.entry_service import EntryService
 from glean_database.models import Entry, Feed, Subscription, User
+from glean_rss import FetchedPage
 from glean_rss.parser import ParsedEntry, ParsedFeed
 from glean_worker.tasks import article_fetch, feed_fetcher
 
@@ -105,8 +106,10 @@ async def test_opening_legacy_entry_queues_and_displays_public_fulltext(
     monkeypatch.setenv("GLEAN_FIRECRAWL_URL", "http://firecrawl:3002")
     monkeypatch.setattr(article_fetch, "get_session_context", session_context)
     fulltext = "<p>RSS excerpt followed by the rest of the original article.</p>"
-    extract = AsyncMock(return_value=fulltext)
-    monkeypatch.setattr(article_fetch, "fetch_firecrawl_article", extract)
+    extract = AsyncMock(
+        return_value=FetchedPage(url=entry.url, content=fulltext, source="firecrawl")
+    )
+    monkeypatch.setattr(article_fetch, "fetch_page_content", extract)
 
     path = f"/api/entries/{entry.id}"
     initial = await client.get(path, headers=auth_headers)
@@ -167,7 +170,7 @@ async def test_feed_import_queues_excerpts_and_caches_known_full_content(
     monkeypatch.setattr(feed_fetcher, "parse_feed", AsyncMock(return_value=parsed))
     monkeypatch.setattr(feed_fetcher, "_should_embed_entries", AsyncMock(return_value=False))
     fetch_inline = AsyncMock()
-    monkeypatch.setattr(feed_fetcher, "fetch_and_extract_fulltext", fetch_inline)
+    monkeypatch.setattr(feed_fetcher, "fetch_page_content", fetch_inline)
 
     test_mock_redis.reset()
     result = await feed_fetcher.fetch_feed_task({"redis": test_mock_redis}, test_feed.id)
@@ -182,3 +185,43 @@ async def test_feed_import_queues_excerpts_and_caches_known_full_content(
     assert entries["preview"].fulltext_source is None
     assert entries["full"].fulltext_source == "feed"
     assert test_mock_redis.enqueued_jobs == [("fetch_public_article", (entries["preview"].id,))]
+
+
+async def test_fetch_public_article_uses_x_oembed_source(
+    db_session, test_user, test_mock_redis, monkeypatch
+):
+    @asynccontextmanager
+    async def session_context():
+        yield db_session
+        await db_session.commit()
+
+    feed = Feed(url="https://article.example/x-feed.xml", title="X feed")
+    db_session.add(feed)
+    await db_session.flush()
+    db_session.add(Subscription(user_id=test_user.id, feed_id=feed.id))
+    entry = Entry(
+        feed_id=feed.id,
+        url="https://x.com/hanghuang_/status/2113756975414874294",
+        title="Post",
+        content="<p>Short</p>",
+        embedding_status="done",
+    )
+    db_session.add(entry)
+    await db_session.commit()
+
+    oembed_html = (
+        "<blockquote><p>Full tweet content loaded from oEmbed with enough detail to improve "
+        "on the original short preview stored in the feed.</p></blockquote>"
+    )
+    monkeypatch.setenv("GLEAN_FIRECRAWL_URL", "http://firecrawl:3002")
+    monkeypatch.setattr(article_fetch, "get_session_context", session_context)
+    monkeypatch.setattr(
+        article_fetch,
+        "fetch_page_content",
+        AsyncMock(return_value=FetchedPage(url=entry.url, content=oembed_html, source="x_oembed")),
+    )
+
+    await article_fetch.fetch_public_article({"redis": test_mock_redis}, entry.id)
+    await db_session.refresh(entry)
+    assert entry.content == oembed_html
+    assert entry.fulltext_source == "x_oembed"
