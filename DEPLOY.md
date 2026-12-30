@@ -112,6 +112,53 @@ docker compose up -d
 - Password: `Admin123!`
 - ⚠️ **Change this password in production!**
 
+### Optional: Floo (experimental)
+
+[Floo](https://getfloo.com) runs an app's services as containers built from
+their Dockerfiles, with managed Postgres and Redis declared in one
+`floo.app.toml` file. It can host the pgvector deployment above without a
+server of your own, but Glean has not been verified end to end on Floo yet:
+treat this as a starting point, not a turnkey path. The service mapping is:
+
+| Compose service | On Floo |
+| --- | --- |
+| `backend` | `[services.backend]`, `type = "api"`, `path = "backend"`, port 8000 |
+| `worker` | `[services.worker]`, `type = "worker"`, same `path`, command `uv run --no-sync arq glean_worker.main.WorkerSettings` |
+| `postgres` | `[managed.default]` with `type = "postgres"` and `engine = "neon"` |
+| `redis` | `[managed.queue]` with `type = "redis"` |
+| `web`, `admin` | `[services.web]` / `[services.admin]`, `type = "web"`, port 8080 |
+| `firecrawl-local` | Omit it and set `GLEAN_FIRECRAWL_URL=` (empty) to disable Firecrawl article completion |
+
+Three adaptations are required before this runs:
+
+1. **pgvector needs the Neon engine.** Floo's default Postgres engine does
+   not include pgvector; a database created with `engine = "neon"` does, off
+   by default. Glean's pgvector client already runs
+   `CREATE EXTENSION IF NOT EXISTS vector` on first connect, and
+   `VECTOR_BACKEND=pgvector` stays as in the Compose file. See
+   [Floo's Postgres guide](https://getfloo.com/docs/guides/postgres).
+2. **Rewrite `DATABASE_URL` for asyncpg.** Floo injects a plain
+   `postgresql://...?sslmode=require` URL, while Glean expects the
+   `postgresql+asyncpg://` scheme used in `docker-compose.pgvector.yml` and
+   asyncpg does not accept the `sslmode` parameter. Set `DATABASE_URL` (and
+   leave `PGVECTOR_DATABASE_URL` empty so it falls back to it) to the injected
+   value with the scheme changed and `sslmode=require` replaced by
+   `ssl=require`. Likewise, the named Redis instance injects
+   `REDIS_URL_QUEUE`; point Glean's `REDIS_URL` at that value. Note Floo's
+   managed Redis is cache-only with no durability guarantee, so queued jobs
+   must be regenerable from Postgres.
+3. **Frontend build context and API proxy.** The `web` and `admin`
+   Dockerfiles expect `frontend/` as their build context, and their nginx
+   configs proxy `/api` to the Compose hostname `backend:8000`. Both need
+   adjusting for Floo's build context and internal service routing before
+   the frontends will build and reach the API.
+
+Set the same production secrets as the Compose path (`SECRET_KEY`,
+`CREATE_ADMIN`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `DEBUG=false`,
+`CORS_ORIGINS` with your Floo domains) as Floo environment variables rather
+than in a `.env` file, and change the default admin password on first login
+as above.
+
 ### Testing Pre-release Versions
 
 Pre-release versions (alpha/beta/rc) are available for testing upcoming features:
