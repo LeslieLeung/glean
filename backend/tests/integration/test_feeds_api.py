@@ -598,7 +598,7 @@ async def test_article_fetch_rules_write_only_and_scoped_to_subscriber(
     rules = {
         "force_fulltext": True,
         "css_selector": ".article",
-        "headless": True,
+        "headless": True,  # Legacy client field is silently ignored
         "request_origin": "https://example.com",
         "headers": {"Authorization": "Bearer article-secret"},
         "cookie": "sid=article-secret",
@@ -610,7 +610,6 @@ async def test_article_fetch_rules_write_only_and_scoped_to_subscriber(
     assert response.json() == {
         "force_fulltext": True,
         "css_selector": ".article",
-        "headless": True,
         "request_origin": "https://example.com/",
         "has_headers": True,
         "has_cookie": True,
@@ -653,3 +652,21 @@ async def test_article_fetch_rules_write_only_and_scoped_to_subscriber(
     assert response.status_code == 200
     response = await client.get(rules_path, headers=auth_headers)
     assert not response.json()["has_cookie"] and not response.json()["has_headers"]
+
+    # Legacy DB rows that still store `headless` must deserialize cleanly without exposing it.
+    test_subscription.article_fetch_rules = {
+        "force_fulltext": True,
+        "css_selector": ".legacy",
+        "headless": True,
+        "request_origin": None,
+    }
+    await db_session.commit()
+    response = await client.get(rules_path, headers=auth_headers)
+    assert response.status_code == 200
+    assert response.json() == {
+        "force_fulltext": True,
+        "css_selector": ".legacy",
+        "request_origin": None,
+        "has_headers": False,
+        "has_cookie": False,
+    }

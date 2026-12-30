@@ -312,7 +312,6 @@ class TestBookmarkMetadataWorkerSecurity:
         self, db_session: AsyncSession, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.delenv("GLEAN_FIRECRAWL_URL", raising=False)
-        monkeypatch.delenv("GLEAN_ARTICLE_RENDERER_URL", raising=False)
         bm = await self._create_bookmark(db_session, "https://example.com/archive.zip")
 
         mock_client = httpx.AsyncClient(

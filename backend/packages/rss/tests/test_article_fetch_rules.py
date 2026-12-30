@@ -50,18 +50,14 @@ async def test_selector_sanitizes_content_and_resolves_urls(monkeypatch):
     assert "<script" not in content
 
 
-async def test_renderer_falls_back_to_static_http(monkeypatch):
-    async def unavailable(*_args):
-        raise httpx.ConnectError("Renderer not running")
-
+async def test_selector_returns_none_when_missing(monkeypatch):
     def respond(_: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             headers={"Content-Type": "text/html"},
-            text="<article>Static fallback</article>",
+            text="<article>Static content</article>",
         )
 
-    monkeypatch.setattr(extractor, "_render_article", unavailable)
     monkeypatch.setattr(
         extractor,
         "safe_async_client",
@@ -69,9 +65,9 @@ async def test_renderer_falls_back_to_static_http(monkeypatch):
     )
     assert (
         await extractor.fetch_and_extract_fulltext(
-            "https://article.example/story", selector="article", renderer_url="http://renderer"
+            "https://article.example/story", selector="article"
         )
-        == "Static fallback"
+        == "Static content"
     )
     assert (
         await extractor.fetch_and_extract_fulltext(

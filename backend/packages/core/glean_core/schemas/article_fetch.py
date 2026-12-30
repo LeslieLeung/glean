@@ -1,6 +1,6 @@
 """Per-subscription rules, with write-only request credentials."""
 
-from typing import Self
+from typing import Self, cast
 
 import httpx
 import soupsieve
@@ -14,8 +14,16 @@ class ArticleFetchOptions(BaseModel):
 
     force_fulltext: bool = False
     css_selector: str | None = Field(default=None, max_length=512)
-    headless: bool = False
     request_origin: str | None = Field(default=None, max_length=2048)
+
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_headless(cls, data: object) -> object:
+        # Ignore legacy `headless` saved in older DB rows or sent by older clients.
+        if isinstance(data, dict) and "headless" in data:
+            raw = cast(dict[object, object], data)
+            return {key: value for key, value in raw.items() if key != "headless"}
+        return data
 
     @field_validator("css_selector")
     @classmethod

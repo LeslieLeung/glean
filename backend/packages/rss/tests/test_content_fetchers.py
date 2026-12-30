@@ -254,14 +254,11 @@ class TestStandardWebFetcher:
         )
         assert result == expected
 
-    async def test_falls_back_from_renderer_metadata_to_static_http(self, monkeypatch) -> None:
-        async def fake_render(*_args, **_kwargs):
-            return (
-                '<html><head><title>Rendered Title</title><meta name="description" content="Rendered Desc"></head><body><p>tiny</p></body></html>',
-                "https://example.com/rendered",
-            )
+    async def test_falls_back_from_firecrawl_none_to_static_http(self, monkeypatch) -> None:
+        async def fake_firecrawl(*_args, **_kwargs):
+            return None
 
-        monkeypatch.setattr("glean_rss.fetchers.standard.render_article_html", fake_render)
+        monkeypatch.setattr("glean_rss.fetchers.standard.fetch_firecrawl_page", fake_firecrawl)
         monkeypatch.setattr(
             "glean_rss.fetchers.standard.safe_async_client",
             lambda **kwargs: httpx.AsyncClient(
@@ -278,40 +275,13 @@ class TestStandardWebFetcher:
         )
         result = await StandardWebFetcher().fetch(
             "https://example.com/story",
-            FetchOptions(renderer_url="http://renderer:8000"),
+            FetchOptions(firecrawl_url="http://firecrawl:3002"),
         )
         assert result is not None
         assert result.source == "http"
         assert result.title == "Static Title"
         assert result.content is not None
         assert "https://example.com/pic.png" in result.content
-
-    async def test_returns_renderer_metadata_if_static_http_fails(self, monkeypatch) -> None:
-        async def fake_render(*_args, **_kwargs):
-            return (
-                '<html><head><title>Rendered Title</title><meta name="description" content="Rendered Desc"></head><body><p>tiny</p></body></html>',
-                "https://example.com/rendered",
-            )
-
-        def fail(_: httpx.Request) -> httpx.Response:
-            raise httpx.ConnectError("offline")
-
-        monkeypatch.setattr("glean_rss.fetchers.standard.render_article_html", fake_render)
-        monkeypatch.setattr(
-            "glean_rss.fetchers.standard.safe_async_client",
-            lambda **kwargs: httpx.AsyncClient(transport=httpx.MockTransport(fail), **kwargs),
-        )
-        result = await StandardWebFetcher().fetch(
-            "https://example.com/story",
-            FetchOptions(renderer_url="http://renderer:8000"),
-        )
-        assert result == FetchedPage(
-            url="https://example.com/rendered",
-            title="Rendered Title",
-            excerpt="Rendered Desc",
-            content=None,
-            source="renderer",
-        )
 
     async def test_static_http_resolves_redirect_and_rejects_js_shell(self, monkeypatch) -> None:
         def redirect_then_article(request: httpx.Request) -> httpx.Response:

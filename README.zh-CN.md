@@ -130,7 +130,16 @@ Google Gemini Decisions 使用 `gemini-decision-1`，需要填写 Google AI Stud
 
 ### 自动补全文章
 
-默认 Docker 部署通过 Firecrawl Local 补全公开文章。抓取期间先显示已有 RSS 内容，取得正文后会缓存并更新阅读页。打开旧文章时也会检查能否补全。内置服务通过 HTTP 在本地抓取，并关闭云端回退。抓取失败时会使用 Glean 原有的提取流程，有可选 Chromium 渲染服务时会尝试使用它。
+默认 Docker 部署通过 Firecrawl Local 补全公开文章。抓取期间先显示已有 RSS 内容，取得正文后会缓存并更新阅读页。打开旧文章时也会检查能否补全。内置服务默认通过 HTTP 在本地抓取，并关闭云端回退与本地浏览器。抓取失败时会回退到 Glean 内置的 HTTP 提取流程。
+
+对于依赖 JavaScript 渲染的公开文章，可通过可选 overlay 和 Glean 内置的 Chromium seccomp 配置（已允许 runc 1.2+ 所需的 `faccessat2`）为 Firecrawl Local 开启本地 Chromium 浏览器模式。在部署目录中下载 overlay 与 seccomp 配置（若直接在克隆仓库根目录使用 pgvector，将 `docker-compose.yml` 换成 `docker-compose.pgvector.yml`）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/docker-compose.firecrawl-browser.yml -o docker-compose.firecrawl-browser.yml
+curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/deploy/chromium-seccomp.json -o chromium-seccomp.json
+GLEAN_CHROMIUM_SECCOMP_PROFILE="$PWD/chromium-seccomp.json" \
+  docker compose -f docker-compose.yml -f docker-compose.firecrawl-browser.yml up -d
+```
 
 非 Compose 部署可在 API 和 worker 设置 `GLEAN_FIRECRAWL_URL` 来启用服务。如果服务要求认证，在 worker 设置 `GLEAN_FIRECRAWL_TOKEN`。在 Compose 中设置空值 `GLEAN_FIRECRAWL_URL=` 可以停用 Firecrawl 抓取。
 
@@ -140,25 +149,15 @@ Google Gemini Decisions 使用 `gemini-decision-1`，需要填写 Google AI Stud
 
 Cookie 和自定义请求头的值仅支持写入 API，并存放在 Glean 数据库中。将 **请求来源** 填为文章站点的协议、主机名和端口，例如 `https://example.com`。凭据仅发送到这个来源的文章请求，自定义请求头每行填写一个「名称: 值」。
 
-对于依赖 JavaScript 渲染的站点，可使用 [Playwright 的 Chromium seccomp 配置](https://playwright.dev/python/docs/docker#crawling-and-scraping)启动可选侧车。在部署目录中下载侧车 overlay 与 seccomp 配置（若直接在克隆仓库根目录使用 pgvector，将 `docker-compose.yml` 换成 `docker-compose.pgvector.yml`）：
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/docker-compose.article-renderer.yml -o docker-compose.article-renderer.yml
-curl -fsSL https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json -o chromium-seccomp.json
-GLEAN_CHROMIUM_SECCOMP_PROFILE="$PWD/chromium-seccomp.json" \
-  docker compose -f docker-compose.yml -f docker-compose.article-renderer.yml up -d
-```
-
-然后为订阅开启 **使用无头浏览器渲染**。侧车不可用或渲染失败时，worker 会回退到普通 HTTP 抓取。
-
 ## Docker 镜像
 
 预构建镜像托管在 GitHub Container Registry：
 
 - `ghcr.io/leslieleung/glean-backend:latest` - API 服务器 & Worker
+- `ghcr.io/leslieleung/glean-firecrawl-local:latest` - 默认轻量级 Firecrawl Local 抓取服务
+- `ghcr.io/leslieleung/glean-firecrawl-local-browser:latest` - 可选的带 Chromium 浏览器渲染的 Firecrawl Local 镜像
 - `ghcr.io/leslieleung/glean-web:latest` - Web 前端
 - `ghcr.io/leslieleung/glean-admin:latest` - 管理后台
-- `ghcr.io/leslieleung/glean-article-renderer:latest` - 可选的无头浏览器文章渲染侧车
 
 支持架构：`linux/amd64`、`linux/arm64`
 

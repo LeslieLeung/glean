@@ -25,7 +25,6 @@ beforeEach(() => {
   vi.mocked(feedService.getArticleFetchRules).mockResolvedValue({
     force_fulltext: false,
     css_selector: null,
-    headless: false,
     request_origin: null,
     has_headers: false,
     has_cookie: false,
@@ -147,7 +146,6 @@ describe('Feed dialogs', () => {
     vi.mocked(feedService.getArticleFetchRules).mockResolvedValue({
       force_fulltext: false,
       css_selector: null,
-      headless: false,
       request_origin: 'https://example.com/',
       has_headers: true,
       has_cookie: true,
@@ -155,7 +153,6 @@ describe('Feed dialogs', () => {
     render(<EditFeedDialog subscription={subscription} onClose={close} />, { wrapper })
     fireEvent.click(screen.getByText('dialogs.editFeed.articleFetch.title'))
     fireEvent.click(await screen.findByLabelText('dialogs.editFeed.articleFetch.forceFulltext'))
-    fireEvent.click(screen.getByLabelText('dialogs.editFeed.articleFetch.headless'))
     fireEvent.change(screen.getByLabelText('dialogs.editFeed.articleFetch.selector'), {
       target: { value: 'article' },
     })
@@ -170,7 +167,6 @@ describe('Feed dialogs', () => {
       article_fetch_rules: {
         force_fulltext: true,
         css_selector: 'article',
-        headless: true,
         request_origin: 'https://example.com/',
         headers: { Referer: 'https://example.com/' },
       },

@@ -26,7 +26,7 @@ The default deployment uses PostgreSQL's pgvector extension for vector storage.
 
 ### Interactive Deployment Script (Recommended)
 
-Use [deploy.sh](deploy.sh) to interactively configure and manage your deployment. It saves your deployment plan (vector backend, optional Chromium article-renderer sidecar, release channel, and pinned version) to `.glean-deploy.conf`, automatically detects and seamlessly adopts existing Glean deployments without restarting containers, wraps common `docker compose` commands, checks for updates, and lets you switch versions from GitHub Releases:
+Use [deploy.sh](deploy.sh) to interactively configure and manage your deployment. It saves your deployment plan (vector backend, optional Firecrawl Local Chromium browser mode, release channel, and pinned version) to `.glean-deploy.conf`, automatically detects and seamlessly adopts existing Glean deployments without restarting containers, wraps common `docker compose` commands, checks for updates, and lets you switch versions from GitHub Releases:
 
 ```bash
 # Run interactive setup wizard (auto-detects existing deployment, or opens menu once configured)

@@ -96,7 +96,6 @@ export interface UpdateVirtualFeedRequest {
 export interface ArticleFetchOptions {
   force_fulltext: boolean
   css_selector: string | null
-  headless: boolean
   request_origin: string | null
 }
 
