@@ -67,9 +67,11 @@
     "classic": "Classic"
   },
   "reading": {
-    "desc": "Customize article dates, keyboard navigation, and classification labels",
+    "desc": "Customize article dates, unread counts, keyboard navigation, and classification labels",
     "relativeDates": "Show relative dates",
     "relativeDatesDesc": "Show article and bookmark dates as “2 hours ago” or “3 days ago”.",
+    "unreadCounts": "Show unread counts",
+    "unreadCountsDesc": "Show unread article counts for feeds and collapsed folders in the sidebar.",
     "keyboardNavigation": "Keyboard Navigation",
     "keyboardNavigationDesc": "Use arrow keys (↑/↓) or j/k to navigate between articles in the reader",
     "saveError": "Could not save reading settings.",

@@ -56,8 +56,20 @@ import {
 } from '../../hooks/useSubscriptions'
 import { useMarkAllRead } from '../../hooks/useEntries'
 import { EditFeedDialog } from '../dialogs/AddFeedDialog'
+import { useAuthStore } from '../../stores/authStore'
 import { useFolderStore } from '../../stores/folderStore'
 import { SidebarItem } from './SidebarItem'
+
+function UnreadCountBadge({ count }: { count: number }) {
+  const showCounts = useAuthStore((state) => state.user?.settings?.show_unread_counts ?? true)
+  if (!showCounts || count <= 0) return null
+
+  return (
+    <Badge size="sm" className="bg-muted text-muted-foreground shrink-0 text-[10px]">
+      {count}
+    </Badge>
+  )
+}
 
 interface SidebarFeedsSectionProps {
   readonly isSidebarOpen: boolean
@@ -459,11 +471,7 @@ function SidebarFolderItem({
         >
           {folder.name}
         </button>
-        {!isExpanded && totalUnread > 0 && (
-          <Badge size="sm" className="bg-muted text-muted-foreground shrink-0 text-[10px]">
-            {totalUnread}
-          </Badge>
-        )}
+        {!isExpanded && <UnreadCountBadge count={totalUnread} />}
 
         <Menu open={isMenuOpen} onOpenChange={setIsMenuOpen}>
           <MenuTrigger
@@ -710,11 +718,7 @@ function SidebarFeedItem({
           </span>
         </button>
         <span className="flex shrink-0 items-center gap-1">
-          {subscription.unread_count > 0 && (
-            <Badge size="sm" className="bg-muted text-muted-foreground text-[10px]">
-              {subscription.unread_count}
-            </Badge>
-          )}
+          <UnreadCountBadge count={subscription.unread_count} />
           <span
             className="size-3.5"
             role={fetchError ? 'img' : undefined}

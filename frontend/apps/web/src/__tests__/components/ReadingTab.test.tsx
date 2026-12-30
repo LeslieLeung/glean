@@ -17,7 +17,7 @@ afterEach(() => {
   useAuthStore.getState().setUser(null)
 })
 
-it('saves relative dates and each Jev display setting while preserving keyboard navigation', async () => {
+it('saves reading display settings while preserving keyboard navigation', async () => {
   const publishedAt = new Date(2026, 10, 24, 10)
   vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 10, 24, 12).getTime())
   const user = createMockUser({ settings: { keyboard_navigation: false } })
@@ -55,6 +55,12 @@ it('saves relative dates and each Jev display setting while preserving keyboard 
     checked: false,
   })
   expect(screen.getByText('Nov 24, 2026')).toBeDefined()
+  const counts = screen.getByRole('switch', { name: 'reading.unreadCounts', checked: true })
+  fireEvent.click(counts)
+  await waitFor(() => {
+    expect(counts.getAttribute('aria-checked')).toBe('false')
+    expect(dates.hasAttribute('aria-disabled')).toBe(false)
+  })
   fireEvent.click(dates)
   await waitFor(() => {
     const relativeDate = screen.getByText(/2 小时前/)
@@ -80,6 +86,7 @@ it('saves relative dates and each Jev display setting while preserving keyboard 
     settings: {
       keyboard_navigation: false,
       show_relative_dates: true,
+      show_unread_counts: false,
       show_jev_ai_label: false,
       show_jev_content_type: false,
       show_jev_confidence: true,

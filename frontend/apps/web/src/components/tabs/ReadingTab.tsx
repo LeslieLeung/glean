@@ -5,6 +5,7 @@ import { useAuthStore } from '../../stores/authStore'
 
 const readingOptions = [
   { key: 'show_relative_dates', label: 'relativeDates', defaultValue: false },
+  { key: 'show_unread_counts', label: 'unreadCounts', defaultValue: true },
   { key: 'keyboard_navigation', label: 'keyboardNavigation', defaultValue: true },
 ] as const
 

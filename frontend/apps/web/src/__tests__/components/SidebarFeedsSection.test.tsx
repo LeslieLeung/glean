@@ -1,18 +1,26 @@
 import '@testing-library/jest-dom/vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { FeedStatus } from '@glean/types'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SidebarFeedsSection } from '@/components/sidebar/SidebarFeedsSection'
-import { createMockSubscription } from '../helpers/mockData'
+import { useAuthStore } from '@/stores/authStore'
+import {
+  createMockFolderTreeNode,
+  createMockSubscription,
+  createMockUser,
+} from '../helpers/mockData'
 import { createQueryWrapper } from '../helpers/queryWrapper'
 
 vi.mock('@glean/i18n', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  useAuthStore.getState().setUser(null)
+})
 
-it('shows fetch errors and fallback icons for sidebar feeds', () => {
+function renderFeeds() {
   const { wrapper } = createQueryWrapper()
   const { feed } = createMockSubscription()
 
@@ -34,8 +42,8 @@ it('shows fetch errors and fallback icons for sidebar feeds', () => {
       onSmartViewSelect={vi.fn()}
       isSmartView={false}
       isReaderPage
-      feedFolders={[]}
-      subscriptionsByFolder={{}}
+      feedFolders={[createMockFolderTreeNode({ id: 'folder' })]}
+      subscriptionsByFolder={{ folder: [createMockSubscription({ unread_count: 42 })] }}
       ungroupedSubscriptions={[
         createMockSubscription({
           id: 'with-unread',
@@ -71,7 +79,23 @@ it('shows fetch errors and fallback icons for sidebar feeds', () => {
     />,
     { wrapper }
   )
+}
 
+it('toggles feed and collapsed folder counts without hiding fetch errors', () => {
+  renderFeeds()
+  expect(screen.getByText('21')).toBeInTheDocument()
+  expect(screen.getByText('42')).toBeInTheDocument()
+
+  act(() => {
+    useAuthStore.getState().setUser(createMockUser({ settings: { show_unread_counts: false } }))
+  })
+  expect(screen.queryByText('21')).toBeNull()
+  expect(screen.queryByText('42')).toBeNull()
+  expect(screen.getByTitle('HTTP 404')).toBeInTheDocument()
+})
+
+it('shows fetch errors and fallback icons for sidebar feeds', () => {
+  renderFeeds()
   const withIcon = screen.getByRole('button', { name: 'Feed with a favicon' })
   const favicon = withIcon.querySelector('img')!
   const iconSlot = favicon.parentElement!
