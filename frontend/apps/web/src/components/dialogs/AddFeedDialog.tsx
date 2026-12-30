@@ -165,8 +165,8 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
 
   const changeRules = (changes: Partial<ArticleFetchOptions>) => {
     if (!ruleOptions) return
-    const { force_fulltext, css_selector, headless, request_origin } = ruleOptions
-    setDraftRules({ force_fulltext, css_selector, headless, request_origin, ...changes })
+    const { force_fulltext, css_selector, request_origin } = ruleOptions
+    setDraftRules({ force_fulltext, css_selector, request_origin, ...changes })
     setRulesError(undefined)
   }
 
@@ -180,7 +180,6 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
     const rules: ArticleFetchRuleUpdate = {
       force_fulltext: ruleOptions.force_fulltext,
       css_selector: ruleOptions.css_selector?.trim() || null,
-      headless: ruleOptions.headless,
       request_origin: ruleOptions.request_origin?.trim() || null,
     }
     if (clearHeaders) {
@@ -688,22 +687,6 @@ function FeedDialog({ onClose, subscription, defaultFolderId = null, onAdded }: 
                                 }
                               />
                             </Field>
-                            <label className="flex items-center gap-2 text-sm">
-                              <input
-                                type="checkbox"
-                                checked={ruleOptions.headless}
-                                disabled={pending}
-                                onChange={(event) =>
-                                  changeRules({ headless: event.target.checked })
-                                }
-                              />
-                              {t('dialogs.editFeed.articleFetch.headless')}
-                            </label>
-                            {ruleOptions.headless && (
-                              <p className="text-muted-foreground text-sm">
-                                {t('dialogs.editFeed.articleFetch.headlessHelp')}
-                              </p>
-                            )}
                             <Field>
                               <FieldLabel htmlFor={`${id}-origin`}>
                                 {t('dialogs.editFeed.articleFetch.origin')}

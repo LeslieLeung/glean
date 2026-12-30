@@ -101,8 +101,6 @@
         "description": "Applies to new articles. By default, Glean opens the article page when the feed provides only a summary.",
         "forceFulltext": "Always fetch full article text",
         "selector": "Content CSS selector",
-        "headless": "Render with a headless browser",
-        "headlessHelp": "Requires a configured renderer. Glean falls back to HTTP if browser rendering fails.",
         "origin": "Request origin",
         "originHelp": "Cookie and headers are sent only to this origin. Changing it clears any credentials you leave blank.",
         "originRequired": "Set a request origin before adding a Cookie or headers.",

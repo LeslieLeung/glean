@@ -69,7 +69,6 @@ async def test_forced_fulltext_for_one_subscriber(
         request_origin=None,
         headers=None,
         cookie=None,
-        renderer_url=None,
     )
 
     entries = EntryService(db_session)

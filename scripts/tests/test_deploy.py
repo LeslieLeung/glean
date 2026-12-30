@@ -90,7 +90,7 @@ class MockRegistryAndGitHubServer:
                     self.end_headers()
                     self.wfile.write(payload)
                 elif self.path == "/seccomp.json":
-                    payload = b'{"defaultAction":"SCMP_ACT_ERRNO"}\n'
+                    payload = (REPO_ROOT / "deploy" / "chromium-seccomp.json").read_bytes()
                     self.send_response(200)
                     self.send_header("Content-Type", "application/json")
                     self.end_headers()
@@ -105,8 +105,8 @@ class MockRegistryAndGitHubServer:
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(payload)
-                elif self.path.endswith("/docker-compose.article-renderer.yml"):
-                    payload = (REPO_ROOT / "docker-compose.article-renderer.yml").read_bytes()
+                elif self.path.endswith("/docker-compose.firecrawl-browser.yml"):
+                    payload = (REPO_ROOT / "docker-compose.firecrawl-browser.yml").read_bytes()
                     self.send_response(200)
                     self.end_headers()
                     self.wfile.write(payload)
@@ -332,6 +332,7 @@ record = {{
     "args": args,
     "IMAGE_TAG": os.environ.get("IMAGE_TAG", ""),
     "GLEAN_CHROMIUM_SECCOMP_PROFILE": os.environ.get("GLEAN_CHROMIUM_SECCOMP_PROFILE", ""),
+    "GLEAN_CHROMIUM_SECCOMP_SHA256": os.environ.get("GLEAN_CHROMIUM_SECCOMP_SHA256", ""),
     "DOCKER_CONFIG": docker_cfg_dir,
     "docker_cfg_json": docker_cfg_json,
     "has_contexts": has_contexts,
@@ -399,7 +400,7 @@ class DeployScriptTest(unittest.TestCase):
         for fname in (
             "docker-compose.yml",
             "docker-compose.pgvector.yml",
-            "docker-compose.article-renderer.yml",
+            "docker-compose.firecrawl-browser.yml",
             ".env.example",
         ):
             shutil.copy2(REPO_ROOT / fname, self.deploy_dir / fname)
@@ -453,7 +454,7 @@ class DeployScriptTest(unittest.TestCase):
     def write_plan(self, **overrides: str) -> None:
         plan = {
             "DEPLOY_VECTOR_BACKEND": "pgvector",
-            "DEPLOY_ARTICLE_RENDERER": "false",
+            "DEPLOY_FIRECRAWL_BROWSER": "false",
             "DEPLOY_CHROMIUM_SECCOMP_PROFILE": "",
             "DEPLOY_RELEASE_CHANNEL": "stable",
             "DEPLOY_RELEASE_TAG": "latest",
@@ -504,12 +505,13 @@ class DeployScriptTest(unittest.TestCase):
 
         conf = (self.deploy_dir / ".glean-deploy.conf").read_text(encoding="utf-8")
         self.assertIn("DEPLOY_VECTOR_BACKEND=pgvector", conf)
-        self.assertIn("DEPLOY_ARTICLE_RENDERER=true", conf)
+        self.assertIn("DEPLOY_FIRECRAWL_BROWSER=true", conf)
         self.assertIn("DEPLOY_CHROMIUM_SECCOMP_PROFILE=chromium-seccomp.json", conf)
         self.assertIn("DEPLOY_IMAGE_TAG=latest", conf)
 
         seccomp = self.deploy_dir / "chromium-seccomp.json"
         self.assertTrue(seccomp.is_file())
+        self.assertIn('"faccessat2"', seccomp.read_text(encoding="utf-8"))
 
         env_text = (self.deploy_dir / ".env").read_text(encoding="utf-8")
         self.assertIn("WEB_PORT=8080", env_text)
@@ -563,7 +565,7 @@ class DeployScriptTest(unittest.TestCase):
     def test_compose_wrappers_pgvector_without_sidecar(self) -> None:
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="pgvector",
-            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_FIRECRAWL_BROWSER="false",
             DEPLOY_RELEASE_TAG="v0.3.0",
             DEPLOY_IMAGE_TAG="0.3.0",
         )
@@ -586,10 +588,10 @@ class DeployScriptTest(unittest.TestCase):
         calls = self.read_docker_calls()
         self.assertEqual(len(calls), 9)
 
-        # up defaults to -d, no --build when sidecar disabled, uses pgvector file
+        # up defaults to -d, no --build when browser overlay disabled, uses pgvector file
         self.assertIn(str(self.deploy_dir / "docker-compose.pgvector.yml"), calls[0]["args"])
         self.assertNotIn(
-            str(self.deploy_dir / "docker-compose.article-renderer.yml"), calls[0]["args"]
+            str(self.deploy_dir / "docker-compose.firecrawl-browser.yml"), calls[0]["args"]
         )
         self.assertEqual(calls[0]["args"][-2:], ["up", "-d"])
         self.assertEqual(calls[0]["IMAGE_TAG"], "0.3.0")
@@ -611,12 +613,12 @@ class DeployScriptTest(unittest.TestCase):
         # raw compose passthrough
         self.assertEqual(calls[8]["args"][-1:], ["top"])
 
-    def test_compose_wrappers_with_chromium_sidecar(self) -> None:
+    def test_compose_wrappers_with_firecrawl_browser(self) -> None:
         seccomp = self.deploy_dir / "chromium-seccomp.json"
-        seccomp.write_text("{}\n", encoding="utf-8")
+        shutil.copy2(REPO_ROOT / "deploy" / "chromium-seccomp.json", seccomp)
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="pgvector",
-            DEPLOY_ARTICLE_RENDERER="true",
+            DEPLOY_FIRECRAWL_BROWSER="true",
             DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json",
             DEPLOY_IMAGE_TAG="latest",
         )
@@ -630,13 +632,74 @@ class DeployScriptTest(unittest.TestCase):
         calls = self.read_docker_calls()
         self.assertEqual(len(calls), 4)
         for c in calls:
-            self.assertIn(str(self.deploy_dir / "docker-compose.article-renderer.yml"), c["args"])
+            self.assertIn(
+                str(self.deploy_dir / "docker-compose.firecrawl-browser.yml"), c["args"]
+            )
             self.assertEqual(c["GLEAN_CHROMIUM_SECCOMP_PROFILE"], str(seccomp))
+            self.assertEqual(len(c["GLEAN_CHROMIUM_SECCOMP_SHA256"]), 64)
 
         self.assertEqual(calls[0]["args"][-2:], ["up", "-d"])
         self.assertEqual(calls[1]["args"][-3:], ["up", "-d", "--build"])
         self.assertEqual(calls[2]["args"][-1:], ["up"])
         self.assertEqual(calls[3]["args"][-1:], ["pull"])
+
+    def test_repo_seccomp_profile_allows_faccessat2_and_chromium_sandbox(self) -> None:
+        profile = json.loads(
+            (REPO_ROOT / "deploy" / "chromium-seccomp.json").read_text(encoding="utf-8")
+        )
+        allowed = {
+            name
+            for entry in profile["syscalls"]
+            if entry.get("action") == "SCMP_ACT_ALLOW"
+            for name in entry.get("names", [])
+        }
+        for syscall in ("faccessat", "faccessat2", "clone", "unshare", "setns"):
+            self.assertIn(syscall, allowed)
+
+    def test_up_warns_on_custom_seccomp_missing_faccessat2_and_migrates_legacy_config(
+        self,
+    ) -> None:
+        seccomp = self.deploy_dir / "chromium-seccomp.json"
+        custom_body = '{"defaultAction":"SCMP_ACT_ERRNO","syscalls":[]}\n'
+        seccomp.write_text(custom_body, encoding="utf-8")
+        (self.deploy_dir / ".glean-deploy.conf").write_text(
+            "DEPLOY_VECTOR_BACKEND=pgvector\n"
+            "DEPLOY_ARTICLE_RENDERER=true\n"
+            "DEPLOY_CHROMIUM_SECCOMP_PROFILE=chromium-seccomp.json\n"
+            "DEPLOY_RELEASE_CHANNEL=stable\n"
+            "DEPLOY_RELEASE_TAG=latest\n"
+            "DEPLOY_IMAGE_TAG=latest\n"
+            "DEPLOY_ENV_FILE=.env\n",
+            encoding="utf-8",
+        )
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        res = self.run_deploy("up")
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("does not allow faccessat2", res.stderr)
+        # Custom file is not silently overwritten
+        self.assertEqual(seccomp.read_text(encoding="utf-8"), custom_body)
+        calls = self.read_docker_calls()
+        self.assertIn(
+            str(self.deploy_dir / "docker-compose.firecrawl-browser.yml"), calls[0]["args"]
+        )
+
+    def test_up_replaces_unmodified_playwright_v164_seccomp_profile(self) -> None:
+        repo_text = (REPO_ROOT / "deploy" / "chromium-seccomp.json").read_text(encoding="utf-8")
+        old_playwright = repo_text.replace('\t\t\t\t"faccessat2",\n', "", 1)
+        seccomp = self.deploy_dir / "chromium-seccomp.json"
+        seccomp.write_text(old_playwright, encoding="utf-8")
+        self.write_plan(
+            DEPLOY_VECTOR_BACKEND="pgvector",
+            DEPLOY_FIRECRAWL_BROWSER="true",
+            DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json",
+        )
+        (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
+
+        res = self.run_deploy("up")
+        self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+        self.assertIn("Updated Chromium seccomp profile", res.stdout)
+        self.assertIn('"faccessat2"', seccomp.read_text(encoding="utf-8"))
 
     def test_check_update_pinned_stable_and_prerelease_channels(self) -> None:
         # Pinned v0.2.7 on stable channel -> update available (v0.3.0)
@@ -827,7 +890,7 @@ class DeployScriptTest(unittest.TestCase):
         marker = self.root / "pwned"
         (self.deploy_dir / ".glean-deploy.conf").write_text(
             f"DEPLOY_VECTOR_BACKEND=pgvector\n"
-            f"DEPLOY_ARTICLE_RENDERER=false\n"
+            f"DEPLOY_FIRECRAWL_BROWSER=false\n"
             f"DEPLOY_PROJECT_NAME=$(touch {marker})\n",
             encoding="utf-8",
         )
@@ -842,7 +905,7 @@ class DeployScriptTest(unittest.TestCase):
         seccomp.write_text('{"defaultAction":"SCMP_ACT_ERRNO"}\n', encoding="utf-8")
         (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
 
-        for backend, sidecar in (
+        for backend, browser in (
             ("pgvector", "false"),
             ("pgvector", "true"),
             ("milvus", "false"),
@@ -850,9 +913,9 @@ class DeployScriptTest(unittest.TestCase):
         ):
             self.write_plan(
                 DEPLOY_VECTOR_BACKEND=backend,
-                DEPLOY_ARTICLE_RENDERER=sidecar,
+                DEPLOY_FIRECRAWL_BROWSER=browser,
                 DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json"
-                if sidecar == "true"
+                if browser == "true"
                 else "",
                 DEPLOY_IMAGE_TAG="0.3.0",
                 DEPLOY_RELEASE_TAG="v0.3.0",
@@ -866,38 +929,37 @@ class DeployScriptTest(unittest.TestCase):
             self.assertEqual(
                 res.returncode,
                 0,
-                msg=f"backend={backend} sidecar={sidecar}: {res.stdout}{res.stderr}",
+                msg=f"backend={backend} browser={browser}: {res.stdout}{res.stderr}",
             )
             services = set(res.stdout.splitlines())
             self.assertTrue(
-                {"postgres", "redis", "backend", "worker", "web", "admin"}.issubset(services)
+                {"postgres", "redis", "backend", "worker", "firecrawl-local", "web", "admin"}.issubset(
+                    services
+                )
             )
             if backend == "milvus":
                 self.assertIn("milvus", services)
             else:
                 self.assertNotIn("milvus", services)
-            if sidecar == "true":
-                self.assertIn("article-renderer", services)
-            else:
-                self.assertNotIn("article-renderer", services)
+            self.assertNotIn("article-renderer", services)
 
-    def test_reconfigure_warns_on_vector_backend_change_and_sidecar_disable(self) -> None:
+    def test_reconfigure_warns_on_vector_backend_change_and_browser_disable(self) -> None:
         seccomp = self.deploy_dir / "chromium-seccomp.json"
-        seccomp.write_text("{}\n", encoding="utf-8")
+        shutil.copy2(REPO_ROOT / "deploy" / "chromium-seccomp.json", seccomp)
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="milvus",
-            DEPLOY_ARTICLE_RENDERER="true",
+            DEPLOY_FIRECRAWL_BROWSER="true",
             DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json",
         )
         (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
 
-        # Change milvus -> pgvector (confirm 'y'), disable sidecar ('n'), keep channel/ver/env/adv, don't start
+        # Change milvus -> pgvector (confirm 'y'), disable browser ('n'), keep channel/ver/env/adv, don't start
         answers = (
             "\n".join(
                 [
                     "1",  # pgvector
                     "y",  # confirm vector backend change
-                    "n",  # disable sidecar
+                    "n",  # disable browser
                     "1",  # stable
                     "1",  # latest
                     "",  # env file
@@ -911,17 +973,17 @@ class DeployScriptTest(unittest.TestCase):
         res = self.run_deploy("config", stdin=answers)
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
         self.assertIn("migrate-to-pgvector.py", res.stderr)
-        self.assertIn("--remove-orphans", res.stdout)
+        self.assertIn("switch firecrawl-local back to the lightweight HTTP image", res.stdout)
         conf = (self.deploy_dir / ".glean-deploy.conf").read_text(encoding="utf-8")
         self.assertIn("DEPLOY_VECTOR_BACKEND=pgvector", conf)
-        self.assertIn("DEPLOY_ARTICLE_RENDERER=false", conf)
+        self.assertIn("DEPLOY_FIRECRAWL_BROWSER=false", conf)
 
-    def test_standalone_dir_downloads_compose_and_sidecar_overlays(self) -> None:
+    def test_standalone_dir_downloads_compose_and_browser_overlays(self) -> None:
         standalone = self.root / "standalone"
         standalone.mkdir()
         (standalone / ".glean-deploy.conf").write_text(
             "DEPLOY_VECTOR_BACKEND=pgvector\n"
-            "DEPLOY_ARTICLE_RENDERER=false\n"
+            "DEPLOY_FIRECRAWL_BROWSER=false\n"
             "DEPLOY_RELEASE_CHANNEL=stable\n"
             "DEPLOY_RELEASE_TAG=latest\n"
             "DEPLOY_IMAGE_TAG=latest\n"
@@ -934,11 +996,14 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
         self.assertTrue((standalone / "docker-compose.pgvector.yml").is_file())
 
-        # Enable sidecar in standalone dir without repository source tree -> downloads overlay and starts cleanly
-        (standalone / "chromium-seccomp.json").write_text("{}\n", encoding="utf-8")
+        # Enable browser mode in standalone dir without repository source tree -> downloads overlay and starts cleanly
+        shutil.copy2(
+            REPO_ROOT / "deploy" / "chromium-seccomp.json",
+            standalone / "chromium-seccomp.json",
+        )
         (standalone / ".glean-deploy.conf").write_text(
             "DEPLOY_VECTOR_BACKEND=pgvector\n"
-            "DEPLOY_ARTICLE_RENDERER=true\n"
+            "DEPLOY_FIRECRAWL_BROWSER=true\n"
             "DEPLOY_CHROMIUM_SECCOMP_PROFILE=chromium-seccomp.json\n"
             "DEPLOY_RELEASE_CHANNEL=stable\n"
             "DEPLOY_RELEASE_TAG=latest\n"
@@ -948,10 +1013,10 @@ class DeployScriptTest(unittest.TestCase):
         )
         res = self.run_deploy("-d", str(standalone), "-y", "up")
         self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
-        self.assertTrue((standalone / "docker-compose.article-renderer.yml").is_file())
+        self.assertTrue((standalone / "docker-compose.firecrawl-browser.yml").is_file())
         calls = self.read_docker_calls()
         self.assertIn(
-            str(standalone / "docker-compose.article-renderer.yml"),
+            str(standalone / "docker-compose.firecrawl-browser.yml"),
             calls[-1]["args"],
         )
         self.assertEqual(calls[-1]["args"][-2:], ["up", "-d"])
@@ -959,7 +1024,7 @@ class DeployScriptTest(unittest.TestCase):
     def test_interactive_main_menu_via_pty(self) -> None:
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="pgvector",
-            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_FIRECRAWL_BROWSER="false",
             DEPLOY_RELEASE_TAG="v0.3.0",
             DEPLOY_IMAGE_TAG="0.3.0",
         )
@@ -1042,7 +1107,7 @@ class DeployScriptTest(unittest.TestCase):
                         "com.docker.compose.project.config_files": ",".join(
                             [
                                 str(self.deploy_dir / "docker-compose.pgvector.yml"),
-                                str(self.deploy_dir / "docker-compose.article-renderer.yml"),
+                                str(self.deploy_dir / "docker-compose.firecrawl-browser.yml"),
                                 str(custom_compose),
                             ]
                         ),
@@ -1052,14 +1117,15 @@ class DeployScriptTest(unittest.TestCase):
                     },
                 },
                 {
-                    "id": "cid-renderer",
-                    "name": "myglean-article-renderer-1",
+                    "id": "cid-firecrawl",
+                    "name": "myglean-firecrawl-local-1",
                     "status": "running",
-                    "image": "myglean-article-renderer:latest",
+                    "image": "ghcr.io/leslieleung/glean-firecrawl-local-browser:0.3.1-alpha.6",
+                    "env": ["FIRECRAWL_LOCAL_BROWSER=auto"],
                     "security_opt": ['seccomp={"defaultAction":"SCMP_ACT_ERRNO"}'],
                     "labels": {
                         "com.docker.compose.project": "myglean",
-                        "com.docker.compose.service": "article-renderer",
+                        "com.docker.compose.service": "firecrawl-local",
                     },
                 },
             ]
@@ -1083,7 +1149,7 @@ class DeployScriptTest(unittest.TestCase):
         conf = (self.deploy_dir / ".glean-deploy.conf").read_text(encoding="utf-8")
         self.assertIn("DEPLOY_VECTOR_BACKEND=pgvector", conf)
         self.assertIn("DEPLOY_BASE_COMPOSE_FILE=docker-compose.pgvector.yml", conf)
-        self.assertIn("DEPLOY_ARTICLE_RENDERER=true", conf)
+        self.assertIn("DEPLOY_FIRECRAWL_BROWSER=true", conf)
         self.assertIn("DEPLOY_CHROMIUM_SECCOMP_PROFILE=chromium-seccomp.json", conf)
         self.assertIn("DEPLOY_PROJECT_NAME=myglean", conf)
         self.assertIn("DEPLOY_EXTRA_COMPOSE_FILES=docker-compose.custom.yml", conf)
@@ -1102,7 +1168,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertIn("myglean", calls[0]["args"])
         self.assertIn(str(self.deploy_dir / "docker-compose.pgvector.yml"), calls[0]["args"])
         self.assertIn(
-            str(self.deploy_dir / "docker-compose.article-renderer.yml"), calls[0]["args"]
+            str(self.deploy_dir / "docker-compose.firecrawl-browser.yml"), calls[0]["args"]
         )
         self.assertIn(str(custom_compose), calls[0]["args"])
 
@@ -1214,7 +1280,7 @@ class DeployScriptTest(unittest.TestCase):
         conf = (standalone / ".glean-deploy.conf").read_text(encoding="utf-8")
         self.assertIn("DEPLOY_VECTOR_BACKEND=pgvector", conf)
         self.assertIn("DEPLOY_BASE_COMPOSE_FILE=docker-compose.yml", conf)
-        self.assertIn("DEPLOY_ARTICLE_RENDERER=true", conf)
+        self.assertIn("DEPLOY_FIRECRAWL_BROWSER=true", conf)
         self.assertIn("DEPLOY_RELEASE_TAG=v0.2.7", conf)
         self.assertIn("DEPLOY_IMAGE_TAG=0.2.7", conf)
 
@@ -1255,7 +1321,7 @@ class DeployScriptTest(unittest.TestCase):
     def test_reconfigure_preserves_default_postgres_password(self) -> None:
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="pgvector",
-            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_FIRECRAWL_BROWSER="false",
         )
         (self.deploy_dir / ".env").write_text(
             "SECRET_KEY=0123456789abcdef0123456789abcdef\n"
@@ -1374,20 +1440,20 @@ class DeployScriptTest(unittest.TestCase):
                         "com.docker.compose.project.config_files": ",".join(
                             [
                                 str(self.deploy_dir / "docker-compose.pgvector.yml"),
-                                str(self.deploy_dir / "docker-compose.article-renderer.yml"),
+                                str(self.deploy_dir / "docker-compose.firecrawl-browser.yml"),
                             ]
                         ),
                         "com.docker.compose.project.environment_file": f"{base_env},{prod_env}",
                     },
                 },
                 {
-                    "id": "cid-renderer-multi-env",
-                    "name": "prodglean-article-renderer-1",
+                    "id": "cid-firecrawl-multi-env",
+                    "name": "prodglean-firecrawl-local-1",
                     "status": "running",
-                    "image": "prodglean-article-renderer:latest",
+                    "image": "ghcr.io/leslieleung/glean-firecrawl-local-browser:0.3.0",
                     "labels": {
                         "com.docker.compose.project": "prodglean",
-                        "com.docker.compose.service": "article-renderer",
+                        "com.docker.compose.service": "firecrawl-local",
                     },
                 },
             ]
@@ -1530,7 +1596,7 @@ class DeployScriptTest(unittest.TestCase):
         return cfg_dir
 
     def test_pull_retries_anonymously_on_macos_keychain_error(self) -> None:
-        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_FIRECRAWL_BROWSER="false")
         (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
         cfg_dir = self.make_mock_docker_config()
         orig_cfg_text = (cfg_dir / "config.json").read_text(encoding="utf-8")
@@ -1565,7 +1631,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertFalse(Path(calls[1]["DOCKER_CONFIG"]).exists())
 
     def test_anonymous_docker_config_resolves_relative_docker_config_dir(self) -> None:
-        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_FIRECRAWL_BROWSER="false")
         (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
         cfg_dir = self.make_mock_docker_config()
         rel_cfg = cfg_dir.name  # relative to self.root
@@ -1636,7 +1702,7 @@ class DeployScriptTest(unittest.TestCase):
     def test_version_apply_reuses_anonymous_fallback_and_anonymous_flag(self) -> None:
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="pgvector",
-            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_FIRECRAWL_BROWSER="false",
             DEPLOY_RELEASE_TAG="v0.2.7",
             DEPLOY_IMAGE_TAG="0.2.7",
         )
@@ -1677,7 +1743,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertNotIn("credsStore", calls[0]["docker_cfg_json"])
 
     def test_non_credential_pull_error_does_not_retry(self) -> None:
-        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_FIRECRAWL_BROWSER="false")
         (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
 
         res = self.run_deploy("pull", env_extra={"MOCK_FAIL_GENERIC_ERROR": "1"})
@@ -1686,7 +1752,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(len(self.read_docker_calls()), 1)
 
     def test_anonymous_mode_requires_json_parser_for_existing_docker_config(self) -> None:
-        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_FIRECRAWL_BROWSER="false")
         (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
         cfg_dir = self.make_mock_docker_config()
 
@@ -1771,7 +1837,7 @@ class DeployScriptTest(unittest.TestCase):
         self.assertEqual(calls[0]["docker_cfg_json"], {"auths": {"anonymous.invalid": {}}})
 
     def test_compose_command_failure_reports_error_and_handles_logs_sigint(self) -> None:
-        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_FIRECRAWL_BROWSER="false")
         (self.deploy_dir / ".env").write_text("SECRET_KEY=0123456789abcdef0123456789abcdef\n")
 
         # Detached up failure reports clear [ERR] message with subcommand and exit code
@@ -1819,7 +1885,7 @@ class DeployScriptTest(unittest.TestCase):
     def test_interactive_menu_reports_compose_failure_via_pty(self) -> None:
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="pgvector",
-            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_FIRECRAWL_BROWSER="false",
             DEPLOY_RELEASE_TAG="v0.3.0",
             DEPLOY_IMAGE_TAG="0.3.0",
         )
@@ -1884,7 +1950,7 @@ class DeployScriptTest(unittest.TestCase):
     ) -> None:
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="pgvector",
-            DEPLOY_ARTICLE_RENDERER="false",
+            DEPLOY_FIRECRAWL_BROWSER="false",
             DEPLOY_RELEASE_TAG="v0.2.7",
             DEPLOY_IMAGE_TAG="0.2.7",
         )
@@ -2008,10 +2074,10 @@ class DeployScriptTest(unittest.TestCase):
 
     def test_interactive_menu_displays_service_status_states(self) -> None:
         seccomp = self.deploy_dir / "chromium-seccomp.json"
-        seccomp.write_text("{}\n", encoding="utf-8")
+        shutil.copy2(REPO_ROOT / "deploy" / "chromium-seccomp.json", seccomp)
         self.write_plan(
             DEPLOY_VECTOR_BACKEND="pgvector",
-            DEPLOY_ARTICLE_RENDERER="true",
+            DEPLOY_FIRECRAWL_BROWSER="true",
             DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json",
             DEPLOY_RELEASE_TAG="v0.3.1-alpha.7",
             DEPLOY_IMAGE_TAG="0.3.1-alpha.7",
@@ -2054,13 +2120,13 @@ class DeployScriptTest(unittest.TestCase):
                     "status": "running",
                 },
                 {
-                    "id": "c-admin",
-                    "labels": {"com.docker.compose.service": "admin"},
+                    "id": "c-firecrawl",
+                    "labels": {"com.docker.compose.service": "firecrawl-local"},
                     "status": "running",
                 },
                 {
-                    "id": "c-renderer",
-                    "labels": {"com.docker.compose.service": "article-renderer"},
+                    "id": "c-admin",
+                    "labels": {"com.docker.compose.service": "admin"},
                     "status": "running",
                 },
             ]
@@ -2068,7 +2134,7 @@ class DeployScriptTest(unittest.TestCase):
         text = self.run_menu_and_exit_via_pty({"MOCK_DOCKER_CONTAINERS_FILE": str(all_up_file)})
         self.assertIn("Status: Running (7/7 running)", text)
         self.assertIn(
-            "Services: postgres(healthy) redis(healthy) backend(up) worker(up) web(up) admin(up) article-renderer(up)",
+            "Services: postgres(healthy) redis(healthy) backend(up) worker(up) firecrawl-local(up) web(up) admin(up)",
             text,
         )
 
@@ -2099,6 +2165,11 @@ class DeployScriptTest(unittest.TestCase):
                     "status": "running",
                 },
                 {
+                    "id": "c-firecrawl",
+                    "labels": {"com.docker.compose.service": "firecrawl-local"},
+                    "status": "running",
+                },
+                {
                     "id": "c-web",
                     "labels": {"com.docker.compose.service": "web"},
                     "status": "running",
@@ -2108,18 +2179,13 @@ class DeployScriptTest(unittest.TestCase):
                     "labels": {"com.docker.compose.service": "admin"},
                     "status": "running",
                 },
-                {
-                    "id": "c-renderer",
-                    "labels": {"com.docker.compose.service": "article-renderer"},
-                    "status": "running",
-                },
             ]
         )
         text = self.run_menu_and_exit_via_pty({"MOCK_DOCKER_CONTAINERS_FILE": str(starting_file)})
         self.assertIn("Status: Starting (7/7 running, 1 starting)", text)
         self.assertIn("backend(starting)", text)
 
-        # 4. Degraded (article-renderer failed to start / created, backend unhealthy)
+        # 4. Degraded (firecrawl-local failed to start / created, backend unhealthy)
         degraded_file = self.write_mock_containers(
             [
                 {
@@ -2151,28 +2217,28 @@ class DeployScriptTest(unittest.TestCase):
                     "status": "running",
                 },
                 {
+                    "id": "c-firecrawl",
+                    "labels": {"com.docker.compose.service": "firecrawl-local"},
+                    "status": "created",
+                },
+                {
                     "id": "c-admin",
                     "labels": {"com.docker.compose.service": "admin"},
                     "status": "running",
-                },
-                {
-                    "id": "c-renderer",
-                    "labels": {"com.docker.compose.service": "article-renderer"},
-                    "status": "created",
                 },
             ]
         )
         text = self.run_menu_and_exit_via_pty({"MOCK_DOCKER_CONTAINERS_FILE": str(degraded_file)})
         self.assertIn("Status: Degraded (6/7 running, 1 unhealthy)", text)
         self.assertIn("backend(unhealthy)", text)
-        self.assertIn("article-renderer(created)", text)
+        self.assertIn("firecrawl-local(created)", text)
 
         # 5. Docker daemon unreachable -> graceful Unavailable status without crashing menu
         text = self.run_menu_and_exit_via_pty({"MOCK_FAIL_STATUS_QUERY": "1"})
         self.assertIn("Status: Unavailable (cannot query Docker daemon)", text)
 
     def test_up_aborts_when_env_secret_write_fails(self) -> None:
-        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_ARTICLE_RENDERER="false")
+        self.write_plan(DEPLOY_VECTOR_BACKEND="pgvector", DEPLOY_FIRECRAWL_BROWSER="false")
         (self.deploy_dir / ".env").write_text("SECRET_KEY=\nDEBUG=false\n", encoding="utf-8")
 
         # Put a failing `mv` shim ahead of PATH to simulate an unwritable/read-only target

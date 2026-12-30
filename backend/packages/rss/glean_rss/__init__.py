@@ -9,7 +9,6 @@ from .extractor import (
     extract_fulltext,
     fetch_and_extract_fulltext,
     postprocess_html,
-    render_article_html,
 )
 from .fetchers import (
     DEFAULT_PAGE_USER_AGENT,
@@ -49,7 +48,6 @@ __all__ = [
     "extract_fulltext",
     "fetch_and_extract_fulltext",
     "postprocess_html",
-    "render_article_html",
     "DEFAULT_PAGE_USER_AGENT",
     "ContentFetcher",
     "ContentFetchRouter",

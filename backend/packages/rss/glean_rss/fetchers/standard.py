@@ -1,11 +1,11 @@
-"""Standard webpage fetcher: Firecrawl Local -> headless renderer -> static HTTP."""
+"""Standard webpage fetcher: Firecrawl Local -> static HTTP."""
 
 import asyncio
 import logging
 
 import httpx
 
-from ..extractor import extract_fulltext, render_article_html
+from ..extractor import extract_fulltext
 from ..firecrawl import fetch_firecrawl_page
 from ..safe_http import (
     DEFAULT_MAX_RESPONSE_BYTES,
@@ -22,7 +22,7 @@ _HTML_CONTENT_TYPES = ("text/html", "application/xhtml+xml")
 
 
 class StandardWebFetcher:
-    """Default fallback fetcher combining Firecrawl Local, renderer, and static HTTP."""
+    """Default fallback fetcher combining Firecrawl Local and static HTTP."""
 
     name = "standard"
 
@@ -41,37 +41,6 @@ class StandardWebFetcher:
             )
             if firecrawl_page is not None:
                 return firecrawl_page
-
-        renderer_metadata_fallback: FetchedPage | None = None
-        if options.allow_renderer and options.renderer_url:
-            try:
-                rendered_html, rendered_url = await render_article_html(options.renderer_url, url)
-                title, excerpt = await asyncio.to_thread(extract_html_metadata, rendered_html)
-                content = await extract_fulltext(rendered_html, url=rendered_url)
-                if not is_js_disabled_shell(
-                    url=rendered_url,
-                    title=title,
-                    content=content,
-                    html_content=rendered_html,
-                ):
-                    if content is not None:
-                        return FetchedPage(
-                            url=rendered_url,
-                            title=title,
-                            excerpt=excerpt,
-                            content=content,
-                            source="renderer",
-                        )
-                    if title is not None or excerpt is not None:
-                        renderer_metadata_fallback = FetchedPage(
-                            url=rendered_url,
-                            title=title,
-                            excerpt=excerpt,
-                            content=None,
-                            source="renderer",
-                        )
-            except Exception as exc:
-                logger.debug("Article renderer failed for %s: %s", url, exc)
 
         headers = {"User-Agent": options.user_agent or DEFAULT_PAGE_USER_AGENT}
         try:
@@ -95,7 +64,7 @@ class StandardWebFetcher:
             return None
         except Exception as exc:
             logger.warning("Static HTTP fetch failed for %s: %s", url, exc)
-            return renderer_metadata_fallback
+            return None
 
         html_content = body_bytes.decode(response.encoding or "utf-8", errors="replace")
         final_url = str(response.url)

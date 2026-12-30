@@ -13,7 +13,6 @@ from glean_worker.tasks import bookmark_metadata
 @pytest.mark.parametrize("result", ["success", "network", "non_html", "rss_snapshot"])
 async def test_fetch_status_and_edits_in_flight(db_session, monkeypatch, result):
     monkeypatch.delenv("GLEAN_FIRECRAWL_URL", raising=False)
-    monkeypatch.delenv("GLEAN_ARTICLE_RENDERER_URL", raising=False)
     user = User()
     db_session.add(user)
     await db_session.flush()
@@ -77,7 +76,6 @@ async def test_x_bookmark_uses_oembed_and_respects_user_edits(
     db_session, monkeypatch, title_edited
 ):
     monkeypatch.delenv("GLEAN_FIRECRAWL_URL", raising=False)
-    monkeypatch.delenv("GLEAN_ARTICLE_RENDERER_URL", raising=False)
     url = "https://x.com/hanghuang_/status/2113756975414874294"
     user = User()
     db_session.add(user)
@@ -137,7 +135,6 @@ async def test_x_bookmark_uses_oembed_and_respects_user_edits(
 
 async def test_x_oembed_failure_falls_back_and_rejects_js_shell(db_session, monkeypatch):
     monkeypatch.delenv("GLEAN_FIRECRAWL_URL", raising=False)
-    monkeypatch.delenv("GLEAN_ARTICLE_RENDERER_URL", raising=False)
     url = "https://x.com/hanghuang_/status/2113756975414874294"
     user = User()
     db_session.add(user)

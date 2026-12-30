@@ -27,11 +27,9 @@ class FetchOptions:
 
     firecrawl_url: str | None = None
     firecrawl_token: str | None = None
-    renderer_url: str | None = None
     language: str | None = None
     user_agent: str | None = None
     allow_firecrawl: bool = True
-    allow_renderer: bool = True
 
 
 class ContentFetcher(Protocol):

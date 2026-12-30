@@ -26,7 +26,7 @@
 
 ### 交互式部署脚本（推荐）
 
-可以使用根目录的 [deploy.sh](deploy.sh) 交互式配置和管理部署。脚本会将部署方案（向量后端 pgvector/Milvus、是否启用 Chromium 无头浏览器侧车、发布渠道与版本）保存到 `.glean-deploy.conf`，支持自动检测已有部署并无损接管（保留原有 Compose 项目名、数据卷与配置文件，不重启容器），同时封装常用 `docker compose` 命令、检查更新及从 GitHub Releases 列表切换部署版本：
+可以使用根目录的 [deploy.sh](deploy.sh) 交互式配置和管理部署。脚本会将部署方案（向量后端 pgvector/Milvus、是否启用 Firecrawl Local 本地 Chromium 浏览器模式、发布渠道与版本）保存到 `.glean-deploy.conf`，支持自动检测已有部署并无损接管（保留原有 Compose 项目名、数据卷与配置文件，不重启容器），同时封装常用 `docker compose` 命令、检查更新及从 GitHub Releases 列表切换部署版本：
 
 ```bash
 # 首次运行自动检测已有部署或进入配置向导；已保存方案后进入交互菜单

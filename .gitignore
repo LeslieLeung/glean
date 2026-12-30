@@ -86,7 +86,7 @@ release/
 
 # Local interactive deployment plan and downloaded Chromium seccomp profile
 .glean-deploy.conf
-chromium-seccomp.json
+/chromium-seccomp.json
 
 # OS
 .DS_Store

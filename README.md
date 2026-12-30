@@ -131,7 +131,16 @@ Keep at least two categories when enabling content classification. See the [Deci
 
 ### Automatic article completion
 
-The default Docker deployment uses Firecrawl Local to fill in public articles. Glean shows the RSS content while the original is loading, then caches the cleaned article and updates the reader. Opening an older entry also checks for a fuller copy. The bundled service fetches pages over HTTP with cloud fallback disabled. On failure, Glean uses its existing extractor and tries the optional Chromium renderer when configured.
+The default Docker deployment uses Firecrawl Local to fill in public articles. Glean shows the RSS content while the original is loading, then caches the cleaned article and updates the reader. Opening an older entry also checks for a fuller copy. The bundled service fetches pages over HTTP with cloud fallback and local browser rendering disabled. On failure, Glean falls back to its built-in HTTP extractor.
+
+For JavaScript-rendered public articles, enable Firecrawl Local's local Chromium browser mode with the optional overlay and Glean's Chromium seccomp profile (which allows `faccessat2` for runc 1.2+). Download the overlay and seccomp profile into your deployment directory (replace `docker-compose.yml` with `docker-compose.pgvector.yml` if running directly from a cloned repository with pgvector):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/docker-compose.firecrawl-browser.yml -o docker-compose.firecrawl-browser.yml
+curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/deploy/chromium-seccomp.json -o chromium-seccomp.json
+GLEAN_CHROMIUM_SECCOMP_PROFILE="$PWD/chromium-seccomp.json" \
+  docker compose -f docker-compose.yml -f docker-compose.firecrawl-browser.yml up -d
+```
 
 For non-Compose installations, set `GLEAN_FIRECRAWL_URL` on the API and worker and `GLEAN_FIRECRAWL_TOKEN` on the worker if the service requires one. Set `GLEAN_FIRECRAWL_URL=` to disable Firecrawl fetching in Compose.
 
@@ -141,25 +150,15 @@ Open **Subscriptions → Edit → Article fetch rules**. Enable **Always fetch f
 
 Cookie and custom header values are write-only in the API and stored in the Glean database. Set **Request origin** to the article site's scheme, host and port, such as `https://example.com`. Credentials only apply to article requests to that origin. Custom headers use one `Name: Value` pair per line.
 
-For JavaScript-rendered articles, start the optional Chromium sidecar with the [Playwright Chromium seccomp profile](https://playwright.dev/python/docs/docker#crawling-and-scraping). Download the sidecar overlay and seccomp profile into your deployment directory (replace `docker-compose.yml` with `docker-compose.pgvector.yml` if running directly from a cloned repository with pgvector):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/LeslieLeung/glean/main/docker-compose.article-renderer.yml -o docker-compose.article-renderer.yml
-curl -fsSL https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json -o chromium-seccomp.json
-GLEAN_CHROMIUM_SECCOMP_PROFILE="$PWD/chromium-seccomp.json" \
-  docker compose -f docker-compose.yml -f docker-compose.article-renderer.yml up -d
-```
-
-Then enable **Render with a headless browser** on the subscription. The worker falls back to HTTP if rendering is unavailable or fails.
-
 ## Docker Images
 
 Pre-built images are available on GitHub Container Registry:
 
 - `ghcr.io/leslieleung/glean-backend:latest` - API server & worker
+- `ghcr.io/leslieleung/glean-firecrawl-local:latest` - Default lightweight Firecrawl Local fetcher
+- `ghcr.io/leslieleung/glean-firecrawl-local-browser:latest` - Optional Firecrawl Local image with Chromium browser rendering
 - `ghcr.io/leslieleung/glean-web:latest` - Web frontend
 - `ghcr.io/leslieleung/glean-admin:latest` - Admin dashboard
-- `ghcr.io/leslieleung/glean-article-renderer:latest` - Optional headless article renderer sidecar
 
 Supported architectures: `linux/amd64`, `linux/arm64`
 

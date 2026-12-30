@@ -271,7 +271,6 @@ async def fetch_feed_task(ctx: dict[str, Any], feed_id: str) -> dict[str, str | 
                             parsed_entry.url,
                             FetchOptions(
                                 allow_firecrawl=False,
-                                allow_renderer=False,
                                 user_agent=ARTICLE_USER_AGENT,
                             ),
                         )

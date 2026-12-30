@@ -39,7 +39,6 @@ async def fetch_bookmark_metadata_task(
                 FetchOptions(
                     firecrawl_url=os.getenv("GLEAN_FIRECRAWL_URL"),
                     firecrawl_token=os.getenv("GLEAN_FIRECRAWL_TOKEN"),
-                    renderer_url=os.getenv("GLEAN_ARTICLE_RENDERER_URL"),
                     user_agent=USER_AGENT,
                 ),
             )

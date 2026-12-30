@@ -16,12 +16,7 @@ from bs4.element import NavigableString, Tag
 from readability import Document
 
 from .article_request import ARTICLE_USER_AGENT, apply_scoped_headers
-from .safe_http import (
-    DEFAULT_MAX_RESPONSE_BYTES,
-    read_response_bytes,
-    safe_async_client,
-    safe_fetch_bytes,
-)
+from .safe_http import safe_async_client, safe_fetch_bytes
 from .sanitizer import sanitize_html, sanitize_url
 
 # Minimum content length threshold for successful extraction.
@@ -202,55 +197,6 @@ async def _extract_selected_html(html: str, url: str, selector: str) -> str | No
     return sanitized if await asyncio.to_thread(_has_content) else None
 
 
-async def _render_article(
-    renderer_url: str,
-    url: str,
-    selector: str | None,
-    origin: str | None,
-    headers: Mapping[str, str],
-    cookie: str | None,
-) -> tuple[str, str]:
-    # The endpoint is operator configuration. Only the render target comes from RSS.
-    async with (
-        asyncio.timeout(17),
-        httpx.AsyncClient(timeout=16, trust_env=False) as client,
-        client.stream(
-            "POST",
-            f"{renderer_url.rstrip('/')}/render",
-            json={
-                "url": url,
-                "selector": selector,
-                "origin": origin,
-                "headers": dict(headers),
-                "cookie": cookie,
-            },
-        ) as response,
-    ):
-        response.raise_for_status()
-        body = await read_response_bytes(response, max_bytes=DEFAULT_MAX_RESPONSE_BYTES)
-        return body.decode("utf-8"), response.headers["X-Glean-Article-URL"]
-
-
-async def render_article_html(
-    renderer_url: str,
-    url: str,
-    *,
-    selector: str | None = None,
-    origin: str | None = None,
-    headers: Mapping[str, str] | None = None,
-    cookie: str | None = None,
-) -> tuple[str, str]:
-    """Render an article URL using the configured headless renderer sidecar."""
-    return await _render_article(
-        renderer_url,
-        url,
-        selector,
-        origin,
-        headers or {},
-        cookie,
-    )
-
-
 async def fetch_and_extract_fulltext(
     url: str,
     *,
@@ -258,7 +204,6 @@ async def fetch_and_extract_fulltext(
     request_origin: str | None = None,
     headers: Mapping[str, str] | None = None,
     cookie: str | None = None,
-    renderer_url: str | None = None,
 ) -> str | None:
     """Fetch an article and return sanitized content, or None on failure."""
     custom_headers = headers or {}
@@ -281,17 +226,6 @@ async def fetch_and_extract_fulltext(
         if selector:
             return await _extract_selected_html(html, final_url, selector)
         return await extract_fulltext(html, url=final_url)
-
-    if renderer_url:
-        try:
-            html, final_url = await _render_article(
-                renderer_url, url, selector, request_origin, custom_headers, cookie
-            )
-            if content := await extract(html, final_url):
-                return content
-        except Exception:
-            # The HTTP path can still recover content when the renderer fails.
-            pass
 
     try:
         async with (

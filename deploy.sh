@@ -2,9 +2,9 @@
 # Glean Interactive Deployment & Management Script
 #
 # Manages Docker Compose deployments for Glean with a persisted deployment plan
-# (vector backend, optional Chromium article-renderer sidecar, release channel,
-# and version pinning), automatic detection & seamless adoption of existing
-# deployments, Docker Compose command wrappers, update checking, and
+# (vector backend, optional Firecrawl Local Chromium browser mode, release
+# channel, and version pinning), automatic detection & seamless adoption of
+# existing deployments, Docker Compose command wrappers, update checking, and
 # interactive release switching.
 
 set -Eeuo pipefail
@@ -21,7 +21,8 @@ GLEAN_GITHUB_API_BASE="${GLEAN_GITHUB_API_BASE:-https://api.github.com}"
 GLEAN_RAW_BASE="${GLEAN_RAW_BASE:-https://raw.githubusercontent.com}"
 GLEAN_GHCR_BASE="${GLEAN_GHCR_BASE:-https://ghcr.io}"
 GLEAN_DOCKER_CMD="${GLEAN_DOCKER_CMD:-docker}"
-GLEAN_SECCOMP_URL="${GLEAN_SECCOMP_URL:-https://raw.githubusercontent.com/microsoft/playwright/v1.64.1/utils/docker/seccomp_profile.json}"
+GLEAN_SECCOMP_URL="${GLEAN_SECCOMP_URL:-${GLEAN_RAW_BASE}/${GLEAN_REPO}/main/deploy/chromium-seccomp.json}"
+KNOWN_PLAYWRIGHT_SECCOMP_V164_SHA256="cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849"
 
 CONFIG_FILENAME=".glean-deploy.conf"
 AUTO_YES="false"
@@ -44,7 +45,7 @@ trap cleanup_temp_resources EXIT
 # Saved deployment profile state
 DEPLOY_VECTOR_BACKEND="pgvector"
 DEPLOY_BASE_COMPOSE_FILE=""
-DEPLOY_ARTICLE_RENDERER="false"
+DEPLOY_FIRECRAWL_BROWSER="false"
 DEPLOY_CHROMIUM_SECCOMP_PROFILE=""
 DEPLOY_RELEASE_CHANNEL="stable"
 DEPLOY_RELEASE_TAG="latest"
@@ -61,7 +62,7 @@ DETECTED_WORKING_DIR=""
 DETECTED_PROJECT_NAME=""
 DETECTED_VECTOR_BACKEND=""
 DETECTED_BASE_COMPOSE_FILE=""
-DETECTED_ARTICLE_RENDERER="false"
+DETECTED_FIRECRAWL_BROWSER="false"
 DETECTED_CHROMIUM_SECCOMP_PROFILE=""
 DETECTED_RELEASE_CHANNEL="stable"
 DETECTED_RELEASE_TAG="latest"
@@ -196,6 +197,18 @@ require_json_parser() {
     die "Either 'jq' or 'python3' is required to parse GitHub/GHCR API responses."
 }
 
+file_sha256() {
+    local file="$1"
+    [ -f "$file" ] || return 0
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$file" | awk '{print $1}'
+    elif command -v shasum >/dev/null 2>&1; then
+        shasum -a 256 "$file" | awk '{print $1}'
+    elif command -v openssl >/dev/null 2>&1; then
+        openssl dgst -sha256 "$file" | awk '{print $NF}'
+    fi
+}
+
 generate_secret() {
     local bytes="${1:-32}"
     if command -v openssl >/dev/null 2>&1; then
@@ -221,7 +234,7 @@ load_config() {
         return 1
     fi
 
-    local line key val
+    local line key val saw_browser="false" legacy_renderer=""
     while IFS= read -r line || [ -n "$line" ]; do
         line="${line%$'\r'}"
         case "$line" in
@@ -240,7 +253,8 @@ load_config() {
                 case "$key" in
                     DEPLOY_VECTOR_BACKEND)           DEPLOY_VECTOR_BACKEND="$val" ;;
                     DEPLOY_BASE_COMPOSE_FILE)        DEPLOY_BASE_COMPOSE_FILE="$val" ;;
-                    DEPLOY_ARTICLE_RENDERER)         DEPLOY_ARTICLE_RENDERER="$val" ;;
+                    DEPLOY_FIRECRAWL_BROWSER)        DEPLOY_FIRECRAWL_BROWSER="$val"; saw_browser="true" ;;
+                    DEPLOY_ARTICLE_RENDERER)         legacy_renderer="$val" ;;
                     DEPLOY_CHROMIUM_SECCOMP_PROFILE) DEPLOY_CHROMIUM_SECCOMP_PROFILE="$val" ;;
                     DEPLOY_RELEASE_CHANNEL)          DEPLOY_RELEASE_CHANNEL="$val" ;;
                     DEPLOY_RELEASE_TAG)              DEPLOY_RELEASE_TAG="$val" ;;
@@ -254,8 +268,12 @@ load_config() {
         esac
     done < "$CONFIG_FILE"
 
+    if [ "$saw_browser" != "true" ] && [ -n "$legacy_renderer" ]; then
+        DEPLOY_FIRECRAWL_BROWSER="$legacy_renderer"
+    fi
+
     [ -n "$DEPLOY_VECTOR_BACKEND" ] || DEPLOY_VECTOR_BACKEND="pgvector"
-    [ -n "$DEPLOY_ARTICLE_RENDERER" ] || DEPLOY_ARTICLE_RENDERER="false"
+    [ -n "$DEPLOY_FIRECRAWL_BROWSER" ] || DEPLOY_FIRECRAWL_BROWSER="false"
     [ -n "$DEPLOY_RELEASE_CHANNEL" ] || DEPLOY_RELEASE_CHANNEL="stable"
     [ -n "$DEPLOY_IMAGE_TAG" ] || DEPLOY_IMAGE_TAG="latest"
     [ -n "$DEPLOY_RELEASE_TAG" ] || DEPLOY_RELEASE_TAG="$DEPLOY_IMAGE_TAG"
@@ -265,9 +283,9 @@ load_config() {
         pgvector|milvus) ;;
         *) die "Invalid DEPLOY_VECTOR_BACKEND='$DEPLOY_VECTOR_BACKEND' in $CONFIG_FILE (expected pgvector or milvus)." ;;
     esac
-    case "$DEPLOY_ARTICLE_RENDERER" in
+    case "$DEPLOY_FIRECRAWL_BROWSER" in
         true|false) ;;
-        *) die "Invalid DEPLOY_ARTICLE_RENDERER='$DEPLOY_ARTICLE_RENDERER' in $CONFIG_FILE (expected true or false)." ;;
+        *) die "Invalid DEPLOY_FIRECRAWL_BROWSER='$DEPLOY_FIRECRAWL_BROWSER' in $CONFIG_FILE (expected true or false)." ;;
     esac
     case "$DEPLOY_RELEASE_CHANNEL" in
         stable|prerelease) ;;
@@ -287,7 +305,7 @@ save_config() {
         printf "# Edit via: ./%s config\n" "$SCRIPT_NAME"
         printf "DEPLOY_VECTOR_BACKEND=%s\n" "$DEPLOY_VECTOR_BACKEND"
         printf "DEPLOY_BASE_COMPOSE_FILE=%s\n" "$DEPLOY_BASE_COMPOSE_FILE"
-        printf "DEPLOY_ARTICLE_RENDERER=%s\n" "$DEPLOY_ARTICLE_RENDERER"
+        printf "DEPLOY_FIRECRAWL_BROWSER=%s\n" "$DEPLOY_FIRECRAWL_BROWSER"
         printf "DEPLOY_CHROMIUM_SECCOMP_PROFILE=%s\n" "$DEPLOY_CHROMIUM_SECCOMP_PROFILE"
         printf "DEPLOY_RELEASE_CHANNEL=%s\n" "$DEPLOY_RELEASE_CHANNEL"
         printf "DEPLOY_RELEASE_TAG=%s\n" "$DEPLOY_RELEASE_TAG"
@@ -501,7 +519,7 @@ sync_plan_to_env() {
     env_path="$(primary_env_file_path "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
     upsert_env_var "$env_path" "IMAGE_TAG" "$DEPLOY_IMAGE_TAG" || return $?
     upsert_env_var "$env_path" "VECTOR_BACKEND" "$DEPLOY_VECTOR_BACKEND" || return $?
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
         upsert_env_var "$env_path" "GLEAN_CHROMIUM_SECCOMP_PROFILE" "$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")" || return $?
     fi
 }
@@ -692,7 +710,7 @@ reset_detected_state() {
     DETECTED_PROJECT_NAME=""
     DETECTED_VECTOR_BACKEND=""
     DETECTED_BASE_COMPOSE_FILE=""
-    DETECTED_ARTICLE_RENDERER="false"
+    DETECTED_FIRECRAWL_BROWSER="false"
     DETECTED_CHROMIUM_SECCOMP_PROFILE=""
     DETECTED_RELEASE_CHANNEL="stable"
     DETECTED_RELEASE_TAG="latest"
@@ -782,8 +800,8 @@ EOF
             local rel_cf bname
             rel_cf="$(relativize_path "$cf" "$effective_dir")"
             bname="$(basename "$rel_cf")"
-            if [ "$bname" = "docker-compose.article-renderer.yml" ]; then
-                DETECTED_ARTICLE_RENDERER="true"
+            if [ "$bname" = "docker-compose.firecrawl-browser.yml" ] || [ "$bname" = "docker-compose.article-renderer.yml" ]; then
+                DETECTED_FIRECRAWL_BROWSER="true"
                 continue
             fi
             if [ -z "$DETECTED_BASE_COMPOSE_FILE" ]; then
@@ -826,8 +844,8 @@ EOF
 
     # Inspect sibling containers in the same compose project
     local has_milvus="false"
-    local renderer_cid=""
-    local worker_cid=""
+    local browser_cid=""
+    local firecrawl_cid=""
     if [ -n "$proj" ]; then
         local scids scid svc
         scids="$("$GLEAN_DOCKER_CMD" ps -a --filter "label=com.docker.compose.project=${proj}" --format '{{.ID}}' 2>/dev/null || true)"
@@ -836,20 +854,23 @@ EOF
             svc="$(docker_inspect_field "$scid" '{{with .Config.Labels}}{{index . "com.docker.compose.service"}}{{end}}')"
             case "$svc" in
                 milvus)           has_milvus="true" ;;
-                article-renderer) renderer_cid="$scid"; DETECTED_ARTICLE_RENDERER="true" ;;
-                worker)           worker_cid="$scid" ;;
+                firecrawl-local)  firecrawl_cid="$scid" ;;
+                article-renderer) browser_cid="$scid"; DETECTED_FIRECRAWL_BROWSER="true" ;;
             esac
         done <<EOF
 $scids
 EOF
     fi
 
-    # Also check worker env for GLEAN_ARTICLE_RENDERER_URL
-    if [ "$DETECTED_ARTICLE_RENDERER" != "true" ] && [ -n "$worker_cid" ]; then
-        local worker_env
-        worker_env="$(docker_inspect_field "$worker_cid" '{{range .Config.Env}}{{println .}}{{end}}')"
-        if printf "%s\n" "$worker_env" | grep -Eq '^GLEAN_ARTICLE_RENDERER_URL=.+'; then
-            DETECTED_ARTICLE_RENDERER="true"
+    # Detect local browser mode from firecrawl-local image or env
+    if [ -n "$firecrawl_cid" ]; then
+        local fc_img fc_env
+        fc_img="$(docker_inspect_field "$firecrawl_cid" '{{.Config.Image}}')"
+        fc_env="$(docker_inspect_field "$firecrawl_cid" '{{range .Config.Env}}{{println .}}{{end}}')"
+        if printf "%s" "$fc_img" | grep -Eq 'firecrawl-local-browser' \
+            || printf "%s\n" "$fc_env" | grep -Eq '^FIRECRAWL_LOCAL_BROWSER=(auto|always)$'; then
+            DETECTED_FIRECRAWL_BROWSER="true"
+            browser_cid="$firecrawl_cid"
         fi
     fi
 
@@ -867,13 +888,13 @@ EOF
     fi
     [ -n "$DETECTED_VECTOR_BACKEND" ] || DETECTED_VECTOR_BACKEND="pgvector"
 
-    # Detect Chromium seccomp profile if sidecar is enabled
-    if [ "$DETECTED_ARTICLE_RENDERER" = "true" ]; then
+    # Detect Chromium seccomp profile if Firecrawl Local browser mode is enabled
+    if [ "$DETECTED_FIRECRAWL_BROWSER" = "true" ]; then
         local seccomp_val=""
         seccomp_val="$(read_env_var_from_list "$DETECTED_ENV_FILE" "$effective_dir" "GLEAN_CHROMIUM_SECCOMP_PROFILE" || true)"
-        if [ -z "$seccomp_val" ] && [ -n "$renderer_cid" ]; then
+        if [ -z "$seccomp_val" ] && [ -n "$browser_cid" ]; then
             local sec_opt
-            sec_opt="$(docker_inspect_field "$renderer_cid" '{{range .HostConfig.SecurityOpt}}{{println .}}{{end}}' | awk -F= '$1 == "seccomp" {print substr($0, 9); exit}')"
+            sec_opt="$(docker_inspect_field "$browser_cid" '{{range .HostConfig.SecurityOpt}}{{println .}}{{end}}' | awk -F= '$1 == "seccomp" {print substr($0, 9); exit}')"
             # Docker often stores inline JSON ({...}); only use if it's an actual file path
             if [ -n "$sec_opt" ] && [ "${sec_opt#\{}" = "$sec_opt" ] && [ "$sec_opt" != "unconfined" ]; then
                 seccomp_val="$sec_opt"
@@ -977,10 +998,10 @@ detect_existing_from_files() {
     fi
 
     if [ -n "$env_seccomp" ]; then
-        DETECTED_ARTICLE_RENDERER="true"
+        DETECTED_FIRECRAWL_BROWSER="true"
         DETECTED_CHROMIUM_SECCOMP_PROFILE="$(relativize_path "$env_seccomp" "$DEPLOY_DIR")"
     elif [ -f "$DEPLOY_DIR/chromium-seccomp.json" ]; then
-        DETECTED_ARTICLE_RENDERER="true"
+        DETECTED_FIRECRAWL_BROWSER="true"
         DETECTED_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json"
     fi
 
@@ -1016,10 +1037,10 @@ print_detected_summary() {
     fi
     printf "  Vector backend:     %s%s%s\n" "${C_BOLD}" "$DETECTED_VECTOR_BACKEND" "${C_RESET}"
     printf "  Base compose file:  %s\n" "${DETECTED_BASE_COMPOSE_FILE:-auto}"
-    if [ "$DETECTED_ARTICLE_RENDERER" = "true" ]; then
-        printf "  Chromium sidecar:   %senabled%s (seccomp: %s)\n" "${C_GREEN}" "${C_RESET}" "${DETECTED_CHROMIUM_SECCOMP_PROFILE:-chromium-seccomp.json}"
+    if [ "$DETECTED_FIRECRAWL_BROWSER" = "true" ]; then
+        printf "  Firecrawl browser:  %senabled%s (seccomp: %s)\n" "${C_GREEN}" "${C_RESET}" "${DETECTED_CHROMIUM_SECCOMP_PROFILE:-chromium-seccomp.json}"
     else
-        printf "  Chromium sidecar:   disabled\n"
+        printf "  Firecrawl browser:  disabled\n"
     fi
     if [ -n "$DETECTED_EXTRA_COMPOSE_FILES" ]; then
         printf "  Extra compose:      %s\n" "$DETECTED_EXTRA_COMPOSE_FILES"
@@ -1035,7 +1056,7 @@ print_detected_summary() {
 apply_detected_to_plan_vars() {
     DEPLOY_VECTOR_BACKEND="$DETECTED_VECTOR_BACKEND"
     DEPLOY_BASE_COMPOSE_FILE="$DETECTED_BASE_COMPOSE_FILE"
-    DEPLOY_ARTICLE_RENDERER="$DETECTED_ARTICLE_RENDERER"
+    DEPLOY_FIRECRAWL_BROWSER="$DETECTED_FIRECRAWL_BROWSER"
     DEPLOY_CHROMIUM_SECCOMP_PROFILE="$DETECTED_CHROMIUM_SECCOMP_PROFILE"
     DEPLOY_RELEASE_CHANNEL="$DETECTED_RELEASE_CHANNEL"
     DEPLOY_RELEASE_TAG="$DETECTED_RELEASE_TAG"
@@ -1143,8 +1164,25 @@ download_repo_file() {
     fi
 }
 
+download_seccomp_profile() {
+    local dest="$1"
+    require_cmd curl
+    mkdir -p "$(dirname "$dest")" || die "Failed to create directory for ${dest}"
+    local tmp
+    tmp="$(mktemp "$(dirname "$dest")/.seccomp.XXXXXX")" || die "Failed to create temporary file for ${dest}"
+    if curl -fsSL "$GLEAN_SECCOMP_URL" -o "$tmp"; then
+        if ! mv "$tmp" "$dest"; then
+            rm -f "$tmp"
+            die "Failed to save Chromium seccomp profile to ${dest}"
+        fi
+    else
+        rm -f "$tmp"
+        die "Failed to download Chromium seccomp profile from ${GLEAN_SECCOMP_URL}"
+    fi
+}
+
 ensure_seccomp_profile() {
-    if [ "$DEPLOY_ARTICLE_RENDERER" != "true" ]; then
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" != "true" ]; then
         return 0
     fi
 
@@ -1155,27 +1193,27 @@ ensure_seccomp_profile() {
     local seccomp_path
     seccomp_path="$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")"
     if [ -f "$seccomp_path" ]; then
+        if ! grep -q '"faccessat2"' "$seccomp_path"; then
+            local current_sha
+            current_sha="$(file_sha256 "$seccomp_path")"
+            if [ "$current_sha" = "$KNOWN_PLAYWRIGHT_SECCOMP_V164_SHA256" ]; then
+                info "Updating unmodified Chromium seccomp profile ${seccomp_path} to allow faccessat2 (required by runc 1.2+)..."
+                download_seccomp_profile "$seccomp_path"
+                success "Updated Chromium seccomp profile at ${seccomp_path}"
+            else
+                warn "Chromium seccomp profile ${seccomp_path} does not allow faccessat2 (required by runc 1.2+)."
+                warn "Download the updated profile from ${GLEAN_SECCOMP_URL} or add faccessat2 manually."
+            fi
+        fi
         return 0
     fi
 
     warn "Chromium seccomp profile not found at: ${seccomp_path}"
-    if prompt_yes_no "Download Playwright Chromium seccomp profile from ${GLEAN_SECCOMP_URL}?" "y"; then
-        require_cmd curl
-        mkdir -p "$(dirname "$seccomp_path")" || die "Failed to create directory for ${seccomp_path}"
-        local tmp
-        tmp="$(mktemp "$(dirname "$seccomp_path")/.seccomp.XXXXXX")" || die "Failed to create temporary file for ${seccomp_path}"
-        if curl -fsSL "$GLEAN_SECCOMP_URL" -o "$tmp"; then
-            if ! mv "$tmp" "$seccomp_path"; then
-                rm -f "$tmp"
-                die "Failed to save Chromium seccomp profile to ${seccomp_path}"
-            fi
-            success "Downloaded seccomp profile to ${seccomp_path}"
-        else
-            rm -f "$tmp"
-            die "Failed to download Chromium seccomp profile from ${GLEAN_SECCOMP_URL}"
-        fi
+    if prompt_yes_no "Download Glean Chromium seccomp profile from ${GLEAN_SECCOMP_URL}?" "y"; then
+        download_seccomp_profile "$seccomp_path"
+        success "Downloaded seccomp profile to ${seccomp_path}"
     else
-        die "Chromium article-renderer sidecar requires GLEAN_CHROMIUM_SECCOMP_PROFILE to point to an existing seccomp JSON file."
+        die "Firecrawl Local browser mode requires GLEAN_CHROMIUM_SECCOMP_PROFILE to point to an existing seccomp JSON file."
     fi
 }
 
@@ -1197,15 +1235,15 @@ ensure_compose_files() {
         fi
     fi
 
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ]; then
-        local sidecar_path
-        sidecar_path="$(resolve_path "docker-compose.article-renderer.yml")"
-        if [ ! -f "$sidecar_path" ]; then
-            warn "Sidecar overlay file not found: ${sidecar_path}"
-            if prompt_yes_no "Download docker-compose.article-renderer.yml from ${GLEAN_REPO}?" "y"; then
-                download_repo_file "docker-compose.article-renderer.yml" "$sidecar_path"
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ]; then
+        local browser_overlay_path
+        browser_overlay_path="$(resolve_path "docker-compose.firecrawl-browser.yml")"
+        if [ ! -f "$browser_overlay_path" ]; then
+            warn "Firecrawl browser overlay file not found: ${browser_overlay_path}"
+            if prompt_yes_no "Download docker-compose.firecrawl-browser.yml from ${GLEAN_REPO}?" "y"; then
+                download_repo_file "docker-compose.firecrawl-browser.yml" "$browser_overlay_path"
             else
-                die "Missing sidecar overlay file: ${sidecar_path}"
+                die "Missing Firecrawl browser overlay file: ${browser_overlay_path}"
             fi
         fi
     fi
@@ -1248,8 +1286,8 @@ build_compose_args() {
 
     COMPOSE_ARGS+=("-f" "$(resolve_path "$(base_compose_filename)")")
 
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ]; then
-        COMPOSE_ARGS+=("-f" "$(resolve_path "docker-compose.article-renderer.yml")")
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ]; then
+        COMPOSE_ARGS+=("-f" "$(resolve_path "docker-compose.firecrawl-browser.yml")")
     fi
 
     if [ -n "$DEPLOY_EXTRA_COMPOSE_FILES" ]; then
@@ -1266,7 +1304,7 @@ build_compose_args() {
 format_compose_command() {
     build_compose_args
     local out=""
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
         out+="GLEAN_CHROMIUM_SECCOMP_PROFILE=$(printf '%q' "$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")") "
     fi
     if [ -n "$DEPLOY_IMAGE_TAG" ]; then
@@ -1373,8 +1411,14 @@ run_compose() {
     if [ -n "$DEPLOY_IMAGE_TAG" ]; then
         env_args+=("IMAGE_TAG=${DEPLOY_IMAGE_TAG}")
     fi
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
-        env_args+=("GLEAN_CHROMIUM_SECCOMP_PROFILE=$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")")
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ] && [ -n "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
+        local resolved_seccomp seccomp_sha
+        resolved_seccomp="$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")"
+        env_args+=("GLEAN_CHROMIUM_SECCOMP_PROFILE=${resolved_seccomp}")
+        seccomp_sha="$(file_sha256 "$resolved_seccomp")"
+        if [ -n "$seccomp_sha" ]; then
+            env_args+=("GLEAN_CHROMIUM_SECCOMP_SHA256=${seccomp_sha}")
+        fi
     fi
 
     if [ "${#env_args[@]}" -gt 0 ]; then
@@ -1805,11 +1849,11 @@ cmd_show_config() {
     printf "  Deploy directory:   %s\n" "$DEPLOY_DIR"
     printf "  Env file(s):        %s\n" "$(format_env_files_display "$DEPLOY_ENV_FILE" "$DEPLOY_DIR")"
     printf "  Vector backend:     %s%s%s (%s)\n" "${C_BOLD}" "$DEPLOY_VECTOR_BACKEND" "${C_RESET}" "$(base_compose_filename)"
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ]; then
-        printf "  Chromium sidecar:   %senabled%s (docker-compose.article-renderer.yml)\n" "${C_GREEN}" "${C_RESET}"
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ]; then
+        printf "  Firecrawl browser:  %senabled%s (docker-compose.firecrawl-browser.yml)\n" "${C_GREEN}" "${C_RESET}"
         printf "  Seccomp profile:    %s\n" "$(resolve_path "$DEPLOY_CHROMIUM_SECCOMP_PROFILE")"
     else
-        printf "  Chromium sidecar:   disabled\n"
+        printf "  Firecrawl browser:  disabled\n"
     fi
     printf "  Release channel:    %s\n" "$DEPLOY_RELEASE_CHANNEL"
     printf "  Release tag:        %s%s%s\n" "${C_BOLD}" "$DEPLOY_RELEASE_TAG" "${C_RESET}"
@@ -1990,22 +2034,22 @@ cmd_init_or_config() {
         DEPLOY_BASE_COMPOSE_FILE="$(base_compose_filename)"
     fi
 
-    # 2. Chromium Article-Renderer Sidecar
-    printf "\n%s2. Chromium Article-Renderer Sidecar (Playwright):%s\n" "${C_BOLD}" "${C_RESET}"
-    printf "  Enables headless browser rendering for JavaScript-heavy articles.\n"
-    printf "  Uses the pre-built ghcr.io/leslieleung/glean-article-renderer image.\n"
-    local default_sidecar="n"
-    [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && default_sidecar="y"
-    local prev_sidecar="$DEPLOY_ARTICLE_RENDERER"
-    if prompt_yes_no "Enable Chromium article-renderer sidecar?" "$default_sidecar"; then
-        DEPLOY_ARTICLE_RENDERER="true"
+    # 2. Firecrawl Local Browser Mode (Chromium)
+    printf "\n%s2. Firecrawl Local Browser Mode (Chromium):%s\n" "${C_BOLD}" "${C_RESET}"
+    printf "  Enables local Chromium rendering inside Firecrawl Local for JavaScript-heavy articles.\n"
+    printf "  Uses the pre-built ghcr.io/leslieleung/glean-firecrawl-local-browser image.\n"
+    local default_browser="n"
+    [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ] && default_browser="y"
+    local prev_browser="$DEPLOY_FIRECRAWL_BROWSER"
+    if prompt_yes_no "Enable Firecrawl Local browser (Chromium)?" "$default_browser"; then
+        DEPLOY_FIRECRAWL_BROWSER="true"
         local default_seccomp="${DEPLOY_CHROMIUM_SECCOMP_PROFILE:-chromium-seccomp.json}"
         DEPLOY_CHROMIUM_SECCOMP_PROFILE="$(prompt_input "Chromium seccomp profile path" "$default_seccomp")"
         ensure_seccomp_profile
     else
-        DEPLOY_ARTICLE_RENDERER="false"
-        if [ "$had_existing" = "true" ] && [ "$prev_sidecar" = "true" ]; then
-            info "Tip: run './${SCRIPT_NAME} up --remove-orphans' to stop any previously running article-renderer container."
+        DEPLOY_FIRECRAWL_BROWSER="false"
+        if [ "$had_existing" = "true" ] && [ "$prev_browser" = "true" ]; then
+            info "Tip: run './${SCRIPT_NAME} up' to switch firecrawl-local back to the lightweight HTTP image."
         fi
     fi
 
@@ -2581,8 +2625,8 @@ cmd_update() {
 
 compose_files_present() {
     [ -f "$(resolve_path "$(base_compose_filename)")" ] || return 1
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ]; then
-        [ -f "$(resolve_path "docker-compose.article-renderer.yml")" ] || return 1
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ]; then
+        [ -f "$(resolve_path "docker-compose.firecrawl-browser.yml")" ] || return 1
     fi
     if [ -n "$DEPLOY_EXTRA_COMPOSE_FILES" ]; then
         local extra_list=()
@@ -2611,7 +2655,7 @@ print_menu_service_status() {
     fi
 
     local prev_seccomp="$DEPLOY_CHROMIUM_SECCOMP_PROFILE"
-    if [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && [ -z "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
+    if [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ] && [ -z "$DEPLOY_CHROMIUM_SECCOMP_PROFILE" ]; then
         DEPLOY_CHROMIUM_SECCOMP_PROFILE="chromium-seccomp.json"
     fi
 
@@ -2822,13 +2866,13 @@ cmd_interactive_menu() {
 
     while true; do
         load_config || exit 1
-        local sidecar_label="off"
-        [ "$DEPLOY_ARTICLE_RENDERER" = "true" ] && sidecar_label="on"
+        local browser_label="off"
+        [ "$DEPLOY_FIRECRAWL_BROWSER" = "true" ] && browser_label="on"
 
         header "Glean Deployment Manager"
-        printf "  Plan: %s%s%s | Sidecar: %s%s%s | Version: %s%s%s (%s)\n" \
+        printf "  Plan: %s%s%s | Browser: %s%s%s | Version: %s%s%s (%s)\n" \
             "${C_BOLD}" "$DEPLOY_VECTOR_BACKEND" "${C_RESET}" \
-            "${C_BOLD}" "$sidecar_label" "${C_RESET}" \
+            "${C_BOLD}" "$browser_label" "${C_RESET}" \
             "${C_BOLD}" "$DEPLOY_RELEASE_TAG" "${C_RESET}" \
             "$DEPLOY_RELEASE_CHANNEL"
         print_menu_service_status

@@ -16,7 +16,7 @@ from glean_rss.firecrawl import improves_article
 
 logger = get_logger(__name__)
 
-# At most 5 x (17s headless + 30s HTTP), below the worker's job timeout.
+# At most 5 x 30s HTTP fetches, below the worker's job timeout.
 ARTICLE_FETCH_BATCH_SIZE = 5
 
 
@@ -41,7 +41,6 @@ async def fetch_public_article(ctx: dict[str, Any], entry_id: str) -> None:
         FetchOptions(
             firecrawl_url=service_url,
             firecrawl_token=os.getenv("GLEAN_FIRECRAWL_TOKEN"),
-            renderer_url=os.getenv("GLEAN_ARTICLE_RENDERER_URL"),
             language=row.language,
             user_agent=ARTICLE_USER_AGENT,
         ),
@@ -87,8 +86,7 @@ async def fetch_subscription_articles(
             return
         rules = subscription.article_fetch_rules
         if not any(
-            rules.get(option)
-            for option in ("force_fulltext", "css_selector", "headless", "headers", "cookie")
+            rules.get(option) for option in ("force_fulltext", "css_selector", "headers", "cookie")
         ):
             return
 
@@ -113,12 +111,6 @@ async def fetch_subscription_articles(
             )
         ).all()
 
-    renderer_url = os.environ.get("GLEAN_ARTICLE_RENDERER_URL") if rules.get("headless") else None
-    if rules.get("headless") and not renderer_url:
-        logger.warning(
-            "Article renderer unavailable; using HTTP", extra={"subscription_id": subscription_id}
-        )
-
     results: dict[str, str] = {}
     for entry_id, url in entries:
         content = await fetch_and_extract_fulltext(
@@ -127,7 +119,6 @@ async def fetch_subscription_articles(
             request_origin=rules.get("request_origin"),
             headers=rules.get("headers"),
             cookie=rules.get("cookie"),
-            renderer_url=renderer_url,
         )
         if content:
             results[entry_id] = content

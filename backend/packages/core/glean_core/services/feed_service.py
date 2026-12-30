@@ -693,6 +693,7 @@ class FeedService:
             raise ValueError("Subscription not found")
 
         rules = dict(sub.article_fetch_rules or {})
+        rules.pop("headless", None)
         rules["has_headers"] = bool(rules.pop("headers", None))
         rules["has_cookie"] = bool(rules.pop("cookie", None))
         return ArticleFetchRuleResponse.model_validate(rules)
