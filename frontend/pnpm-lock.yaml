@@ -408,7 +408,7 @@ importers:
         version: 4.4.0
       dompurify:
         specifier: ^3.3.1
-        version: 3.5.1
+        version: 3.5.2
       highlight.js:
         specifier: ^11.11.1
         version: 11.12.0
@@ -571,7 +571,7 @@ importers:
         version: 2.1.1
       dompurify:
         specifier: ^3.3.1
-        version: 3.5.1
+        version: 3.5.2
       lucide-react:
         specifier: ^1.0.0
         version: 1.91.0(@types/react@19.3.4)(react@19.3.1)
@@ -2013,8 +2013,8 @@ packages:
   dom-accessibility-api@0.6.3:
     resolution: {integrity: sha512-7ZgogeTnjuHbo+ct10G9Ffp0mif17idi0IyWNVA/wcwcm7NPOD/WEHVP3n7n3MhXqxoIYm8d6MuZohYWIZ4T3w==}
 
-  dompurify@3.5.1:
-    resolution: {integrity: sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==}
+  dompurify@3.5.2:
+    resolution: {integrity: sha512-RvrJuC66vrhoj+qX7KJCM8b4831WYkav0NakRZhnAT283CIBYTfl87wAkqO6r9OPKJDoaNcMexNQRIDW94azOg==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -4577,7 +4577,7 @@ snapshots:
 
   dom-accessibility-api@0.6.3: {}
 
-  dompurify@3.5.1:
+  dompurify@3.5.2:
     optionalDependencies:
       '@types/trusted-types': 2.0.7
 
