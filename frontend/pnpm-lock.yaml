@@ -257,7 +257,7 @@ importers:
         version: 5.108.7(@types/react@19.3.4)(react@19.3.1)
       axios:
         specifier: ^1.6.0
-        version: 1.22.0(debug@4.4.3)
+        version: 1.23.0(debug@4.4.3)
       clsx:
         specifier: ^2.1.0
         version: 2.1.1
@@ -399,7 +399,7 @@ importers:
         version: 3.35.2
       axios:
         specifier: ^1.6.0
-        version: 1.22.0(debug@4.4.3)
+        version: 1.23.0(debug@4.4.3)
       clsx:
         specifier: ^2.1.0
         version: 2.1.1
@@ -493,7 +493,7 @@ importers:
         version: link:../types
       axios:
         specifier: ^1.6.0
-        version: 1.22.0(debug@4.4.3)
+        version: 1.23.0(debug@4.4.3)
       crypto-js:
         specifier: ^4.2.0
         version: 4.2.0
@@ -1851,8 +1851,8 @@ packages:
     resolution: {integrity: sha512-wvUjBtSGN7+7SjNpq/9M2Tg350UZD3q62IFZLbRAR1bSMlCo1ZaeW+BJ+D090e4hIIZLBcTDWe4Mh4jvUDajzQ==}
     engines: {node: '>= 0.4'}
 
-  axios@1.22.0:
-    resolution: {integrity: sha512-lVasoE0YvI6ep7jo1dAsukB7lV6VO7uqQZv03ylIc4g7Y2Vamnl0Fim+EBPgp24gUPgqbDXRAMvynAW4KK119g==}
+  axios@1.23.0:
+    resolution: {integrity: sha512-S/cGPf+AbgUwF3JU0/oGMEcYCKIcO7srHhHN+Y72g1cP/3pk/S0a7jF8plEXjc+d4QxmTshmK3m7tvSYnEYuCQ==}
 
   balanced-match@1.0.2:
     resolution: {integrity: sha512-3oSeUO0TMV67hN1AmbXsK4yaqU7tjiHlbxRDZOpH0KW9+CeX4bRAaX0Anxt0tx2MrpRpWwQaPwIlISEJhYU5Pw==}
@@ -4415,7 +4415,7 @@ snapshots:
     dependencies:
       possible-typed-array-names: 1.1.0
 
-  axios@1.22.0(debug@4.4.3):
+  axios@1.23.0(debug@4.4.3):
     dependencies:
       follow-redirects: 1.16.2(debug@4.4.3)
       form-data: 4.0.6
